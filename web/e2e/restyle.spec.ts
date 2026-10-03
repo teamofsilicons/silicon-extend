@@ -51,7 +51,7 @@ test.describe("restyle tour", () => {
       await route.fulfill({ response: res, json: body });
     });
     await page.goto("/");
-    await expect(page.getByTestId("signup-note")).toContainText("checks your email and phone");
+    await expect(page.getByTestId("signup-note")).toContainText("verifies your email");
     await expect(page.getByTestId("sign-in")).toBeVisible();
     await capture(page, "01-sign-in");
     // The print is drawn by WebGL; without it the CSS fallback gradient would show.

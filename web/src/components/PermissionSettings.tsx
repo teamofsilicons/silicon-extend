@@ -30,6 +30,7 @@ export function PermissionSettings() {
   const [selected, setSelected] = createSignal("store");
   const [pending, setPending] = createSignal<FeaturePermissionRequest | null>(null);
   const [code, setCode] = createSignal("");
+  const [saveInterrupted, setSaveInterrupted] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<ApiError | null>(null);
   const [message, setMessage] = createSignal("");
@@ -49,7 +50,7 @@ export function PermissionSettings() {
   }
   createEffect(on([() => s.member()?.type, () => s.member()?.id, s.team, s.world], () => {
     const current = ++generation;
-    setPending(null); setCode(""); setRows(null); setError(null); setMessage(""); setBusy(false);
+    setPending(null); setCode(""); setSaveInterrupted(false); setRows(null); setError(null); setMessage(""); setBusy(false);
     startKey = null; popupState = null; popupAbort?.abort(); popupAbort = null; completion = null;
     if (s.member() && s.team()) void load(current);
   }));
@@ -67,13 +68,10 @@ export function PermissionSettings() {
       const request = await client.requestPermissions(feature.endpoints.map((endpoint_id) => ({ audience: feature.audience, endpoint_id })), startKey, { redirect_uri: new URL("/auth/obo/callback", location.origin).href, state: popupState });
       if (current !== generation) { popup.close(); return; }
       if (request.state !== popupState) throw new Error("This approval did not match its original request. Start again.");
-      setPending(request); setCode(""); completion = null;
+      setPending(request); setCode(""); setSaveInterrupted(false); completion = null;
       await awaitApproval(popup, request.consent_url, request.state, async value => {
         if (current !== generation || client !== s.client()) throw new Error("Account or organization changed. Start a new approval.");
-        const result = await client.completePermissions(request.id, value, crypto.randomUUID(), request.state);
-        if (current !== generation) return;
-        setRows(result); setPending(null); setCode(""); startKey = null; popupState = null; completion = null;
-        setMessage("Access approved. Return to the feature and retry your action. You can revoke access in IAM at any time.");
+        await saveApproval(request, value, current);
       }, popupAbort.signal);
     } catch (e) {
       popup?.close(); if (current === generation) setError(toApiError(e));
@@ -82,24 +80,43 @@ export function PermissionSettings() {
     }
   }
 
-  async function complete(event: Event) {
-    event.preventDefault();
-    const request = pending();
-    const value = code().trim();
-    if (!request || !value || value.length > 16384) return;
-    const current = generation;
+  async function saveApproval(request: FeaturePermissionRequest, value: string, current: number) {
+    if (current !== generation) throw new Error("Account or organization changed. Start a new approval.");
     if (completion?.code !== value) completion = { code: value, key: crypto.randomUUID() };
-    setBusy(true); setError(null);
+    setCode(value); setSaveInterrupted(false);
     try {
       const result = await s.client().completePermissions(request.id, value, completion.key, request.state);
-      if (current !== generation) return;
-      setRows(result); setPending(null); setCode(""); startKey = null; completion = null;
+      if (current !== generation) throw new Error("Account or organization changed. Start a new approval.");
+      setRows(result); setPending(null); setCode(""); startKey = null; popupState = null; completion = null;
       setMessage("Access approved. Return to the feature and retry your action. You can revoke this access in IAM at any time.");
-    } catch (e) {
-      if (current === generation) setError(toApiError(e));
-    } finally {
-      if (current === generation) setBusy(false);
+    } catch (error) {
+      if (current === generation) setSaveInterrupted(true);
+      throw error;
     }
+  }
+
+  async function reviewPending() {
+    const request = pending(); if (!request) return;
+    const current = generation;
+    let popup: Window | undefined;
+    setBusy(true); setError(null);
+    try {
+      popup = approvalPopup(); popupAbort?.abort(); popupAbort = new AbortController();
+      if (!request.state) throw new Error("Start a new approval to open the IAM popup.");
+      await awaitApproval(popup, request.consent_url, request.state, value => saveApproval(request, value, current), popupAbort.signal);
+    } catch (error) { popup?.close(); if (current === generation) setError(toApiError(error)); }
+    finally { if (current === generation) { setBusy(false); popupAbort = null; } }
+  }
+
+  async function complete(event: Event) {
+    event.preventDefault();
+    const request = pending(); const value = code().trim();
+    if (!request || !value || value.length > 16384) return;
+    const current = generation;
+    setBusy(true); setError(null);
+    try { await saveApproval(request, value, current); }
+    catch (error) { if (current === generation) setError(toApiError(error)); }
+    finally { if (current === generation) setBusy(false); }
   }
 
   return (
@@ -114,14 +131,15 @@ export function PermissionSettings() {
       <Show when={message()}><p role="status">{message()}</p></Show>
       <Show when={!pending()} fallback={
         <form onSubmit={complete} class="testing-form">
-          <p><a class="button primary" href={pending()?.consent_url} target="_blank" rel="noopener noreferrer">Review access in IAM</a></p>
-          <p class="fine">Approve using this account, then paste the single-use code below. Approval does not run the original action.</p>
+          <Show when={!saveInterrupted()}><p><Button onClick={reviewPending} disabled={busy()}>Review access in IAM</Button></p></Show>
+          <Show when={saveInterrupted()}><p role="status">Approval received. Saving it was interrupted; retry without approving again.</p></Show>
+          <p class="fine">Review access in the IAM popup. If you have a manual approval code, you can enter it below. Approval does not run the original action.</p>
           <label for="feature-code">IAM approval code</label>
           <div class="input-row">
             <input id="feature-code" type="password" autocomplete="off" spellcheck={false} maxlength={16384} value={code()} onInput={(e) => setCode(e.currentTarget.value)} required />
-            <Button type="submit" busy={busy()} disabled={!code().trim()}>Save approval</Button>
+            <Button type="submit" busy={busy()} disabled={!code().trim()}>{saveInterrupted() ? "Retry saving approval" : "Save approval"}</Button>
           </div>
-          <Button variant="ghost" disabled={busy()} onClick={() => { setPending(null); setCode(""); setError(null); completion = null; startKey = null; }}>Cancel</Button>
+          <Button variant="ghost" disabled={busy()} onClick={() => { popupAbort?.abort(); popupAbort = null; setPending(null); setCode(""); setSaveInterrupted(false); setError(null); completion = null; startKey = null; popupState = null; }}>Cancel</Button>
         </form>
       }>
         <label for="feature-choice">Feature</label>

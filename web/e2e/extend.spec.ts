@@ -57,12 +57,16 @@ test.describe("signing in", () => {
   test("through the Silicon IAM consent screen", async ({ page, mock }) => {
     void mock;
     await page.goto("/");
-    await page.getByTestId("sign-in-iam").click();
-    await expect(page).toHaveURL(/\/__mock\/iam\/login\?app_id=extend&redirect_uri=/);
-    const redirect = new URL(page.url()).searchParams.get("redirect_uri")!;
+    const opened = page.waitForEvent("popup");
+    await page.getByRole("button", { name: "Continue as Carbon", exact: true }).click();
+    const popup = await opened;
+    await expect(popup).toHaveURL(/\/__mock\/iam\/login\?/);
+    expect(new URL(popup.url()).searchParams.get("identity_kind")).toBe("carbon");
+    expect(new URL(popup.url()).searchParams.get("display")).toBe("popup");
+    const redirect = new URL(popup.url()).searchParams.get("redirect_uri")!;
     expect(new URL(redirect).pathname).toBe("/auth/callback");
     expect(new URL(redirect).searchParams.get("state")).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    await page.getByRole("button", { name: /Continue as Saket/ }).click();
+    await popup.getByRole("button", { name: /Continue as Saket/ }).click();
     await expect(page.getByTestId("devices-page")).toBeVisible();
     await expect(page).toHaveURL(/\/devices$/);
     await expect(page.getByTestId("member-id")).toHaveText("c:saket");
@@ -84,7 +88,7 @@ test.describe("signing in", () => {
     });
     await page.goto("/");
     await expect(page.getByTestId("signup")).toContainText("New to Silicon IAM?");
-    await expect(page.getByTestId("signup-note")).toContainText("checks your email and phone, creates your Carbon account and signs you in with a code");
+    await expect(page.getByTestId("signup-note")).toContainText("verifies your email");
     await page.getByTestId("sign-up-iam").click();
     await expect(page.getByRole("heading", { name: "Silicon IAM sign-up" })).toBeVisible();
     const url = landed as unknown as URL;
@@ -668,4 +672,43 @@ test("dark theme follows the system", async ({ page, mock }) => {
   await page.goto(`/devices/${DEVICE_PIXEL}`);
   await expect(page.getByTestId("in-use-silicon")).toBeVisible();
   await shoot(page, "21-dark-device-page");
+});
+
+
+test("popup approval retries an interrupted save with the same code and operation", async ({ page, mock }) => {
+  void mock;
+  await signInWithSlt(page);
+  await page.goto("/settings");
+  let callback = "";
+  let state = "";
+  let interrupted = true;
+  const attempts: { key: string | undefined; body: unknown }[] = [];
+  const id = "723594d6-4b08-4bc6-b079-fb4d7a62a6ca";
+  await page.route("**/api/v1/permissions", async route => {
+    if (route.request().method() === "GET") { await route.continue(); return; }
+    const data = route.request().postDataJSON().data;
+    callback = data.callback.redirect_uri; state = data.callback.state;
+    await route.fulfill({json:{type:"permission",data:{id,state,consent_url:new URL("/__mock/iam/feature?request="+id,page.url()).href,expires_at:new Date(Date.now()+600000).toISOString()}}});
+  });
+  await page.route("**/api/v1/permissions/*/complete", async route => {
+    const req = route.request();
+    attempts.push({key:req.headers()["idempotency-key"],body:req.postDataJSON()});
+    await route.fulfill(interrupted ? {status:503,json:{type:"error",data:{code:"temporarily_unavailable",message:"Saving approval was interrupted."}}} : {json:{type:"permissions",data:{items:[{audience:"briefcase",endpoint_id:"briefcase.uploads.reserve",actor:{public_id:"c:saket"},org_id:"acme"}]}}});
+  });
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("button",{name:"Request access",exact:true}).click();
+  const popup = await opened;
+  await expect.poll(()=>callback).not.toBe("");
+  const target = new URL(callback);target.searchParams.set("code","obc_approved_once");target.searchParams.set("state",state);
+  await popup.goto(target.href);
+  const retry = page.getByRole("button",{name:"Retry saving approval",exact:true});
+  await expect(retry).toBeVisible();
+  interrupted = false;
+  await retry.click();
+  await expect(page.getByText("Access approved. Return to the feature and retry your action.",{exact:false})).toBeVisible();
+  expect(attempts.length).toBeGreaterThanOrEqual(2);
+  expect(attempts[0].key).toBeTruthy();
+  for (const attempt of attempts) expect(attempt).toEqual(attempts[0]);
+  expect(attempts[0].body).toEqual({type:"permission",data:{code:"obc_approved_once",state}});
+  await expect(page.locator("#feature-code")).toHaveCount(0);
 });
