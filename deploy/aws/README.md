@@ -1,5 +1,10 @@
 # Production on AWS
 
+> **This describes the previous machine**, which no longer exists. Since 2026-12-25 the service runs on a shared
+> machine, set up as in [`deploy/shared-host`](../shared-host/README.md). Don't rebuild production from this stack as it
+> stands: on 2026-12-26 the live image parameter below still named the Extend 3.1.1 image, which needs the retired
+> Silicon IAM, so a new machine would come up without a working API.
+
 `standalone.yaml` runs `backend.extend.teamofsilicons.com` on one ARM64 EC2 host in us-east-1:
 
 - Caddy terminates HTTPS and WebSockets with a Let's Encrypt certificate.

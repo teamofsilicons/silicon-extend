@@ -1,0 +1,13 @@
+backend.extend.teamofsilicons.com {
+    handle /dev/* {
+        respond 404
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8103 {
+            stream_close_delay 5m
+        }
+    }
+}
+api.extend.teamofsilicons.com {
+    reverse_proxy 127.0.0.1:8103
+}

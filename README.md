@@ -67,7 +67,8 @@ every node explains itself. More: [docs/cli.md](docs/cli.md).
 | `docs` | [Device protocol](docs/device-protocol.md), [CLI](docs/cli.md), [client](docs/client.md), [development](docs/development.md), [deployment](docs/deployment.md), [operations](docs/operations.md), [release notes](docs/releases/), [history](docs/history/) |
 | `contracts` | Consumer contract fixtures the service's CI replays ([format](contracts/README.md)) |
 | `packaging`, `scripts` | The Silicon Apps manifest template and `scripts/package-apps.sh`, which packs one CLI archive per target |
-| `deploy/aws` | The service's production stack ([runbook](deploy/aws/README.md)) |
+| `deploy/shared-host` | The service's setup on the machine it runs on now ([notes](deploy/shared-host/README.md)) |
+| `deploy/aws` | The service's previous production stack ([runbook](deploy/aws/README.md)) |
 | `e2e` | End-to-end suites and fixtures |
 
 ## Develop
