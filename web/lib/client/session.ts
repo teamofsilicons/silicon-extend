@@ -5,7 +5,7 @@
  * The server persists each random refresh operation and the current session across processes. The keeper's tab
  * lock reduces duplicate work; durable server state provides correctness after retries, restarts and late cookies.
  */
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { appConfig } from "../app.config";
 import type { SessionAccount, SessionView } from "../account";
 import { ApiError } from "../errors";
@@ -158,9 +158,16 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** The session as the browser knows it. */
-export function useSessionView(): SessionView {
-  return useSyncExternalStore(subscribe, () => state, () => SIGNED_OUT);
+/** Who the server rendered the page for (components/foundation/providers.tsx), so the first paint already knows. */
+export const AccountContext = createContext<SessionAccount | null>(null);
+
+/** The signed-in account, inside the workspace. */
+export function useAccount(): SessionAccount {
+  const rendered = useContext(AccountContext);
+  const live = useSyncExternalStore(subscribe, () => state.account, () => null);
+  const account = live ?? rendered;
+  if (!account) throw new Error("useAccount() needs the workspace's <Providers>.");
+  return account;
 }
 
 /** A same-site path to come back to, or null (the server checks the same again). */

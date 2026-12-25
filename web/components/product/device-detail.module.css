@@ -1,0 +1,4 @@
+/* Doubled, to win over the tab panel's own small grey text. */
+.panel.panel { display: grid; gap: var(--space-block); margin-top: var(--space-comfort); color: var(--foreground); font: var(--body); }
+.panel.panel[data-state="inactive"] { display: none; }
+.problem { color: var(--danger); }

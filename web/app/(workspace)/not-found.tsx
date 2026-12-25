@@ -1,7 +1,7 @@
 /** notFound() inside the workspace (an item that does not exist, or is not shared with you): said inside the shell. */
 import { SearchX } from "lucide-react";
 import { Problem } from "@/components/foundation/feedback/problem";
-import { ButtonLink } from "@/components/foundation/button-link";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
 import { appConfig } from "@/lib/app.config";
 
 export default function WorkspaceNotFound() {

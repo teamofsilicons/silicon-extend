@@ -1,17 +1,105 @@
 "use client";
-import Link from "next/link";
-import {useState} from "react";
-import {Page as Layout,PageHeader,Surface,Section} from "@/components/foundation/layout/layout";
-import {Button} from "@/components/silicon-ui/button/button";
-import {Textarea} from "@/components/silicon-ui/textarea/textarea";
-import {HoldToConfirm} from "@/components/silicon-ui/hold-to-confirm/hold-to-confirm";
-import {call,useResource,useAction,Feedback,Empty,ResourceError,More} from "./common";
-import {Sessions,Files} from "./device-detail";
-import type {Account,Silicon,Page,Grant,Request} from "@/lib/product/types";
-import {PersonLabel} from "./people";
-import styles from "./product.module.css";
-export function Silicons(){const q=useResource<Page<Silicon>>("/api/v2/silicons");return <Layout><PageHeader title="Your Silicons" description="The Silicons you look after, and the ones you have given access."/><ResourceError error={q.error}/><div className={styles.grid}>{q.data?.items.map(s=><Link key={s.uuid} href={`/silicons/${encodeURIComponent(s.id)}`} data-sq="surface" className={styles.card}><h2><PersonLabel id={s.id} name={s.display_name}/></h2><p>{s.running_sessions??0} running sessions · {s.grants??s.granted_by_you??0} grants</p></Link>)}</div>{!q.data?.items.length?<Surface><Empty>Your Silicons will appear after they sign in to Extend or receive device access.</Empty></Surface>:null}</Layout>;}
-export function SiliconDetail({id}:{id:string}){const q=useResource<Silicon>(`/api/v2/silicons/${encodeURIComponent(id)}`);const grants=useResource<Page<Grant>>(`/api/v2/silicons/${encodeURIComponent(id)}/grants`);const action=useAction();return <Layout><PageHeader title={q.data?.display_name||id} description="See and manage its access. Sessions always run as the Silicon itself." back={{href:"/silicons",label:"Your Silicons"}}/><ResourceError error={q.error}/><Feedback action={action}/><PersonLabel id={id}/><Section title="Device access"><Surface><ResourceError error={grants.error}/>{grants.data?.items.map(g=><div className={styles.item} key={g.device_id}><div className={styles.spread}><div><strong>{g.device_name||g.device_id}</strong><p className={styles.muted}>Granted by <PersonLabel id={g.granted_by}/></p></div><HoldToConfirm label="Hold to renounce access" onConfirm={()=>void action.run(()=>call(`/api/v2/silicons/${encodeURIComponent(id)}/grants/${g.device_id}`,{method:"DELETE"}),"Access renounced")}/></div></div>)}{!grants.data?.items.length?<Empty>No device grants.</Empty>:null}</Surface></Section>{q.data?.looked_after?<><Sessions query={`silicon=${encodeURIComponent(id)}`}/><Files query={`silicon=${encodeURIComponent(id)}`}/><RequestsList query={`silicon=${encodeURIComponent(id)}`}/></>:null}</Layout>;}
-export function Requests(){return <Layout><PageHeader title="Requests" description="Requests to use devices, visible here even when notifications are off."/><RequestsList query=""/></Layout>;}
-function RequestsList({query}:{query:string}){const [cursor,setCursor]=useState("");const q=useResource<Page<Request>>(`/api/v2/requests?${query}${cursor?`&cursor=${cursor}`:""}`);return <Section title="Device-use requests"><Surface><ResourceError error={q.error}/>{q.data?.items.map(r=><div key={r.request_id} className={styles.item}><div className={styles.spread}><PersonLabel id={r.from}/><Link href={`/devices/${r.device_id}`}>Open device</Link></div><p>{r.reason}</p><p className={styles.muted}>{r.delivery} · {new Date(r.created_at).toLocaleString()}</p></div>)}{!q.data?.items.length?<Empty>No requests yet. Wake requests appear on each device’s Requests tab.</Empty>:null}<More cursor={q.data?.next_cursor} onMore={()=>setCursor(q.data?.next_cursor??"")}/></Surface></Section>;}
-export function Settings({me}:{me:Account}){const q=useResource<{ting_enabled:boolean}>("/api/v2/accounts");const [message,setMessage]=useState("");const action=useAction();return <Layout width="narrow"><PageHeader title="Settings" description="Your account and delivery preferences."/><Section title="Account"><Surface><strong>{me.display_name||me.id}</strong><p className={styles.muted}>{me.id}</p><p><a href="https://accounts.teamofsilicons.com">Manage your Silicon Accounts profile →</a></p><p>Use the account menu to switch light, dark, or system appearance. Signing out ends the sessions on the device pairings you granted.</p></Surface></Section><Section title="Notifications"><Surface><ResourceError error={q.error}/><p>{q.data?.ting_enabled?"Ting notifications are available.":"Ting notifications are off. Requests remain visible here, in the command line and on the device."}</p>{q.data?.ting_enabled?<Button onClick={()=>void action.run(()=>call("/api/v2/ting-registration",{method:"PUT"}),"Notifications enabled")}>Enable notifications</Button>:null}</Surface></Section><Section title="Report a problem"><Surface><form className={styles.form} onSubmit={e=>{e.preventDefault();void action.run(async()=>{await call("/api/v2/reports",{method:"POST",body:{type:"report",data:{message,client_version:"web-4.0.0"}},idempotencyKey:true});setMessage("");},"Report sent");}}><Textarea label="What happened?" required value={message} onChange={e=>setMessage(e.target.value)}/><Button type="submit" loading={action.busy}>Send report</Button><Feedback action={action}/></form></Surface></Section></Layout>;}
+
+/** The pages about the account rather than one device: its Silicons, its requests and its settings. */
+import { useState } from "react";
+import { Bell, BellOff, Bot, CircleUserRound, MonitorSmartphone } from "lucide-react";
+import { Avatar } from "@teamofsilicons/silicon-ui/avatar";
+import { Button } from "@teamofsilicons/silicon-ui/button";
+import { Textarea } from "@teamofsilicons/silicon-ui/textarea";
+import { Box, LinkRow, Page, Row, Rows, Section, Tile } from "@/components/foundation/layout/layout";
+import { RowsSkeleton } from "@/components/foundation/feedback/page-skeleton";
+import { plural } from "@/lib/format";
+import type { Account, Grant, Silicon } from "@/lib/product/types";
+import { call, Hold, List, ResourceError, useAction, useList, useResource } from "./common";
+import { PersonName } from "./people";
+import { Files, RequestsList, Sessions } from "./records";
+import styles from "./form.module.css";
+
+export function Silicons() {
+  const silicons = useList<Silicon>("/api/v2/silicons");
+  return (
+    <Page title="Your Silicons">
+      <Section title="Silicons" description="The ones you look after, and the ones you gave access to a device.">
+        <List query={silicons} empty={{ icon: <Bot strokeWidth={1.5} />, title: "No Silicons yet", description: "A Silicon appears here once it signs in to Extend or you give it access to a device." }}>
+          {silicon => (
+            <LinkRow
+              key={silicon.uuid}
+              href={`/silicons/${encodeURIComponent(silicon.id)}`}
+              lead={<Avatar name={silicon.display_name || silicon.id} size="sm" aria-hidden="true" />}
+              title={silicon.display_name || silicon.id}
+              detail={`${silicon.id} · ${plural(silicon.running_sessions ?? 0, "running session")} · access to ${plural(silicon.grants ?? silicon.granted_by_you ?? 0, "device")}`}
+            />
+          )}
+        </List>
+      </Section>
+    </Page>
+  );
+}
+
+export function SiliconDetail({ id }: { id: string }) {
+  const path = `/api/v2/silicons/${encodeURIComponent(id)}`;
+  const silicon = useResource<Silicon>(path);
+  const grants = useList<Grant>(`${path}/grants`);
+  const action = useAction();
+  const mine = `silicon=${encodeURIComponent(id)}`;
+  return (
+    <Page title={silicon.data?.display_name || id} parent={{ label: "Your Silicons", href: "/silicons" }}>
+      <ResourceError error={silicon.error} retry={() => void silicon.refetch()} />
+      <ResourceError error={action.error} />
+      <Section title="Devices it can use" description={`Sessions always run as ${id} itself.`}>
+        <List query={grants} empty={{ icon: <MonitorSmartphone strokeWidth={1.5} />, title: "No device access", description: "Give it access from a device’s Access tab." }}>
+          {grant => (
+            <Row key={grant.device_id} lead={<Tile><MonitorSmartphone strokeWidth={2} /></Tile>} title={grant.device_name || grant.device_id} detail={<>Access from <PersonName id={grant.granted_by} /></>}>
+              <Hold action={action} label="Hold to renounce access" onConfirm={() => void action.run("Access renounced", () => call(`${path}/grants/${grant.device_id}`, { method: "DELETE" }))} />
+            </Row>
+          )}
+        </List>
+      </Section>
+      {silicon.data?.looked_after ? <><Sessions query={mine} /><Files query={mine} /><RequestsList query={mine} /></> : null}
+    </Page>
+  );
+}
+
+export function Requests() {
+  return <Page title="Requests"><RequestsList /></Page>;
+}
+
+export function Settings({ me, accountsUrl }: { me: Account; accountsUrl: string }) {
+  const settings = useResource<{ ting_enabled: boolean }>("/api/v2/accounts");
+  const action = useAction();
+  const [message, setMessage] = useState("");
+  const report = async () => {
+    await call("/api/v2/reports", { method: "POST", body: { type: "report", data: { message, client_version: "web-4.0.0" } }, idempotencyKey: true });
+    setMessage("");
+  };
+  const on = settings.data?.ting_enabled;
+  return (
+    <Page title="Settings">
+      <Section title="Account">
+        <Rows>
+          <LinkRow href={accountsUrl} lead={<Tile><CircleUserRound strokeWidth={2} /></Tile>} title={me.display_name || me.id} detail={`${me.id} · Name, photo and sign-in are on Silicon Accounts`} />
+        </Rows>
+        <p className={styles.note}>Signing out ends the sessions running on devices you gave access to.</p>
+      </Section>
+      <Section title="Notifications">
+        <ResourceError error={settings.error} retry={() => void settings.refetch()} />
+        {settings.data ? (
+          <Rows>
+            <Row lead={<Tile>{on ? <Bell strokeWidth={2} /> : <BellOff strokeWidth={2} />}</Tile>} title="Ting" detail={on ? "Extend can tell you about requests through Ting." : "Off for now. Requests still show here, in the command line and on the device."}>
+              {on ? <Button variant="secondary" size="sm" disabled={action.pending !== null} loading={action.pending === "Notifications enabled"} onClick={() => void action.run("Notifications enabled", () => call("/api/v2/ting-registration", { method: "PUT" }))}>Enable notifications</Button> : null}
+            </Row>
+          </Rows>
+        ) : settings.error ? null : <RowsSkeleton rows={1} />}
+      </Section>
+      <Section title="Report a problem">
+        <Box>
+          <form className={styles.form} onSubmit={event => { event.preventDefault(); void action.run("Report sent", report); }}>
+            <Textarea label="What happened?" required value={message} onChange={event => setMessage(event.target.value)} />
+            <Button type="submit" loading={action.pending === "Report sent"}>Send report</Button>
+          </form>
+        </Box>
+        <ResourceError error={action.error} />
+      </Section>
+    </Page>
+  );
+}

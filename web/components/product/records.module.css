@@ -1,0 +1,4 @@
+/* A fixed shape, so the list does not move as captures load. */
+.media { display: block; width: min(100%, 448px); aspect-ratio: 16 / 10; margin-top: var(--space-related); border-radius: var(--radius-control); background: var(--surface-muted); object-fit: contain; }
+.audio { display: block; width: min(100%, 420px); margin-top: var(--space-related); }
+.problem { display: block; margin-top: var(--space-tight); color: var(--danger); }

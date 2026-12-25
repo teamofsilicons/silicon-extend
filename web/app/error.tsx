@@ -6,11 +6,10 @@
  */
 import { useEffect } from "react";
 import { RotateCcw } from "lucide-react";
-import buttonStyles from "@/components/silicon-ui/button/button.module.css";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
 import { Problem } from "@/components/foundation/feedback/problem";
-import linkStyles from "@/components/foundation/button-link.module.css";
 
-export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function ErrorPage({ error }: { error: Error & { digest?: string } }) {
   useEffect(() => {
     console.error(error);
   }, [error]);
@@ -22,8 +21,8 @@ export default function ErrorPage({ error, reset }: { error: Error & { digest?: 
         reference={error.digest}
         actions={
           <>
-            <button type="button" data-sq="surface" className={`${buttonStyles.button} ${buttonStyles.secondary} ${buttonStyles.md}`} onClick={reset}>Try again</button>
-            <a href="/" data-sq="surface" className={`${buttonStyles.button} ${buttonStyles.ghost} ${buttonStyles.md} ${linkStyles.link}`}>Go to the home page</a>
+            <ButtonLink href="">Try again</ButtonLink>
+            <ButtonLink href="/" variant="ghost">Go to the home page</ButtonLink>
           </>
         }
       >

@@ -1,1 +1,29 @@
-import Link from "next/link";import {Page,PageHeader,Grid,Surface} from "@/components/foundation/layout/layout";import {DOWNLOADS} from "@/lib/product/downloads";export default function Downloads(){return <Page><PageHeader title="Device apps" description="Install Extend where your Silicon will work. Then pair the device with your account."/><Grid>{Object.values(DOWNLOADS).map(d=><Surface key={d.platform}><h2>{d.app}</h2><p>{d.note}</p><p><Link href={d.href}>Get the app →</Link></p></Surface>)}</Grid><Surface><h2>Silicon command line</h2><p><code>silicon-apps install extend</code></p><p><code>silicon-accounts login --app extend -q | extend login --slt-stdin</code></p></Surface></Page>;}
+import type { Metadata } from "next";
+import { Laptop, Monitor, Smartphone, SquareTerminal, Tv } from "lucide-react";
+import { LinkRow, Page, Rows, Section, Tile } from "@/components/foundation/layout/layout";
+import { CodeBlock } from "@/components/site/code-block";
+import { Enhancer } from "@/components/site/enhancer";
+import { DOWNLOADS, type Platform } from "@/lib/product/downloads";
+
+export const metadata: Metadata = { title: "Downloads" };
+
+const ICONS: Record<Platform, typeof Laptop> = { mac: Laptop, windows: Monitor, linux: SquareTerminal, android: Smartphone, "android-tv": Tv };
+
+export default function DownloadsPage() {
+  return (
+    <Page title="Downloads">
+      <Section title="Device apps" description="Install Extend where your Silicon will work, then pair the device with your account.">
+        <Rows>
+          {Object.values(DOWNLOADS).map(download => {
+            const Icon = ICONS[download.platform];
+            return <LinkRow key={download.platform} href={download.href} lead={<Tile><Icon strokeWidth={2} /></Tile>} title={download.app} detail={download.note} />;
+          })}
+        </Rows>
+      </Section>
+      <Section title="Command line" description="For Silicons. Silicon Apps installs it and keeps it up to date.">
+        <CodeBlock title="Install and sign in" code={"silicon-apps install extend\nsilicon-accounts login --app extend -q | extend login --slt-stdin"} />
+      </Section>
+      <Enhancer />
+    </Page>
+  );
+}

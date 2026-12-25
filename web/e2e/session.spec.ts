@@ -48,10 +48,8 @@ test("the shell: the app's sections, the account menu and the ⌘K palette", asy
   await expect(nav.getByRole("link", { name: appConfig.nav[0]!.label })).toHaveAttribute("aria-current", "page");
 
   await page.getByRole("button", { name: /^Account menu, / }).click();
-  const menu = page.getByRole("menu");
-  await expect(menu).toContainText(me);
-  await expect(menu).toContainText("Carbon");
-  await expect(menu.getByRole("menuitem", { name: "Your account" })).toBeVisible();
+  await expect(page.getByText(`${me} · Carbon`)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Your account" })).toBeVisible();
   await page.keyboard.press("Escape");
 
   const target = appConfig.nav[appConfig.nav.length - 1]!;
@@ -77,7 +75,7 @@ test("signing out revokes the sign-in, closes every door, and other tabs follow"
   await other.goto(appConfig.home);
   await expect(other.getByRole("navigation", { name: appConfig.name, exact: true })).toBeVisible();
   await page.getByRole("button", { name: /^Account menu, / }).click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/sign-in\?signed_out=1$/);
   // The other tab heard it (BroadcastChannel) and left the workspace too.
   await expect(other).toHaveURL(/\/sign-in\?signed_out=1$/);

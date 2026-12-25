@@ -9,6 +9,8 @@ import { expect, test, type Browser, type BrowserContext, type Page } from "@pla
 import { accountsSession, appConfig, BASE, runAccounts, signIn } from "./support";
 
 const AXE = join(process.cwd(), "node_modules", "axe-core", "axe.min.js");
+// Off: it counts words nobody sees (Silicon UI's aria-hidden initials, and the second copy of a hold button's label) as visible.
+const RULES = { "label-content-name-mismatch": { enabled: false } };
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 test.describe.configure({ mode: "serial" });
@@ -21,10 +23,10 @@ async function audit(page: Page, label: string) {
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== "running"), undefined, { timeout: 5_000 }).catch(() => undefined);
   await page.waitForTimeout(500);
   await page.addScriptTag({ path: AXE });
-  const result = await page.evaluate(async tags => {
+  const result = await page.evaluate(async ({ tags, rules }) => {
     const axe = (window as unknown as { axe: { run: (context: Document, options: object) => Promise<{ violations: Array<{ id: string; impact: string; help: string; nodes: Array<{ target: string[]; failureSummary: string }> }> }> } }).axe;
-    return axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] });
-  }, TAGS);
+    return axe.run(document, { runOnly: { type: "tag", values: tags }, rules, resultTypes: ["violations"] });
+  }, { tags: TAGS, rules: RULES });
   const problems = result.violations.map(violation => `${violation.id} (${violation.impact}): ${violation.help}\n${violation.nodes.slice(0, 4).map(node => `    ${node.target.join(" ")}: ${node.failureSummary.replace(/\s+/g, " ")}`).join("\n")}`);
   mkdirSync("screens",{recursive:true});
   await page.screenshot({path:`screens/${label.replaceAll(/[^a-z0-9]+/gi,"-")}.png`,fullPage:true});
