@@ -1,5 +1,13 @@
 # Parallel Accounts production release
 
+## IAM retirement follow-up (2026-10-29)
+
+The old IAM service could no longer start after IAM was retired. Production Caddy now routes both `backend.extend.teamofsilicons.com` and `api.extend.teamofsilicons.com` to `extend-accounts-api`; the old IAM `extend.service` is stopped and disabled. The prior Caddy configuration is retained on the host as `/etc/extend/Caddyfile.before-iam-retirement-20261029`. This host configuration and systemd state survive normal service and host restarts.
+
+The two databases remain separate and their contents have not been migrated. Before the route change, the old database had nine device records, all marked removed and with no active device credentials; the Accounts database had one removed device record. A previously unpaired Mac client created a fresh enrollment through the new route, but a Carbon must still complete pairing. Account-management routes from Extend 3 return 410 and require an Accounts-compatible client; device protocol v1 remains supported. Historical records remain in the old database and are not exposed in the Accounts app.
+
+**Host-replacement drift:** `deploy/aws/standalone.yaml` still bootstraps the old IAM service and its Caddy upstream. The Accounts runtime is installed separately, so editing that upstream alone would leave a replacement host without an API. Before replacing the instance or re-running its original bootstrap, prepare a coordinated deployment that installs the Accounts service, restores both Caddy routes and keeps the legacy service disabled. Do not deploy the legacy bootstrap unchanged. The route change has not been incorporated into the CloudFormation stack.
+
 The user narrowed the production rollout on 2026-10-10 to the apps themselves. Existing IAM Silicons and custody are not imported, linked, re-enrolled or updated through Honeycomb. This plan supersedes the in-place production steps in `cutover.md`; that document remains historical reference for the earlier migration design.
 
 - Accounts API origin: `https://api.extend.teamofsilicons.com`.
