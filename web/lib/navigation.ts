@@ -3,21 +3,15 @@
  * page transition goes between two of them (forward down the sidebar, back up it, a fade inside one section).
  */
 import { appConfig, type NavItem } from "./app.config";
+import type { AccountKind } from "./format";
 
-/** The nav item an address belongs to (the longest matching href wins), or null. */
-export function navItemFor(pathname: string): NavItem | null {
-  let best: NavItem | null = null;
-  for (const item of appConfig.nav) {
-    const match = pathname === item.href || ((item.prefix ?? true) && pathname.startsWith(`${item.href}/`));
-    if (match && (!best || item.href.length > best.href.length)) best = item;
-  }
-  return best;
-}
+/** The sections an account sees: "Your Silicons" is a Carbon's page. */
+export const navFor = (kind: AccountKind): NavItem[] => appConfig.nav.filter(item => kind === "carbon" || item.href !== "/silicons");
 
-const indexOf = (pathname: string) => {
-  const item = navItemFor(pathname);
-  return item ? appConfig.nav.indexOf(item) : -1;
-};
+const indexOf = (pathname: string) => appConfig.nav.findIndex(item => pathname === item.href || pathname.startsWith(`${item.href}/`));
+
+/** The section an address belongs to. */
+export const navItemFor = (pathname: string): NavItem | undefined => appConfig.nav[indexOf(pathname)];
 
 /** The view-transition type for moving between two addresses. */
 export function navigationType(from: string, to: string): "nav-forward" | "nav-back" | "nav-fade" {

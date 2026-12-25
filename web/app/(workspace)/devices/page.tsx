@@ -1,2 +1,13 @@
-import {Devices} from "@/components/product/devices";import type {Device,Page} from "@/lib/product/types";import {tryApiFetch} from "@/lib/server/rsc";import {ErrorAlert} from "@/components/foundation/feedback/error-alert";import type {Envelope} from "@/components/product/common";
-export default async function Route(){const r=await tryApiFetch<Envelope<Page<Device>>>("/api/v2/devices?scope=all&limit=50");return r.error?<ErrorAlert error={r.error}/>:<Devices initial={r.data.data}/>;}
+import type { Metadata } from "next";
+import { LoadProblem } from "@/components/foundation/feedback/load-problem";
+import type { Envelope } from "@/components/product/common";
+import { Devices } from "@/components/product/devices";
+import type { Device, Page } from "@/lib/product/types";
+import { tryApiFetch } from "@/lib/server/rsc";
+
+export const metadata: Metadata = { title: "Devices" };
+
+export default async function DevicesPage() {
+  const devices = await tryApiFetch<Envelope<Page<Device>>>("/api/v2/devices?scope=all&limit=50");
+  return devices.error ? <LoadProblem title="Devices" error={devices.error} /> : <Devices initial={devices.data.data} />;
+}

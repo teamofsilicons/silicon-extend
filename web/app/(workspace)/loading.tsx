@@ -1,1 +1,1 @@
-import {PageSkeleton} from "@/components/foundation/feedback/page-skeleton";export default function Loading(){return <PageSkeleton/>;}
+export { PageSkeleton as default } from "@/components/foundation/feedback/page-skeleton";

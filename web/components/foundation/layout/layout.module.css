@@ -1,71 +1,40 @@
-/* Layout primitives for account pages. One page container per page; everything inside fills its column. */
+/* Pinned to the top of what scrolls: the window, or from 900px the shell's page box. */
+.bar { position: sticky; z-index: var(--layer-sticky); top: var(--top-height, 0px); padding: var(--space-related) calc(var(--space-inset) + var(--space-hair)); border-bottom: 1px solid var(--border); background: var(--surface); }
+.barRow { display: flex; min-height: var(--control-height-sm); align-items: center; justify-content: space-between; gap: var(--space-group); }
+.barRow > :last-child:not(h1) { flex: none; }
+.pageTitle { min-width: 0; font: var(--h1); letter-spacing: var(--h1-tracking); overflow-wrap: anywhere; }
+.parent { display: inline-flex; min-height: calc(var(--control-height-xs) + var(--space-tight)); align-items: center; color: var(--text-secondary); font: var(--small); letter-spacing: var(--small-tracking); text-decoration: none; }
+.parent:hover { color: var(--foreground); }
 
-.page {
-  width: 100%;
-  max-width: var(--page-max);
-  min-width: 0;
-  margin-inline: auto;
-  padding: clamp(8px, 2vw, 24px) var(--gutter) var(--dock-clearance);
-  display: grid;
-  align-content: start;
-  gap: clamp(32px, 4vw, 48px);
-}
+.page { display: grid; width: 100%; max-width: calc(var(--page-narrow) + 2 * var(--gutter)); margin-inline: auto; padding: var(--space-block) var(--gutter) var(--page-end); align-content: start; gap: var(--space-block); }
+.page[data-width="wide"] { max-width: calc(var(--page-max) + 2 * var(--gutter)); }
 .page > * { min-width: 0; }
-/* Narrow pages keep the container's left edge (heading, cards and the brand line up) and narrow their column only. */
-.page[data-width="narrow"] > * { max-width: var(--page-narrow); }
-.page[data-width="reading"] > * { max-width: 880px; }
 
-/* Page header: the one h1, in the display serif, with an optional line of context and actions. */
-.header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-4) var(--space-6); }
-.headerText { display: grid; min-width: 0; gap: var(--space-3); }
-.title { margin: 0; color: var(--accent-ink); font-family: var(--font-serif); font-size: clamp(2rem, 1.6rem + 1.6vw, 2.625rem); font-weight: 400; letter-spacing: -.01em; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
-.header[data-size="entity"] .title { font-size: clamp(var(--text-2xl), 3.2vw, 2.5rem); line-height: 1.08; }
-.description { max-width: 62ch; margin: 0; color: var(--text-secondary); font-size: var(--text-base); line-height: var(--leading-body); text-wrap: pretty; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); }
-.back { display: inline-flex; width: fit-content; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1); color: var(--text-secondary); font-size: var(--text-sm); text-decoration: none; transition: color var(--duration-fast) var(--ease-standard); }
-.back:hover, .back:focus-visible { color: var(--foreground); }
-@media (max-width: 640px) {
-  .header { grid-template-columns: minmax(0, 1fr); align-items: start; }
-  .actions { justify-content: flex-start; }
-}
+.section { display: grid; min-width: 0; gap: var(--space-related); }
+.section > * { min-width: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--space-related) var(--space-inset); }
+.headText { display: grid; gap: var(--space-hair); }
+.title { font: var(--h2); letter-spacing: var(--h2-tracking); }
+.description { max-width: 70ch; color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); }
 
-/* Sections inside a page. */
-.section { display: grid; min-width: 0; gap: var(--space-4); }
-.sectionHeader { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-2) var(--space-4); }
-.sectionText { display: grid; min-width: 0; gap: var(--space-1); }
-.sectionTitle { margin: 0; color: var(--foreground); font-family: var(--font-serif); font-size: 1.375rem; font-weight: 400; letter-spacing: -.005em; line-height: 1.3; }
-.sectionDescription { max-width: 62ch; margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: var(--leading-body); }
+.box { overflow: hidden; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.padded { display: grid; gap: var(--space-inset); padding: var(--space-inset); }
+.padded > * { min-width: 0; }
 
-.stack { display: flex; min-width: 0; flex-direction: column; }
-.cluster { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; }
-.grid { display: grid; min-width: 0; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--grid-min, 260px)), 1fr)); }
-.stack > *, .cluster > *, .grid > * { min-width: 0; }
+.box > li + li { border-top: 1px solid var(--border-subtle); }
+.row { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-related) var(--space-group); padding: var(--space-group) var(--space-inset); }
+.row:has(.note) { align-items: flex-start; }
+.text { display: grid; min-width: min(100%, 10rem); flex: 1; }
+.rowTitle { overflow-wrap: anywhere; }
+.detail { color: var(--text-secondary); font: var(--small); letter-spacing: var(--small-tracking); overflow-wrap: anywhere; }
+.note { margin-top: var(--space-tight); color: var(--text-soft); font: var(--small); letter-spacing: var(--small-tracking); overflow-wrap: anywhere; }
+.end { display: flex; flex: none; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--space-related); }
+.link { flex-wrap: nowrap; color: inherit; text-decoration: none; transition: background-color var(--duration-fast) var(--ease-standard); }
+.link:hover { background: var(--neutral-2); color: inherit; }
+.link:focus-visible { border-radius: inherit; outline: 2px solid var(--accent); outline-offset: -2px; background: none; box-shadow: none; color: inherit; text-decoration: none; }
+.chevron { color: var(--text-muted); }
 
-/* A bordered squircle surface for one region of content. Never nest surfaces. */
-.surface { --sq-r: var(--radius-surface); --sq-fill: var(--surface); --sq-stroke: var(--border); position: relative; min-width: 0; border: 1px solid var(--sq-stroke); background: var(--sq-fill); padding: var(--space-6); }
-.surface[data-padding="none"] { padding: 0; }
-.surface[data-padding="sm"] { padding: var(--space-4); }
-@media (max-width: 480px) { .surface { padding: var(--space-5); } }
+.tile { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border-radius: var(--radius-control); background: var(--surface-muted); color: var(--text-secondary); }
+.tile svg { width: 16px; height: 16px; }
 
-/* Settings: one bordered group per section, rows divided by hairlines (Arc composition). */
-.group { --sq-r: var(--radius-panel); --sq-fill: var(--surface); --sq-stroke: var(--border); position: relative; min-width: 0; border: 1px solid var(--sq-stroke); background: var(--sq-fill); }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3) var(--space-6); min-height: 64px; padding: var(--space-4) var(--space-5); }
-.row + .row { border-top: 1px solid var(--border-subtle); }
-.rowText { display: grid; min-width: 0; gap: 2px; }
-.rowLabel { color: var(--foreground); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); overflow-wrap: anywhere; }
-.rowDescription { color: var(--text-secondary); font-size: var(--text-sm); line-height: var(--leading-body); overflow-wrap: anywhere; }
-.rowControl { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-@media (max-width: 560px) {
-  .row:not([data-inline]) { grid-template-columns: minmax(0, 1fr); }
-  .row:not([data-inline]) .rowControl { justify-content: flex-start; }
-}
-
-/* Label and value pairs with hairlines between them. */
-.list { display: grid; min-width: 0; margin: 0; }
-.item { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr); gap: var(--space-4); padding: var(--space-3) 0; border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); line-height: var(--leading-body); }
-.item:first-child { border-top: 0; }
-.item dt { color: var(--text-secondary); }
-.item dd { min-width: 0; margin: 0; color: var(--foreground); overflow-wrap: anywhere; }
-@media (max-width: 480px) { .item { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); } }
-
-@media (prefers-reduced-motion: reduce) { .back { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .link { transition: none; } }

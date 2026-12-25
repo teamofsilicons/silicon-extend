@@ -1,8 +1,8 @@
 /** Any address the site does not know: a public page, server-rendered, in the landing page's frame. */
 import type { Metadata } from "next";
 import { Compass } from "lucide-react";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
 import { Problem } from "@/components/foundation/feedback/problem";
-import { Action } from "@/components/site/action";
 import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
 import { appConfig } from "@/lib/app.config";
@@ -21,8 +21,8 @@ export default async function NotFound() {
           title="Nothing lives at this address"
           actions={
             <>
-              <Action href={signedIn ? appConfig.home : "/"}>{signedIn ? `Open ${appConfig.name}` : "Go to the home page"}</Action>
-              <Action href={appConfig.links.docs} variant="secondary" rel="noopener">Read the docs</Action>
+              <ButtonLink href={signedIn ? appConfig.home : "/"}>{signedIn ? `Open ${appConfig.name}` : "Go to the home page"}</ButtonLink>
+              <ButtonLink href="/docs" variant="secondary">Read the docs</ButtonLink>
             </>
           }
         >

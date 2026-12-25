@@ -1,0 +1,9 @@
+.form { display: grid; max-width: 480px; justify-items: start; gap: var(--space-comfort); }
+.form > * { min-width: 0; }
+.form > :not(button, .actions) { width: 100%; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-related); }
+.fieldset { display: grid; gap: var(--space-group); margin: 0; padding: 0; border: 0; }
+.fieldset legend { margin-bottom: var(--space-related); padding: 0; font: var(--label); letter-spacing: var(--label-tracking); }
+.note { color: var(--text-secondary); font: var(--small); letter-spacing: var(--small-tracking); }
+.badges { display: flex; flex-wrap: wrap; gap: var(--space-related); }
+.links { display: flex; flex-wrap: wrap; gap: var(--space-tight) var(--space-comfort); }

@@ -1,34 +1,22 @@
-/**
- * The public pages' footer (server-rendered), one quiet line as on Silicon Writings and the Silicon Apps store: the
- * copyright in the pixel face and a few links (the docs, the app's page in the store, what a Silicon can read here,
- * the source when the app names one).
- */
+/** The public pages' footer (server-rendered): whose site it is, and where else to go. */
+import { AppGlyph } from "@/components/foundation/brand/app-mark";
 import { appConfig } from "@/lib/app.config";
 import styles from "./site.module.css";
 
-const LINKS: Array<{ href: string; label: string; external?: boolean }> = [
-  { href: appConfig.links.docs, label: "Docs", external: true },
-  { href: appConfig.links.store, label: "Silicon Apps", external: true },
-  { href: "https://accounts.teamofsilicons.com", label: "Silicon Accounts", external: true },
+const LINKS = [
+  { href: "/docs", label: "Docs" },
+  { href: appConfig.links.store, label: "Silicon Apps" },
+  { href: "https://accounts.teamofsilicons.com", label: "Silicon Accounts" },
   { href: "/llms.txt", label: "llms.txt" },
-  ...(appConfig.links.source ? [{ href: appConfig.links.source, label: "Source", external: true }] : []),
 ];
 
 export function SiteFooter() {
   return (
     <footer className={styles.footer}>
-      <div className={styles.footerInner}>
-        <p className={styles.copyright}>© {new Date().getFullYear()} Team of Silicons</p>
-        <nav aria-label="Footer">
-          <ul role="list" className={styles.footerLinks}>
-            {LINKS.map(link => (
-              <li key={link.label}>
-                <a href={link.href} className={styles.footerLink} rel={link.external ? "noopener" : undefined}>{link.label}</a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </div>
+      <p><AppGlyph size={16} />© {new Date().getFullYear()} Team of Silicons</p>
+      <nav aria-label="Footer">
+        <ul role="list">{LINKS.map(link => <li key={link.href}><a href={link.href} rel="noopener">{link.label}</a></li>)}</ul>
+      </nav>
     </footer>
   );
 }

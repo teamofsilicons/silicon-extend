@@ -1,21 +1,22 @@
 "use client";
+
+/** The account's Silicon Contacts address book, used in Extend for names, photos and finding people. */
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Page,
-  PageHeader,
-  Section,
-  Surface,
-} from "@/components/foundation/layout/layout";
-import { Input } from "@/components/silicon-ui/input/input";
-import { Button } from "@/components/silicon-ui/button/button";
-import { useSessionView } from "@/lib/client/session";
-import { call, Feedback, ResourceError, useAction } from "./common";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BookUser, ContactRound } from "lucide-react";
+import { Button } from "@teamofsilicons/silicon-ui/button";
+import { Input } from "@teamofsilicons/silicon-ui/input";
+import { RowsSkeleton } from "@/components/foundation/feedback/page-skeleton";
+import { Box, Page, Row, Rows, Section } from "@/components/foundation/layout/layout";
+import { useAccount } from "@/lib/client/session";
+import { call, Empty, ResourceError, useAction } from "./common";
 import { PersonCard, PersonPicker, type Person } from "./people";
-import styles from "./product.module.css";
+import styles from "./form.module.css";
+
+const PAGE_SIZE = 50;
 
 export function Contacts() {
-  const { account } = useSessionView();
+  const account = useAccount();
   const cache = useQueryClient();
   const action = useAction();
   const [person, setPerson] = useState<Person | null>(null);
@@ -23,164 +24,91 @@ export function Contacts() {
   const [trust, setTrust] = useState("1");
   const [offset, setOffset] = useState(0);
   const connection = useQuery({
-    queryKey: ["contacts-connection", account?.uuid],
-    queryFn: ({ signal }) =>
-      call<{ connected: boolean }>("/api/v2/contacts/connection", { signal }),
+    queryKey: ["contacts-connection", account.uuid],
+    queryFn: ({ signal }) => call<{ connected: boolean }>("/api/v2/contacts/connection", { signal }),
   });
   const connected = connection.data?.connected;
   const contacts = useQuery({
-    queryKey: ["contacts", account?.uuid, offset],
-    queryFn: ({ signal }) =>
-      call<{ items: Person[]; total: number }>(
-        "/api/v2/contacts?limit=50&offset=" + offset,
-        { signal },
-      ),
+    queryKey: ["contacts", account.uuid, offset],
+    queryFn: ({ signal }) => call<{ items: Person[]; total: number }>(`/api/v2/contacts?limit=${PAGE_SIZE}&offset=${offset}`, { signal }),
     enabled: connected === true,
+    placeholderData: keepPreviousData,
   });
-  function select(p: Person | null) {
-    setPerson(p);
-    setName(p?.display_name || p?.id || "");
-    setTrust(String(p?.trust || 1));
+
+  function select(next: Person | null) {
+    setPerson(next);
+    setName(next?.display_name || next?.id || "");
+    setTrust(String(next?.trust || 1));
   }
-  async function toggle(enabled: boolean) {
-    await call("/api/v2/contacts/connection", {
-      method: "PUT",
-      body: { type: "contacts_connection", data: { enabled } },
-    });
-    cache.setQueryData(["contacts-connection", account?.uuid], {
-      connected: enabled,
-    });
-    for (const key of ["person", "people", "contacts"])
-      await cache.resetQueries({ queryKey: [key, account?.uuid] });
+  async function connect(enabled: boolean) {
+    await call("/api/v2/contacts/connection", { method: "PUT", body: { type: "contacts_connection", data: { enabled } } });
+    cache.setQueryData(["contacts-connection", account.uuid], { connected: enabled });
+    // Names and photos come from the address book, so every one of them is looked up again.
+    await Promise.all(["person", "people", "contacts"].map(key => cache.resetQueries({ queryKey: [key, account.uuid] })));
     select(null);
     setOffset(0);
   }
+  async function save() {
+    if (!person) return;
+    await call("/api/v2/contacts", { method: "POST", body: { type: "contact", data: { id: person.uuid, name, trust: Number(trust) } } });
+    await Promise.all(["person", "people"].map(key => cache.invalidateQueries({ queryKey: [key, account.uuid] })));
+    select(null);
+  }
+
+  const total = contacts.data?.total ?? 0;
   return (
-    <Page width="narrow">
-      <PageHeader
-        title="Contacts"
-        description="Use your Silicon Contacts address book in Extend."
-      />
-      <ResourceError error={connection.error} />
-      <Feedback action={action} />
-      {connected === false && (
-        <Surface>
-          <p>
-            Connect your address book to see saved names and photos, find
-            trusted contacts, and save people here.
-          </p>
-          <Button
-            loading={action.busy}
-            onClick={() =>
-              void action.run(() => toggle(true), "Contacts connected")
-            }
-          >
-            Connect Silicon Contacts
-          </Button>
-        </Surface>
-      )}
-      {connected === true && (
+    <Page title="Contacts" actions={connected ? <Button variant="secondary" size="sm" loading={action.pending === "Contacts disconnected"} disabled={action.pending !== null} onClick={() => void action.run("Contacts disconnected", () => connect(false))}>Disconnect</Button> : undefined}>
+      <ResourceError error={connection.error} retry={() => void connection.refetch()} />
+      <ResourceError error={action.error} />
+      {connection.isPending ? <RowsSkeleton /> : null}
+      {connected === false ? (
+        <Empty
+          icon={<BookUser strokeWidth={1.5} />}
+          title="Use your address book here"
+          description="See the names and photos you saved, find Carbons and Silicons you trust, and save new ones."
+          action={<Button loading={action.pending !== null} onClick={() => void action.run("Contacts connected", () => connect(true))}>Connect Silicon Contacts</Button>}
+        />
+      ) : null}
+      {connected ? (
         <>
           <Section title={person?.trust ? "Edit contact" : "Add a contact"}>
-            <Surface>
-              <form
-                className={styles.form}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (person)
-                    void action.run(async () => {
-                      await call("/api/v2/contacts", {
-                        method: "POST",
-                        body: {
-                          type: "contact",
-                          data: { id: person.uuid, name, trust: Number(trust) },
-                        },
-                      });
-                      select(null);
-                    }, "Contact saved");
-                }}
-              >
-                <PersonPicker
-                  label="Carbon or Silicon"
-                  value={person}
-                  onChange={select}
-                />
-                {person && (
+            <Box>
+              <form className={styles.form} onSubmit={event => { event.preventDefault(); void action.run("Contact saved", save); }}>
+                <PersonPicker label="Carbon or Silicon" value={person} onChange={select} />
+                {person ? (
                   <>
-                    <Input
-                      required
-                      label="Saved name"
-                      maxLength={200}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                    <Input
-                      required
-                      label="Trust"
-                      type="number"
-                      min={1}
-                      max={255}
-                      description="1 is saved. 2 is trusted. Higher values appear first."
-                      value={trust}
-                      onChange={(e) => setTrust(e.target.value)}
-                    />
+                    <Input required label="Saved name" maxLength={200} value={name} onChange={event => setName(event.target.value)} />
+                    <Input required label="Trust" type="number" min={1} max={255} description="1 is saved. 2 is trusted. Higher values appear first." value={trust} onChange={event => setTrust(event.target.value)} />
                   </>
-                )}
-                <Button type="submit" disabled={!person} loading={action.busy}>
-                  Save contact
-                </Button>
+                ) : null}
+                <Button type="submit" disabled={!person} loading={action.pending === "Contact saved"}>Save contact</Button>
               </form>
-            </Surface>
+            </Box>
           </Section>
           <Section title="Saved contacts">
-            <Surface>
-              <ResourceError error={contacts.error} />
-              {contacts.data?.items.map((p) => (
-                <div key={p.uuid} className={styles.item}>
-                  <div className={styles.spread}>
-                    <PersonCard person={p} />
-                    <Button variant="ghost" onClick={() => select(p)}>
-                      Edit
-                    </Button>
-                  </div>
-                  <small>
-                    Trust {p.trust}
-                    {p.blocked ? " · Blocked" : ""}
-                  </small>
-                </div>
-              ))}
-              {contacts.data?.total === 0 && <p>Your address book is empty.</p>}
+            <ResourceError error={contacts.error} retry={() => void contacts.refetch()} />
+            {contacts.data?.items.length ? (
+              <Rows>
+                {contacts.data.items.map(contact => (
+                  <Row key={contact.uuid} title={<PersonCard person={contact} />}>
+                    <span className={styles.note}>Trust {contact.trust}{contact.blocked ? " · Blocked" : ""}</span>
+                    <Button variant="ghost" size="sm" aria-label={`Edit ${contact.display_name || contact.id}`} onClick={() => { select(contact); document.getElementById("main")?.scrollTo(0, 0); }}>Edit</Button>
+                  </Row>
+                ))}
+              </Rows>
+            ) : contacts.data ? (
+              <Empty icon={<ContactRound strokeWidth={1.5} />} title="No contacts yet" description="Save a Carbon or Silicon above and it is listed here." />
+            ) : contacts.error ? null : <RowsSkeleton />}
+            {total > PAGE_SIZE ? (
               <div className={styles.actions}>
-                {offset > 0 && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => setOffset(offset - 50)}
-                  >
-                    Previous
-                  </Button>
-                )}
-                {contacts.data && offset + 50 < contacts.data.total && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => setOffset(offset + 50)}
-                  >
-                    Next
-                  </Button>
-                )}
+                <Button variant="secondary" size="sm" disabled={offset === 0} onClick={() => setOffset(offset - PAGE_SIZE)}>Previous</Button>
+                <Button variant="secondary" size="sm" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(offset + PAGE_SIZE)}>Next</Button>
+                <span className={styles.note}>{offset + 1} to {Math.min(offset + PAGE_SIZE, total)} of {total}</span>
               </div>
-            </Surface>
+            ) : null}
           </Section>
-          <Button
-            variant="ghost"
-            loading={action.busy}
-            onClick={() =>
-              void action.run(() => toggle(false), "Contacts disconnected")
-            }
-          >
-            Disconnect Silicon Contacts
-          </Button>
         </>
-      )}
+      ) : null}
     </Page>
   );
 }

@@ -1,2 +1,14 @@
-.loading { display: grid; gap: var(--space-6); }
-.header { display: grid; gap: var(--space-3); margin-bottom: var(--space-2); }
+/* The measures of PageBar, layout.module.css's page and its rows, so nothing moves when they arrive. */
+.bar { display: flex; align-items: center; height: calc(var(--control-height-sm) + 2 * var(--space-related) + 1px); padding-inline: calc(var(--space-inset) + var(--space-hair)); border-bottom: 1px solid var(--border); background: var(--surface); }
+.page { width: 100%; max-width: calc(var(--page-narrow) + 2 * var(--gutter)); margin-inline: auto; padding: var(--space-block) var(--gutter); }
+.rows { overflow: clip; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+.row { display: flex; align-items: center; gap: var(--space-group); padding: var(--space-group) var(--space-inset); }
+.row + .row { border-top: 1px solid var(--border-subtle); }
+.lines { display: grid; flex: 1; gap: var(--space-related); }
+.title, .lead, .lines > span { border-radius: var(--radius-control); background: var(--surface-muted); animation: pulse 1.6s var(--ease-in-out) infinite; }
+.title { width: 160px; height: 20px; }
+.lead { width: 28px; height: 28px; }
+.lines > span { width: min(220px, 60%); height: 14px; }
+.lines > span + span { width: min(320px, 80%); height: 11px; }
+@keyframes pulse { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .title, .lead, .lines > span { animation: none; } }

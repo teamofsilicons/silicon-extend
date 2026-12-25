@@ -1,2 +1,8 @@
-import {AddDevice} from "@/components/product/devices";
-export default async function Route(){return <AddDevice/>;}
+import type { Metadata } from "next";
+import { AddDevice } from "@/components/product/add-device";
+
+export const metadata: Metadata = { title: "Add a device" };
+
+export default function AddDevicePage() {
+  return <AddDevice />;
+}

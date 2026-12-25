@@ -1,19 +1,79 @@
 "use client";
+
+/** Devices: every device the account owns or can use, as cards. */
 import Link from "next/link";
-import {useState} from "react";
-import {useRouter} from "next/navigation";
-import {MonitorSmartphone,ArrowUpRight} from "lucide-react";
-import {Page as Layout,PageHeader,Surface,Section} from "@/components/foundation/layout/layout";
-import {Button} from "@/components/silicon-ui/button/button";
-import {Input} from "@/components/silicon-ui/input/input";
-import {call,useResource,useAction,Feedback,Empty,ResourceError,More} from "./common";
-import type {Device,Page} from "@/lib/product/types";
-import { PersonLabel } from "./people";
-import { Teams, useOrganizations } from "./organization-devices";
-import {useSessionView} from "@/lib/client/session";
-import styles from "./product.module.css";
-export function Devices({initial}:{initial:Page<Device>}){const {account}=useSessionView();const orgs=useOrganizations();const canPair=account?.kind==="carbon" || orgs.data?.organizations.some(o=>o.capabilities.admin || o.capabilities.owner);const [search,setSearch]=useState("");const [removed,setRemoved]=useState(false);const [cursor,setCursor]=useState("");const q=useResource<Page<Device>>(`/api/v2/devices?scope=all&limit=50${removed?"&include_removed=true":""}${cursor?`&cursor=${cursor}`:""}`,removed||cursor?undefined:initial);const items=q.data?.items.filter(d=>d.name.toLowerCase().includes(search.toLowerCase()));return <Layout><PageHeader title="Your devices" description="Devices you own or can use." actions={canPair?<Link href="/devices/new">Add a device →</Link>:undefined}/><div className={styles.row}><Input label="Find a device" value={search} onChange={e=>setSearch(e.target.value)}/>{account?.kind==="carbon" && <label className={styles.check}><input type="checkbox" checked={removed} onChange={e=>setRemoved(e.target.checked)}/>Show removed devices</label>}</div><ResourceError error={q.error}/><div className={styles.grid}>{items?.map(d=><Link data-sq="surface" className={styles.card} key={d.device_id} href={`/devices/${d.device_id}`}><div className={styles.spread}><MonitorSmartphone size={26} className={styles.icon}/><ArrowUpRight size={18}/></div><h2>{d.name}</h2>{d.organization && <p>{d.organization.id}</p>}<p className={styles.muted}>{d.os.replaceAll("_"," ")} · {d.kind}</p><strong>{d.removed_at?"Removed":d.in_use?<>In use by <PersonLabel id={d.in_use.silicon_id}/></>:d.in_use_by_other?"In use":d.online?d.awake===false?"Asleep":"Ready":"Offline"}</strong><p className={styles.muted}>{d.days_left!==undefined?`${d.days_left} days left on this pairing`:""}</p></Link>)}</div>{!items?.length?<Surface><Empty>{search?"No devices match this name.":canPair?"Pair a device to get started.":"Devices shared with you or your team will appear here."}{canPair&&<><br/><Link href="/devices/new">Add a device</Link></>}</Empty></Surface>:null}<More cursor={q.data?.next_cursor} onMore={()=>setCursor(q.data?.next_cursor??"")}/></Layout>;}
-export function AddDevice(){const ctx=useOrganizations();const {account}=useSessionView();const [org,setOrg]=useState("");const [teams,setTeams]=useState<string[]>([]);const [method,setMethod]=useState("code");const [code,setCode]=useState("");const [name,setName]=useState("");const [ttl,setTtl]=useState(14);const [banner,setBanner]=useState(true);const [host,setHost]=useState("");const [os,setOs]=useState("ios");const [address,setAddress]=useState("");const [paired,setPaired]=useState<Device|null>(null);const q=useResource<Page<Device>>("/api/v2/devices?scope=all&limit=100");const action=useAction();const router=useRouter();
-const finish=async()=>{let d=paired;if(!d){d=await call<Device>(method==="code"?"/api/v2/pairings":`/api/v2/devices/${host}/attachments`,{method:"POST",body:{type:method==="code"?"pairing":"attachment",data:{name,pair_ttl_days:ttl,...(method==="code"?{pairing_code:code,...(org?{organization_id:org,team_ids:teams}:{})}:{os,...(address?{address}:{})})}},idempotencyKey:true});setPaired(d);}if(!banner)await call(`/api/v2/devices/${d.device_id}`,{method:"PATCH",body:{type:"device",data:{in_use_indicator:"hidden"}},headers:{"If-Match":`"${d.version}"`}});router.push(`/devices/${d.device_id}`);};
-return <Layout width="narrow"><PageHeader title="Add a device" description="Choose who owns the device and who can use it." back={{href:"/devices",label:"Devices"}}/><Section title="1. Get the device ready"><Surface><p>Install Extend on your computer or Android device, then open it to see a pairing code.</p><p><Link href="/downloads">Download the device apps →</Link></p><p className={styles.muted}>An iPhone, iPad or TV connects through a computer you already paired.</p></Surface></Section><Section title="2. Pair the device"><Surface><form className={styles.form} onSubmit={e=>{e.preventDefault();void action.run(finish,"Device paired");}}><ResourceError error={ctx.error}/><label className={styles.field}>Device owner<select required={account?.kind==="silicon"} className={styles.select} data-sq="surface" disabled={!!paired} value={org} onChange={e=>{setOrg(e.target.value);setTeams([]);setHost("");}}><option value="">{account?.kind==="silicon"?"Choose an organization":"Personal"}</option>{ctx.data?.organizations.filter(o=>o.capabilities.admin||o.capabilities.owner).map(o=><option key={o.org_id} value={o.org_id}>{o.name}</option>)}</select></label>{org&&method==="code"&&ctx.data&&!paired&&<Teams context={ctx.data} org={org} selected={teams} onChange={setTeams}/>}<label className={styles.field}>Connection<select data-sq="surface" className={styles.select} value={method} disabled={!!paired} onChange={e=>setMethod(e.target.value)}><option value="code">A pairing code</option><option value="host">Through my computer</option></select></label>{method==="code"?<Input label="Pairing code" required value={code} disabled={!!paired} onChange={e=>setCode(e.target.value)}/>:<><label className={styles.field}>Computer<select required className={styles.select} data-sq="surface" value={host} onChange={e=>setHost(e.target.value)}><option value="">Choose a paired computer</option>{q.data?.items.filter(d=>d.kind==="computer"&&!d.removed_at&&(org?d.organization?.id===org&&d.organization.can_manage:!d.organization&&d.owner.uuid===account?.uuid)).map(d=><option key={d.device_id} value={d.device_id}>{d.name}</option>)}</select></label><label className={styles.field}>Device type<select data-sq="surface" className={styles.select} value={os} onChange={e=>setOs(e.target.value)}>{["ios","ipados","tvos","samsung_tv","lg_tv"].map(s=><option key={s} value={s}>{s.replaceAll("_"," ")}</option>)}</select></label><Input label="TV network address (optional)" value={address} onChange={e=>setAddress(e.target.value)}/></>}<Input label="Device name" required maxLength={64} disabled={!!paired} value={name} onChange={e=>setName(e.target.value)}/><Input label="Pairing lifetime in days" type="number" min={1} max={30} value={ttl} onChange={e=>setTtl(Number(e.target.value))}/><label className={styles.check}><input type="checkbox" checked={banner} onChange={e=>setBanner(e.target.checked)}/>Show a banner while a Silicon is using this device</label><p className={styles.muted}>This banner setting applies to the device, including its other pairings. You can change it later.</p><Button type="submit" disabled={account?.kind==="silicon"&&!org} loading={action.busy}>{paired?"Finish device settings":"Pair device"}</Button><Feedback action={action}/></form></Surface></Section></Layout>;
+import { useDeferredValue, useState } from "react";
+import { Monitor, MonitorSmartphone, SearchX, Smartphone, Tablet, Tv } from "lucide-react";
+import { Badge } from "@teamofsilicons/silicon-ui/badge";
+import { ButtonLink } from "@teamofsilicons/silicon-ui/button-link";
+import { Checkbox } from "@teamofsilicons/silicon-ui/checkbox";
+import { SearchField } from "@teamofsilicons/silicon-ui/search-field";
+import { Page } from "@/components/foundation/layout/layout";
+import { useAccount } from "@/lib/client/session";
+import { plural } from "@/lib/format";
+import { deviceStatus, osName } from "@/lib/product/devices";
+import type { Device, DeviceKind, Page as Paged } from "@/lib/product/types";
+import { List, useList } from "./common";
+import { managed, useOrganizations } from "./organizations";
+import { PersonName } from "./people";
+import styles from "./devices.module.css";
+
+const ICONS: Record<DeviceKind, typeof Monitor> = { computer: Monitor, phone: Smartphone, tablet: Tablet, tv: Tv };
+
+export function DeviceIcon({ kind }: { kind: DeviceKind }) {
+  const Icon = ICONS[kind] ?? MonitorSmartphone;
+  return <Icon size={20} strokeWidth={1.75} aria-hidden="true" />;
+}
+
+export function StatusBadge({ device }: { device: Device }) {
+  const { label, tone } = deviceStatus(device);
+  return <Badge tone={tone} size="sm">{label}</Badge>;
+}
+
+function DeviceCard({ device }: { device: Device }) {
+  const about = [osName(device.os), device.organization?.id, device.days_left === undefined || device.removed_at ? null : `${plural(device.days_left, "day")} left`];
+  return (
+    <li>
+      <Link href={`/devices/${device.device_id}`} className={styles.card} data-kind={device.kind} data-quiet={device.removed_at || !device.online ? "" : undefined}>
+        <span className={styles.wash}><span className={styles.icon}><DeviceIcon kind={device.kind} /></span></span>
+        <span className={styles.about}>
+          <span className={styles.head}><h2 className={styles.name}>{device.name}</h2><StatusBadge device={device} /></span>
+          <span className={styles.detail}>{about.filter(Boolean).join(" · ")}</span>
+          {device.in_use ? <span className={styles.detail}>In use by <PersonName id={device.in_use.silicon_id} /></span> : null}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+export function Devices({ initial }: { initial: Paged<Device> }) {
+  const account = useAccount();
+  const organizations = useOrganizations();
+  const canPair = account.kind === "carbon" || managed(organizations.data).length > 0;
+  const [search, setSearch] = useState("");
+  const [removed, setRemoved] = useState(false);
+  const term = useDeferredValue(search.trim().toLowerCase());
+  const query = useList(`/api/v2/devices?scope=all&limit=50${removed ? "&include_removed=true" : ""}`, removed ? undefined : initial);
+  const add = canPair ? <ButtonLink as={Link} href="/devices/new" size="sm">Add a device</ButtonLink> : undefined;
+  const shown = { ...query, items: query.items?.filter(device => device.name.toLowerCase().includes(term)) };
+
+  return (
+    <Page title="Devices" actions={add} width="wide">
+      {query.items?.length || removed ? (
+        <div className={styles.filters}>
+          <SearchField label="Find a device" hideLabel placeholder="Find a device" value={search} onValueChange={setSearch} />
+          {account.kind === "carbon" ? <Checkbox label="Show removed devices" checked={removed} onCheckedChange={checked => setRemoved(checked === true)} /> : null}
+        </div>
+      ) : null}
+      <List
+        query={shown}
+        wrap={cards => <ul role="list" className={styles.grid}>{cards}</ul>}
+        empty={term
+          ? { icon: <SearchX strokeWidth={1.5} />, title: "No matches", description: query.hasNextPage ? "None of the devices loaded so far has this name. Load more to keep looking." : "No device has this name." }
+          : { icon: <MonitorSmartphone strokeWidth={1.5} />, title: "No devices yet", description: canPair ? "Pair a computer, phone or TV, then choose which Silicons can use it." : "Devices shared with you will appear here.", action: add }}
+      >
+        {device => <DeviceCard key={device.device_id} device={device} />}
+      </List>
+    </Page>
+  );
 }

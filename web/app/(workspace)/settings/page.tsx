@@ -1,2 +1,9 @@
-import {Settings} from "@/components/product/account-pages";import type {Account} from "@/lib/product/types";import {tryApiFetch} from "@/lib/server/rsc";import {ErrorAlert} from "@/components/foundation/feedback/error-alert";import type {Envelope} from "@/components/product/common";
-export default async function Route(){const r=await tryApiFetch<Envelope<Account>>("/api/v2/me");return r.error?<ErrorAlert error={r.error}/>:<Settings me={r.data.data}/>;}
+import type { Metadata } from "next";
+import { Settings } from "@/components/product/account-pages";
+import { accountsOrigin } from "@/lib/server/site";
+
+export const metadata: Metadata = { title: "Settings" };
+
+export default function SettingsPage() {
+  return <Settings accountsUrl={accountsOrigin()} />;
+}

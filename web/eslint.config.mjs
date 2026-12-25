@@ -7,9 +7,9 @@ export default defineConfig([
   ...nextTs,
   globalIgnores([".next/**", ".next-*/**", "out/**", "build/**", "next-env.d.ts", "public/**", "test-results/**", "playwright-report/**", "screens/**", ".mig/**"]),
   {
-    // The public pages (the landing page, sign-in, not-found) are plain HTML documents: their links are plain <a>
+    // The public pages (the landing page, docs, downloads, sign-in, not-found) are plain HTML documents: their links are plain <a>
     // elements on purpose, so a visit loads no client router state and nothing is prefetched (components/site).
-    files: ["components/site/**", "components/landing/**", "app/page.tsx", "app/sign-in/**", "app/not-found.tsx", "app/error.tsx", "app/global-error.tsx"],
+    files: ["components/site/**", "components/landing/**", "app/page.tsx", "app/sign-in/**", "app/docs/**", "app/download/**", "app/not-found.tsx", "app/error.tsx", "app/global-error.tsx"],
     rules: { "@next/next/no-html-link-for-pages": "off" },
   },
 ]);

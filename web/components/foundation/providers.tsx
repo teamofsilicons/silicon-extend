@@ -1,22 +1,27 @@
 "use client";
 
 /**
- * Everything the signed-in workspace shares, mounted once by its layout: the TanStack Query client (errors toast with
- * message and hint; a 401 ends the session), the Arc toast stack, the squircle runtime for browsers without
- * corner-shape, Motion's reduced-motion setting, and the session keeper started with what the server rendered.
- * The public pages (the landing page, sign-in) mount none of this.
+ * Everything the signed-in workspace shares, mounted once by its layout: the TanStack Query client, the toasts, Next's
+ * links inside Silicon UI's components, and the session keeper started with what the server rendered. The public pages
+ * mount none of this.
  */
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { MotionConfig } from "motion/react";
-import { ToastStack, ToastStackProvider, useToastStack } from "@/components/silicon-ui/toast-stack/toast-stack";
-import { SquircleRuntime } from "@/components/foundation/squircle/squircle";
+import { SiliconProvider, type SiliconLinkProps } from "@teamofsilicons/silicon-ui/provider";
+import { ToastStack, ToastStackProvider, useToastStack } from "@teamofsilicons/silicon-ui/toast-stack";
 import type { SessionView } from "@/lib/account";
 import { createQueryClient } from "@/lib/client/query";
-import { startSessionKeeper } from "@/lib/client/session";
+import { AccountContext, startSessionKeeper } from "@/lib/client/session";
+import { navigationType } from "@/lib/navigation";
 import { connectToasts } from "@/lib/notify";
-import { applyTheme } from "@/lib/theme";
-import styles from "./providers.module.css";
+
+/** next/link, sliding the page the way the sidebar goes. */
+function AppLink({ href, ...props }: SiliconLinkProps) {
+  const pathname = usePathname();
+  return <Link {...props} href={href} transitionTypes={[navigationType(pathname, href)]} />;
+}
 
 /** Hands the mounted toast stack to lib/notify, so toasts can be raised from anywhere. */
 function ToastBridge() {
@@ -28,26 +33,22 @@ function ToastBridge() {
 export function Providers({ session, children }: { session: SessionView; children: ReactNode }) {
   const [client] = useState(createQueryClient);
 
-  // The boot script painted the stored theme; from here the theme store keeps <html> in sync.
-  useEffect(() => {
-    applyTheme();
-  }, []);
-
   // The keeper refreshes the sign-in ahead of expiry (lib/client/session.ts). A later render can hand it a newer expiry.
   useEffect(() => {
     startSessionKeeper(session);
   }, [session]);
 
   return (
-    <MotionConfig reducedMotion="user">
+    <AccountContext value={session.account}>
       <QueryClientProvider client={client}>
-        <ToastStackProvider>
-          <SquircleRuntime />
-          {children}
-          <ToastBridge />
-          <ToastStack label="Notifications" className={styles.toasts} />
-        </ToastStackProvider>
+        <SiliconProvider link={AppLink}>
+          <ToastStackProvider>
+            {children}
+            <ToastBridge />
+            <ToastStack label="Notifications" />
+          </ToastStackProvider>
+        </SiliconProvider>
       </QueryClientProvider>
-    </MotionConfig>
+    </AccountContext>
   );
 }
