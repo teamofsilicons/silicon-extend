@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.1.1
+
+Sign-in and every call work as in 4.1.0.
+
+- Built on `silicon-accounts-client` 0.9.0. It refuses to follow a redirect, so `ACCOUNTS_URL` must
+  be the address Silicon Accounts answers at.
+- Built on `silicon-extend-protocol` 2.1.0: `Device.organization` says which organization a team
+  device belongs to.
+
 ## 4.1.0
 
 Extend records no telemetry.
