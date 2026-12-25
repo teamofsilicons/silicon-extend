@@ -1,0 +1,25 @@
+[Unit]
+Description=Silicon Extend (exactly one instance; in-process WebSocket hub)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=extend
+Group=extend
+WorkingDirectory=/var/lib/extend
+EnvironmentFile=/etc/extend/api.env
+ExecStart=/opt/extend/extend-service serve
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+UMask=0077
+MemoryMax=768M
+LimitNOFILE=65536
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/extend
+[Install]
+WantedBy=multi-user.target

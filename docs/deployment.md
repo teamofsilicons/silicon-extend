@@ -2,9 +2,10 @@
 
 How the pieces ship:
 
-- the service, on the AWS stack in [`deploy/aws/README.md`](../deploy/aws/README.md)
-  (`deploy/aws/standalone.yaml`: one ARM64 EC2 host with Caddy in front and a private RDS
-  PostgreSQL 17, with its first-deploy, release and rollback steps);
+- the service, since 2026-12-25 on a shared machine described in
+  [`deploy/shared-host/README.md`](../deploy/shared-host/README.md). The AWS stack in
+  [`deploy/aws/README.md`](../deploy/aws/README.md) (`deploy/aws/standalone.yaml`: one ARM64 EC2 host with
+  Caddy in front and a private RDS PostgreSQL 17) is the previous setup;
 - the website, on Vercel;
 - the `extend` CLI, through Silicon Apps, which installs it and keeps it up to date;
 - the device apps, on the [releases page](https://github.com/teamofsilicons/silicon-extend/releases).
