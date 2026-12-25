@@ -99,7 +99,7 @@ What ships where:
   in `apps/android/gradle/verification-metadata.xml`. Whether this approach is sufficient is
   listed for the Carbon's confirmation in `docs/history/completion-work.md`.
 
-### silicon-accounts-client 0.4.0 (Extend service, client and CLI)
+### silicon-accounts-client 0.9.0 (Extend service, client and CLI)
 
 - Team of Silicons' own Silicon Accounts client crate, used from crates.io
   (https://crates.io/crates/silicon-accounts-client).
