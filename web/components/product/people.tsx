@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Avatar } from "@teamofsilicons/silicon-ui/avatar";
 import { Button } from "@teamofsilicons/silicon-ui/button";
 import { Input } from "@teamofsilicons/silicon-ui/input";
-import { Row } from "@/components/foundation/layout/layout";
+import { LinkRow, Row } from "@/components/foundation/layout/layout";
 import { useAccount } from "@/lib/client/session";
 import { ApiError } from "@/lib/errors";
 import { call, ResourceError } from "./common";
@@ -55,15 +55,12 @@ export function PersonCard({ person }: { person: Person }) {
   return <span className={styles.person}><Avatar name={name} src={photoOf(person)} size="sm" aria-hidden="true" /><Identity name={name} id={person.id} /></span>;
 }
 
-/** A list row about someone. */
-export function PersonRow({ id, name, detail, note, children }: { id: string; name?: string; detail?: ReactNode; note?: ReactNode; children?: ReactNode }) {
+/** A list row about someone; with `href`, the whole row opens a page. */
+export function PersonRow({ id, name, href, detail, note, children }: { id: string; name?: string; href?: string; detail?: ReactNode; note?: ReactNode; children?: ReactNode }) {
   const person = usePerson(id);
   const shown = person?.display_name || name || id;
-  return (
-    <Row lead={<Avatar name={shown} src={photoOf(person)} size="sm" aria-hidden="true" />} title={<Identity name={shown} id={person?.id ?? id} />} detail={detail} note={note}>
-      {children}
-    </Row>
-  );
+  const row = { lead: <Avatar name={shown} src={photoOf(person)} size="sm" aria-hidden="true" />, title: <Identity name={shown} id={person?.id ?? id} />, detail };
+  return href ? <LinkRow href={href} {...row} /> : <Row note={note} {...row}>{children}</Row>;
 }
 
 /** Finds one Carbon or Silicon by name or id. A whole id typed or pasted chooses itself. */

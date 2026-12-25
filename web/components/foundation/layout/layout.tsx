@@ -8,7 +8,7 @@ import Link from "next/link";
 import styles from "./layout.module.css";
 
 export interface PageProps {
-  title: string;
+  title: ReactNode;
   /** The way back, on a page under a section. */
   parent?: { label: string; href: string };
   actions?: ReactNode;
