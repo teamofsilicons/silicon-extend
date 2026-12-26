@@ -21,7 +21,7 @@ cargo run -p extend-service          # http://127.0.0.1:8480
 Any other PostgreSQL works: point `EXTEND_DATABASE_URL` (the running service) and
 `EXTEND_TEST_ADMIN_URL` (the suites, an admin URL ending in `/postgres`) at it.
 `EXTEND_ENVIRONMENT` must be set (`e2e/dev.env` sets `development`): the service refuses to start
-without it rather than guess. CI and production run PostgreSQL 17; the suites also pass on 16.
+without it rather than guess. CI runs PostgreSQL 18.
 
 `e2e/dev.env` runs with local stand-ins for Silicon Accounts, Briefcase and Ting (all refused in
 production):

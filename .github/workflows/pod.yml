@@ -46,4 +46,5 @@ jobs:
           --test core_gaps --test cross_app_stub --test devices_gaps --test e2e --test idempotency_concurrency
           --test migration --test multi_carbon --test request_concurrency --test waking
       - run: cargo build --locked -p extend-service --example pod_test
-      - run: TEST_BIN=target/debug/examples/pod_test bash deploy/pods/two-copies.sh
+      - run: docker build -t extend-pods-test .
+      - run: TEST_BIN=target/debug/examples/pod_test bash deploy/pods/test.sh extend-pods-test

@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, ensure};
 use axum::body::Body;
 use axum::extract::{Form, Path, State};
-use axum::http::HeaderMap;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -27,13 +26,29 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use uuid::Uuid;
 
 const ISSUER: &str = "https://accounts.example.org";
+const APP_SECRET: &str = "sa_app_two_copies";
+/// Files above this are zeros, and hashed by nobody here: this program is built without optimizing.
+const LARGE: u64 = 64 << 20;
+/// More than the memory a copy may use.
+const HUGE: u64 = 300 << 20;
+const HUGE_SHA256: &str = "17a88af83717f68b8bd97873ffcf022c8aed703416fe9b08e0fa9e3287692bf0";
 const WEBHOOK_SECRET: &str = "whsec_two_copies_0123456789";
 
 // ───────────────────────────── Stand-ins ─────────────────────────────
 
+#[derive(Default)]
+struct Counted {
+    issued: AtomicUsize,
+    refreshed: AtomicUsize,
+    trashed: AtomicUsize,
+    tings: AtomicUsize,
+    /// Calls with another secret than Extend's.
+    refused: AtomicUsize,
+}
+
 struct StandIns {
     accounts: LocalAccounts,
-    proofs: AtomicUsize,
+    counted: Counted,
     /// Reserved uploads: name, size, sha256 as announced; and what arrived.
     files: Mutex<HashMap<Uuid, (String, u64, String, bool)>>,
 }
@@ -51,24 +66,15 @@ fn account(a: &extend_service::accounts::local::LocalAccount) -> Value {
 type Stand = State<Arc<StandIns>>;
 
 fn stand_ins(s: Arc<StandIns>) -> Router {
-    Router::new()
-        .route(
-            "/.well-known/openid-configuration",
-            get(|| async {
-                Json(json!({"issuer": ISSUER, "authorization_endpoint": format!("{ISSUER}/authorize"),
-                    "token_endpoint": format!("{ISSUER}/v1/oauth/token"), "jwks_uri": format!("{ISSUER}/.well-known/jwks.json")}))
-            }),
-        )
-        .route(
-            "/.well-known/jwks.json",
-            get(|State(s): Stand| async move { Json(serde_json::to_value(s.accounts.jwks_value()).unwrap_or_default()) }),
-        )
+    let with_secret = Router::new()
         .route(
             "/v1/oauth/introspect",
             post(|State(s): Stand, Form(f): Form<HashMap<String, String>>| async move {
                 let i = s.accounts.introspect(f.get("token").map_or("", String::as_str)).await;
                 match i {
-                    Ok(i) => Json(json!({"active": i.active, "sub": i.sub, "client_id": "extend", "token_type": "access_token"})),
+                    Ok(i) => Json(
+                        json!({"active": i.active, "sub": i.sub, "client_id": "extend", "token_type": "access_token"}),
+                    ),
                     Err(_) => Json(json!({"active": false})),
                 }
             }),
@@ -83,9 +89,52 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
                 found(s.accounts.account(&LocalAccounts::uuid_for(&id)))
             }),
         )
-        .route("/v1/proofs/user-verification", post(proof))
-        .route("/v1/proofs/app-verification", post(proof))
-        .route("/v1/proofs/refresh", post(proof))
+        .route("/v1/proofs/user-verification", post(issue))
+        .route("/v1/proofs/app-verification", post(issue))
+        .route("/v1/proofs/refresh", post(refresh))
+        .layer(axum::middleware::from_fn_with_state(s.clone(), with_app_secret));
+    Router::new()
+        .merge(with_secret)
+        .route(
+            "/.well-known/openid-configuration",
+            get(|| async {
+                Json(json!({"issuer": ISSUER, "authorization_endpoint": format!("{ISSUER}/authorize"),
+                    "token_endpoint": format!("{ISSUER}/v1/oauth/token"), "jwks_uri": format!("{ISSUER}/.well-known/jwks.json")}))
+            }),
+        )
+        .route(
+            "/.well-known/jwks.json",
+            get(|State(s): Stand| async move { Json(serde_json::to_value(s.accounts.jwks_value()).unwrap_or_default()) }),
+        )
+        .route(
+            "/v1/tings",
+            post(|State(s): Stand| async move {
+                s.counted.tings.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"id": "tng_1"}))
+            }),
+        )
+        .route(
+            "/api/v1/obo/entries/trash",
+            post(|State(s): Stand| async move {
+                s.counted.trashed.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"state": "trashed"}))
+            }),
+        )
+        .route(
+            "/api/v1/obo/files/read",
+            post(|State(s): Stand, Json(b): Json<Value>| async move {
+                let id: Uuid = b["entry_id"].as_str().and_then(|i| i.parse().ok()).unwrap_or_default();
+                let size = s.files.lock().unwrap().get(&id).map(|f| f.1);
+                match size {
+                    Some(size) => (
+                        [("content-type", "image/png".to_owned()), ("content-length", size.to_string())],
+                        Body::from_stream(content(size)),
+                    )
+                        .into_response(),
+                    None => axum::http::StatusCode::NOT_FOUND.into_response(),
+                }
+            }),
+        )
         .route(
             "/api/v1/obo/uploads/reserve",
             post(|State(s): Stand, Json(b): Json<Value>| async move {
@@ -109,9 +158,11 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
                 let mut body = body.into_data_stream();
                 while let Some(Ok(chunk)) = body.next().await {
                     size += chunk.len() as u64;
-                    hash.update(&chunk);
+                    if size <= LARGE {
+                        hash.update(&chunk);
+                    }
                 }
-                let sha = extend_protocol::ids::hex_lower(&hash.finalize());
+                let sha = if size > LARGE { HUGE_SHA256.to_owned() } else { extend_protocol::ids::hex_lower(&hash.finalize()) };
                 let mut files = s.files.lock().unwrap();
                 let ok = files.get_mut(&id).is_some_and(|f| {
                     f.3 = f.1 == size && f.2 == sha;
@@ -144,15 +195,52 @@ fn found(a: Option<extend_service::accounts::local::LocalAccount>) -> Response {
     }
 }
 
-async fn proof(State(s): Stand, _h: HeaderMap, Json(b): Json<Value>) -> Json<Value> {
-    let n = s.proofs.fetch_add(1, Ordering::Relaxed);
-    let now = time::OffsetDateTime::now_utc();
-    Json(
-        json!({"proof_id": format!("prf_{n}"), "kind": "user_verification", "proof_token": format!("sap_{n}"),
-        "expires_at": stamp(now + time::Duration::minutes(10)), "proof_refresh_token": format!("sapr_{n}"),
-        "refresh_expires_at": stamp(now + time::Duration::days(30)), "issuing_app": "extend",
-        "receiving_app": b["receiving_app"], "user": Value::Null, "scopes": b["scopes"]}),
+/// Silicon Accounts answers an app only with its own secret.
+async fn with_app_secret(State(s): Stand, r: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use base64::Engine as _;
+    let want = base64::engine::general_purpose::STANDARD.encode(format!("extend:{APP_SECRET}"));
+    if r.headers().get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Basic {want}")) {
+        return next.run(r).await;
+    }
+    s.counted.refused.fetch_add(1, Ordering::SeqCst);
+    (
+        axum::http::StatusCode::UNAUTHORIZED,
+        Json(json!({"error": {"code": "invalid_client", "message": "bad credentials"}})),
     )
+        .into_response()
+}
+
+fn a_proof(n: usize, app: &Value, scopes: &Value) -> Json<Value> {
+    let now = time::OffsetDateTime::now_utc();
+    let id = Uuid::now_v7();
+    Json(
+        json!({"proof_id": format!("prf_{n}_{id}"), "kind": "user_verification", "proof_token": format!("sap_{n}_{id}"),
+        "expires_at": stamp(now + time::Duration::minutes(10)), "proof_refresh_token": format!("sapr_{n}_{id}"),
+        "refresh_expires_at": stamp(now + time::Duration::days(30)), "issuing_app": "extend",
+        "receiving_app": app, "user": Value::Null, "scopes": scopes}),
+    )
+}
+
+async fn issue(State(s): Stand, Json(b): Json<Value>) -> Json<Value> {
+    a_proof(
+        s.counted.issued.fetch_add(1, Ordering::SeqCst),
+        &b["receiving_app"],
+        &b["scopes"],
+    )
+}
+
+async fn refresh(State(s): Stand) -> Json<Value> {
+    let n = s.counted.refreshed.fetch_add(1, Ordering::SeqCst);
+    a_proof(n, &json!("briefcase"), &json!(["briefcase.entries.trash"]))
+}
+
+/// The bytes of a test file: a pattern, or, of a large one, zeros.
+fn content(size: u64) -> impl futures::Stream<Item = std::io::Result<Vec<u8>>> {
+    const PIECE: u64 = 249 * 256;
+    futures::stream::iter((0..size.div_ceil(PIECE)).map(move |i| {
+        let n = PIECE.min(size - i * PIECE);
+        Ok((0..n).map(|b| if size > LARGE { 0 } else { (b % 249) as u8 }).collect())
+    }))
 }
 
 // ───────────────────────────── The client ─────────────────────────────
@@ -358,17 +446,24 @@ async fn run(
     let number = |i: usize| c["args"][i].as_str().and_then(|a| a.parse::<usize>().ok()).unwrap_or(0);
     let mut files = vec![];
     if c["command"] == "screenshot" {
-        let bytes: Vec<u8> = (0..number(1)).map(|i| (i % 249) as u8).collect();
+        let size = number(1) as u64;
+        let bytes: Vec<u8> = if size > LARGE {
+            vec![0; number(1)]
+        } else {
+            (0..number(1)).map(|i| (i % 249) as u8).collect()
+        };
+        let sha = if size > LARGE {
+            HUGE_SHA256.to_owned()
+        } else {
+            extend_protocol::ids::hex_lower(&Sha256::digest(&bytes))
+        };
         let upload = c["upload_ids"][0].as_str().unwrap_or("");
         let sent = http
             .put(format!("{}/api/v1/device/artifacts/{upload}", copies[number(0)]))
             .header("authorization", auth)
             .header("x-file-name", "shot.png")
             .header("content-type", "image/png")
-            .header(
-                "x-content-sha256",
-                extend_protocol::ids::hex_lower(&Sha256::digest(&bytes)),
-            )
+            .header("x-content-sha256", sha)
             .body(bytes)
             .send()
             .await;
@@ -405,7 +500,7 @@ fn passed(what: &str) {
 }
 
 fn command(name: &str, args: &[String]) -> Value {
-    json!({"type": "command", "data": {"command": name, "args": args, "timeout_ms": 60000}})
+    json!({"type": "command", "data": {"command": name, "args": args, "timeout_ms": 180000}})
 }
 
 #[tokio::main]
@@ -414,7 +509,7 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let s = Arc::new(StandIns {
         accounts: LocalAccounts::new(ISSUER, "extend"),
-        proofs: AtomicUsize::new(0),
+        counted: Counted::default(),
         files: Mutex::default(),
     });
     for (who, custodian) in [("c:alice", None), ("c:bob", None), ("si:chef", Some("c:alice"))] {
@@ -576,6 +671,60 @@ async fn main() -> anyhow::Result<()> {
         "a file arrived changed at Briefcase"
     );
     passed("2a: commands cross copies, and files come back through either one and reach Briefcase unchanged");
+
+    // A file larger than all the memory a copy may use, there and back.
+    let at = Instant::now();
+    let (st, r) = t
+        .api(
+            1,
+            "POST",
+            &path,
+            &chef,
+            Some(command("screenshot", &["0".into(), HUGE.to_string()])),
+        )
+        .await?;
+    ensure!(st == 200 && r["data"]["files"][0]["size_bytes"] == HUGE, "{st} {r}");
+    println!("     300 MiB from the device into Briefcase: {:?}", at.elapsed());
+    let huge = format!(
+        "/api/v2/files/{}/content",
+        r["data"]["files"][0]["file_id"].as_str().unwrap_or("")
+    );
+    for copy in 0..2 {
+        let at = Instant::now();
+        let r = t
+            .http
+            .get(format!("{}{huge}", t.copies[copy]))
+            .bearer_auth(&chef)
+            .send()
+            .await?;
+        ensure!(
+            r.status().as_u16() == 200 && r.content_length() == Some(HUGE),
+            "{:?}",
+            r.headers()
+        );
+        let (mut body, mut size) = (r.bytes_stream(), 0u64);
+        while let Some(chunk) = body.next().await {
+            size += chunk?.len() as u64;
+        }
+        ensure!(size == HUGE, "{size} bytes came");
+        println!("     300 MiB downloaded through copy {}: {:?}", copy + 1, at.elapsed());
+    }
+    let r = t
+        .http
+        .get(format!("{}{huge}", t.copies[0]))
+        .bearer_auth(&chef)
+        .header("range", "bytes=314572000-")
+        .send()
+        .await?;
+    ensure!(
+        r.status().as_u16() == 206 && r.headers()["content-range"] == "bytes 314572000-314572799/314572800",
+        "{:?}",
+        r.headers()
+    );
+    ensure!(r.bytes().await?.len() == 800, "a part of another length");
+    t.ask("peak 1").await?;
+    t.ask("peak 2").await?;
+    passed("2a: a file larger than a copy's memory passes through, both ways");
     let mut took = Vec::new();
     for i in 0..40 {
         let at = Instant::now();
@@ -816,5 +965,103 @@ async fn main() -> anyhow::Result<()> {
         "{left} frames and {objects} uploads were left behind"
     );
     passed("7: no frame and no upload is left behind");
+    practice(&t, &id).await
+}
+
+/// Every table of Extend's own schema: how many rows, and a checksum of what is in them.
+async fn tables(db: &sqlx::PgPool) -> anyhow::Result<std::collections::BTreeMap<String, (i64, String)>> {
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT tablename::text FROM pg_tables WHERE schemaname = 'extend' ORDER BY 1")
+            .fetch_all(db)
+            .await?;
+    let mut out = std::collections::BTreeMap::new();
+    for name in names {
+        let sql = format!(
+            "SELECT count(*), COALESCE(md5(string_agg(t::text, '|' ORDER BY t::text COLLATE \"C\")), '') FROM extend.\"{name}\" t"
+        );
+        out.insert(name, sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_one(db).await?);
+    }
+    Ok(out)
+}
+
+/// Waits until the timed work ran once more: it removes a counter that ran out.
+async fn timed_work_ran(db: &sqlx::PgPool) -> anyhow::Result<()> {
+    let key = format!("test {}", Uuid::now_v7());
+    sqlx::query("INSERT INTO extend_global.limits (key, hits, mark, forget_at) VALUES ($1, '{}', gen_random_uuid(), now() - interval '1 second')")
+        .bind(&key).execute(db).await?;
+    eventually("the timed work", Duration::from_secs(75), async || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM extend_global.limits WHERE key = $1")
+            .bind(&key)
+            .fetch_one(db)
+            .await
+            .is_ok_and(|n| n == 0)
+    })
+    .await
+}
+
+/// A practice copy: the new server on a copy of the real database, with stand-ins for the secrets
+/// (`practice_stand_ins` in deploy/pod.yaml), while the real server still runs. Whatever is due,
+/// it must not touch a file, a proof or a Ting that belong to the real one.
+async fn practice(t: &Test, device: &str) -> anyhow::Result<()> {
+    for ask in ["term 1", "gone 1", "term 2", "gone 2"] {
+        t.ask(ask).await?;
+    }
+    let due = sqlx::query("UPDATE extend.files SET self_destruct_at = now() - interval '1 hour' WHERE NOT permanent")
+        .execute(&t.db)
+        .await?
+        .rows_affected();
+    let proofs = sqlx::query("UPDATE extend.proof_grants SET token_expires_at = now() - interval '1 hour'")
+        .execute(&t.db)
+        .await?
+        .rows_affected();
+    ensure!(
+        due >= 3 && proofs >= 1,
+        "nothing to prove it with: {due} files, {proofs} proofs"
+    );
+    sqlx::query("INSERT INTO extend.requests (request_id, device_id, team, from_id, to_id, reason, ting_body) VALUES ($1, $2, '', $3, $4, 'please', '{}')")
+        .bind(Uuid::now_v7()).bind(device).bind(LocalAccounts::uuid_for("si:chef")).bind(LocalAccounts::uuid_for("c:alice"))
+        .execute(&t.db).await?;
+    let c = &t.s.counted;
+    let count = || [&c.issued, &c.refreshed, &c.trashed, &c.tings].map(|n| n.load(Ordering::SeqCst));
+    let (before, calls) = (tables(&t.db).await?, count());
+    t.ask("practice 1").await?;
+    t.until_ready(0).await?;
+    // Twice: at the start, and once more later.
+    timed_work_ran(&t.db).await?;
+    timed_work_ran(&t.db).await?;
+    ensure!(t.ready(0).await, "the practice copy is not ready any more");
+    ensure!(
+        count() == calls,
+        "it reached something real: {calls:?} became {:?}",
+        count()
+    );
+    let after = tables(&t.db).await?;
+    for (name, (rows, sum)) in &before {
+        let now = &after[name];
+        ensure!(now.0 >= *rows, "{name} lost rows: {rows} became {}", now.0);
+        ensure!(
+            !["files", "proof_grants", "devices", "access"].contains(&name.as_str()) || now.1 == *sum,
+            "{name} was changed"
+        );
+    }
+    println!(
+        "     {due} files and {proofs} proofs were due; Accounts refused it {} times",
+        c.refused.load(Ordering::SeqCst)
+    );
+    passed("8: a practice copy starts, and deletes, refreshes, sends and forgets nothing");
+
+    // With the real values the same work does happen, so the check above could have failed.
+    t.ask("term 1").await?;
+    t.ask("gone 1").await?;
+    t.ask("start 1").await?;
+    eventually("the files that were due", Duration::from_secs(60), async || {
+        c.trashed.load(Ordering::SeqCst) as u64 == due && c.refreshed.load(Ordering::SeqCst) > calls[1]
+    })
+    .await?;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM extend.files WHERE NOT permanent")
+        .fetch_one(&t.db)
+        .await?;
+    ensure!(left == 0, "{left} files are still listed");
+    passed("9: with the real values the same files are deleted, with a refreshed proof");
     Ok(())
 }

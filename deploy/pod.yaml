@@ -52,6 +52,7 @@ optional:
   - SILICON_BRIEFCASE_URL
   - SILICON_CONTACTS_BACKEND_URL
   - SILICON_ORGANIZATIONS_BACKEND_URL
+  - SILICON_TING_BACKEND_URL   # Tings stay off without it
   - EXTEND_TING_MODE
   - EXTEND_REPORT_RECIPIENTS
   - EXTEND_CORS_ORIGINS
@@ -65,13 +66,18 @@ optional:
   - EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET
 # On a practice copy of the database Extend must reach nothing real: with these replaced it can't open a stored
 # proof, refresh one, delete a file in Briefcase, send a Ting or mail anybody. deploy/pods/README.md says what form they need.
-practice_stand_ins: [EXTEND_APP_SECRET, EXTEND_DELEGATION_ENCRYPTION_KEY, EXTEND_POSTMARK_SERVER_TOKEN]
+practice_stand_ins:
+  - EXTEND_APP_SECRET
+  - EXTEND_ACCOUNTS_WEBHOOK_SECRET
+  - EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET
+  - EXTEND_DELEGATION_ENCRYPTION_KEY
+  - EXTEND_POSTMARK_SERVER_TOKEN
 calls: [accounts, organizations, contacts, briefcase, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi, tmp: 16Mi }
 scale: { min: 1, max: 6, cpu_percent: 70 }
 live_connections: true
 jobs: []
 data_today: rds
-max_request_mb: 512             # the most the standard allows. Extend needs 1024: a file a device sends may be 1 GiB, and the server takes that
+max_request_mb: 1024            # a file a device sends
 max_request_seconds: 330        # a command runs up to 300 s; before it, it may wait for the one ahead of it
 stop_seconds: 330
