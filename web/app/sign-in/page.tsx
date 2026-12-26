@@ -71,7 +71,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
           <div className={styles.actions}>
             {signedIn ? (
               <>
-                <ButtonLink href={back} size="lg">Continue to {appConfig.name}</ButtonLink>
+                <ButtonLink href={back} size="lg">{`Continue to ${appConfig.name}`}</ButtonLink>
                 <ButtonLink href={`/auth/sign-in?prompt=select_account&return_to=${encodeURIComponent(back)}`} size="lg" variant="secondary">Use another account</ButtonLink>
               </>
             ) : (
