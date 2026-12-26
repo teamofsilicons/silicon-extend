@@ -350,7 +350,7 @@ async fn ask(
                         device_notice_note = NULL, wake_detectable = $6,
                         ting_delivery = $7, ting_covered_by = $8,
                         ting_body = CASE WHEN $9 THEN ting_body ELSE NULL END,
-                        ting_next_at = CASE WHEN $9 THEN ting_next_at ELSE NULL END
+                        ting_next_at = CASE WHEN $9 THEN ting_next_at WHEN $7 = 'pending' THEN now() + $10 END
                  WHERE wake_id = $1 RETURNING {WAKE_COLUMNS}",
                 world.t("wake_requests")
             ))
@@ -363,14 +363,16 @@ async fn ask(
             .bind(ting)
             .bind(cover)
             .bind(keep)
+            .bind(delivery::FIRST_TRY)
             .fetch_one(&mut *tx)
             .await?
         }
         None => {
             sqlx::query_as(sql!(
                 "INSERT INTO {} (wake_id, device_id, instance_id, from_id, to_id, reason, created_at, last_asked_at,
-                                 expires_at, wake_detectable, device_notice, ting_delivery, ting_covered_by)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10, $11, $12) RETURNING {WAKE_COLUMNS}",
+                                 expires_at, wake_detectable, device_notice, ting_delivery, ting_covered_by, ting_next_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10, $11, $12,
+                         CASE WHEN $11 = 'pending' THEN now() + $13 END) RETURNING {WAKE_COLUMNS}",
                 world.t("wake_requests")
             ))
             .bind(Uuid::now_v7())
@@ -385,6 +387,7 @@ async fn ask(
             .bind(notice.as_str())
             .bind(ting)
             .bind(cover)
+            .bind(delivery::FIRST_TRY)
             .fetch_one(&mut *tx)
             .await?
         }

@@ -42,6 +42,11 @@ pub fn backoff(attempts: i32) -> time::Duration {
     time::Duration::seconds(secs)
 }
 
+/// How long the copy that stores a new Ting keeps it to itself: it sends it right away, and the timed
+/// work takes it only when that copy died before it could write down the result. Without this wait
+/// both could send the same Ting.
+pub const FIRST_TRY: time::Duration = time::Duration::minutes(1);
+
 /// How long a Ting whose type Ting doesn't know waits before it is tried again.
 pub const MISSING_TYPE_RETRY: time::Duration = time::Duration::minutes(10);
 
