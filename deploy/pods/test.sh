@@ -25,7 +25,8 @@ for test in "$@"; do
     two-copies) least=12 ;;
     *) echo "there is no test $test"; exit 2 ;;
   esac
-  if ! bash "$here/run.sh" "$image" "$test" | tee "$out" || ! tail -1 "$out" | grep -qx "$test: all passed"; then
+  # Keep one stuck part from hiding the result of every other pod check.
+  if ! timeout --signal=TERM --kill-after=30s 8m bash "$here/run.sh" "$image" "$test" | tee "$out" || ! tail -1 "$out" | grep -qx "$test: all passed"; then
     failed+=("$test")
     continue
   fi

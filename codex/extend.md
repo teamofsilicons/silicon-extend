@@ -1,4 +1,4 @@
-Next: push the cache-backed pod gate, then read its GitHub proof before wiring the shared pipeline.
+Next: push the per-test timeout diagnostic and read the named failing pod part.
 
 # Extend pod work
 
@@ -14,3 +14,5 @@ Next: push the cache-backed pod gate, then read its GitHub proof before wiring t
 - The changed Rust targets compiled successfully on Saket's Mac with `cargo check --locked`.
 
 - GitHub run `51897779895` cancelled at the 60-minute job limit without a failed-step log, repeating the earlier timeout. The pod workflow now uses BuildKit with a GitHub cache and a 75-minute limit instead of a background raw Docker build, so image completion is visible and bounded.
+
+- The log for run `51904638806` showed `calls` passed, `restart` failed because `pair_expires_at` naturally advanced, and `upgrade` hung waiting for `dead 1` after the old 4.2.0 process ignored TERM. `deploy/pods/test.sh` now bounds each part to eight minutes and force-cleans after 30 seconds so a stuck part reports its own name.
