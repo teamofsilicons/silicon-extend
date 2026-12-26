@@ -1158,14 +1158,26 @@ pub async fn command(
             ));
             continue;
         }
-        let Some((received, content)) = uploaded(&state, f.upload_id).await else {
-            tracing::warn!(upload_id = %f.upload_id, name = f.name, "device listed a file it never uploaded");
-            warnings.push(format!(
-                "{} was not stored: {} made it but never uploaded it (the upload failed or was cut off). \
-                 Run the command again; if it keeps happening, report it with `extend report`.",
-                f.name, d.name
-            ));
-            continue;
+        let (received, content) = match uploaded(&state, f.upload_id).await {
+            Ok(Some(kept)) => kept,
+            Ok(None) => {
+                tracing::warn!(upload_id = %f.upload_id, name = f.name, "device listed a file it never uploaded");
+                warnings.push(format!(
+                    "{} was not stored: {} made it but never uploaded it (the upload failed or was cut off). \
+                     Run the command again; if it keeps happening, report it with `extend report`.",
+                    f.name, d.name
+                ));
+                continue;
+            }
+            Err(e) => {
+                tracing::error!(upload_id = %f.upload_id, name = f.name, error = %e.0.message, "a file that arrived can't be read");
+                warnings.push(format!(
+                    "{} was not stored: {} sent it, but Extend can't read it back at the moment. That is a fault at Extend. \
+                     Run the command again in a minute; if it keeps happening, report it with `extend report`.",
+                    f.name, d.name
+                ));
+                continue;
+            }
         };
         let size = received.size as i64;
         let stored = state
@@ -1294,38 +1306,51 @@ pub async fn command(
     ))
 }
 
-/// A file the device sent, on whichever copy it arrived: where it is kept, and its bytes.
-async fn uploaded(state: &AppState, upload_id: Uuid) -> Option<(Received, Content)> {
-    let row: Result<Option<(String, String, i64)>, sqlx::Error> =
+/// A file the device sent, on whichever copy it arrived: where it is kept, and its bytes. `None`:
+/// it never arrived. An error: it did, or may have, but can't be read now.
+async fn uploaded(state: &AppState, upload_id: Uuid) -> AppResult<Option<(Received, Content)>> {
+    let row: Option<(String, String, i64)> =
         sqlx::query_as("SELECT object, sha256, size_bytes FROM extend_global.upload_objects WHERE upload_id = $1")
             .bind(upload_id)
             .fetch_optional(&state.pool)
-            .await;
-    let (object, sha256, size) = match row {
-        Ok(row) => row?,
-        Err(e) => {
-            tracing::error!(%upload_id, error = %e, "finding a file a device sent failed");
-            return None;
-        }
+            .await?;
+    let Some((object, sha256, size)) = row else {
+        return Ok(None);
     };
     let received = Received {
         object,
         sha256,
         size: size.unsigned_abs(),
     };
-    let stream = state.uploads.open(&received.object).await.ok().flatten()?;
+    let mut tries = 0;
+    let stream = loop {
+        tries += 1;
+        match state.uploads.open(&received.object).await {
+            Ok(Some(stream)) => break stream,
+            Ok(None) => {
+                return Err(AppError::internal(anyhow::anyhow!(
+                    "a file that arrived is not where it was kept"
+                )));
+            }
+            Err(e) if tries == 4 => return Err(e),
+            Err(_) => tokio::time::sleep(Duration::from_secs(tries)).await,
+        }
+    };
     let content = Content::Stream {
         stream,
         size: received.size,
         sha256: received.sha256.clone(),
     };
-    Some((received, content))
+    Ok(Some((received, content)))
 }
 
 fn forget_upload(state: &Shared, upload_id: Uuid, object: String) {
     let state = state.clone();
     tokio::spawn(async move {
-        state.uploads.remove(&object).await;
+        // If it can't be deleted now, its row stays and the timed work deletes both.
+        if !state.uploads.remove(&object).await {
+            return;
+        }
         let _ = sqlx::query("DELETE FROM extend_global.upload_objects WHERE upload_id = $1")
             .bind(upload_id)
             .execute(&state.pool)

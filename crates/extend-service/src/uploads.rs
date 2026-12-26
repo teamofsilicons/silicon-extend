@@ -116,8 +116,9 @@ impl Uploads {
         }
     }
 
-    pub async fn remove(&self, object: &str) {
-        remove(&self.place, object).await;
+    /// Whether it is gone. If not, whoever remembers it has to go on remembering it.
+    pub async fn remove(&self, object: &str) -> bool {
+        remove(&self.place, object).await
     }
 }
 
@@ -125,7 +126,7 @@ fn on_disk(object: &str) -> String {
     object.trim_start_matches("uploads/").replace('/', ".")
 }
 
-fn read_file(r: impl tokio::io::AsyncRead + Send + Unpin + 'static) -> ByteStream {
+pub(crate) fn read_file(r: impl tokio::io::AsyncRead + Send + Unpin + 'static) -> ByteStream {
     futures::stream::unfold(Some(r), |r| async move {
         use tokio::io::AsyncReadExt as _;
         let mut r = r?;
@@ -139,16 +140,18 @@ fn read_file(r: impl tokio::io::AsyncRead + Send + Unpin + 'static) -> ByteStrea
     .boxed()
 }
 
-async fn remove(place: &Place, object: &str) {
+async fn remove(place: &Place, object: &str) -> bool {
     match place {
         Place::Disk(dir) => {
-            let _ = tokio::fs::remove_file(dir.join(on_disk(object))).await;
+            let removed = tokio::fs::remove_file(dir.join(on_disk(object))).await;
+            removed.is_ok() || removed.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         }
         Place::S3 { client, bucket } => {
-            if let Err(e) = client.delete_object().bucket(bucket).key(object).send().await {
-                // The bucket's lifecycle rule deletes it later.
-                tracing::warn!(error = %aws_sdk_s3::error::DisplayErrorContext(e), "deleting an upload failed");
+            let removed = client.delete_object().bucket(bucket).key(object).send().await;
+            if let Err(e) = &removed {
+                tracing::warn!(error = %aws_sdk_s3::error::DisplayErrorContext(e), "deleting an upload failed; it is tried again");
             }
+            removed.is_ok()
         }
     }
 }

@@ -208,7 +208,10 @@ async fn slow(state: &AppState, world: &World, deletions: &mut Backoff) -> crate
     .fetch_all(&state.pool)
     .await?;
     for (id, object) in stale {
-        state.uploads.remove(&object).await;
+        // Storage that refuses is tried again at the next look; the row stays until the file is gone.
+        if !state.uploads.remove(&object).await {
+            break;
+        }
         sqlx::query("DELETE FROM extend_global.upload_objects WHERE upload_id = $1")
             .bind(id)
             .execute(&state.pool)
