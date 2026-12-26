@@ -5,7 +5,7 @@
 #
 # TEST is one of
 #   calls        every call of the API, in four cases: as meant, signed out, as somebody else, with wrong input
-#   restart      the only copy is stopped, and killed, in the middle of work: nothing is lost
+#   restart      a copy is stopped, and killed, in the middle of work, with no other one there: nothing is lost
 #   upgrade      a database made by 4.2.0 on Postgres 17: move, migrate, start, and the way back
 #   practice     made-up secrets on a full database: nothing is deleted, refreshed, sent or mailed
 #   two-copies   two copies at once
@@ -129,16 +129,17 @@ elif [ "$test" != upgrade ]; then
   migrate
 fi
 
-# With one copy the next one starts after it ended, so it stops within 25 s: 20 for commands,
-# 5 for the timed work (deploy/pod.yaml).
-if [ "$test" = two-copies ]; then stop_limit=330; else stop_limit=20; fi
+# Every copy runs with the time to stop that the program has by itself. Only `restart` shortens it: it wants to see
+# commands cut off, and would wait 330 s for that.
+stop_limit=()
+if [ "$test" = restart ]; then stop_limit=(-e EXTEND_STOP_LIMIT_S=20); fi
 copy() { # NUMBER [MORE SETTINGS]: a new container every time, so nothing is kept
   local number=$1
   shift
   docker rm -f -v "$run-copy$number" >/dev/null 2>&1 || true
   rm -f "$ctl/old-$number"
   docker run -d --name "$run-copy$number" "${net[@]}" "${box[@]}" "${settings[@]}" "$@" \
-    -e "EXTEND_STOP_LIMIT_S=$stop_limit" -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
+    ${stop_limit[@]+"${stop_limit[@]}"} -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
 }
 # The server that ran before, under the names its settings had. It brings its own tables.
 old() {

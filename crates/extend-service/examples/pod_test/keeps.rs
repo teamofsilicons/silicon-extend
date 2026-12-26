@@ -503,7 +503,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
     };
     t.ask(if gently { "gone 1" } else { "dead 1" }).await?;
     let gone = at.elapsed();
-    // Kubernetes ends it the hard way after 30 s (deploy/pod.yaml).
+    // 20 s for commands in this test (deploy/pods/run.sh), 5 for the timed work.
     ensure!(gone < Duration::from_secs(27), "it took {gone:?} to stop");
     let cut = t.s.counted.trashed.lock().unwrap().len() - deleted;
     if during == During::Command {

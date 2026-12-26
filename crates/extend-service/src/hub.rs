@@ -50,6 +50,10 @@ pub const COMING_BACK_S: i32 = 8;
 const SEEN_EVERY: Duration = Duration::from_secs(60);
 /// The relay table is read when `NOTIFY` says so, and at least this often.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
+/// How long a command's answer waits for the copy that asked. One that missed the `NOTIFY` finds it
+/// at its next look, so this is longer than that.
+const ANSWER_WAITS: Duration = Duration::from_secs(60);
+const _: () = assert!(ANSWER_WAITS.as_secs() > LOOK_EVERY.as_secs() + 10);
 /// The channel every copy listens on, besides its own.
 const EVERYONE: &str = "extend_all";
 
@@ -842,15 +846,7 @@ impl Hub {
     async fn answer(&self, id: Uuid, to: Uuid, reply: Reply) {
         if to == self.copy_id {
             self.settle(id, reply);
-        } else if let Err(e) = self
-            // An answer cannot be useful after the destination copy has been gone this long.
-            .relay(
-                to,
-                &Relayed::Answer { id, reply },
-                Duration::from_secs(COPY_GONE_S as u64),
-            )
-            .await
-        {
+        } else if let Err(e) = self.relay(to, &Relayed::Answer { id, reply }, ANSWER_WAITS).await {
             tracing::error!(command_id = %id, error = %e, "passing a command's answer to another copy failed");
         }
     }

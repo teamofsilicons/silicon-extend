@@ -29,13 +29,13 @@ starts its own Postgres 18, an S3 stand-in and stand-ins for the other apps, and
 | Test | What it shows |
 | --- | --- |
 | `calls` | `migrate` on an empty database, then every route of the router: as meant, signed out, as somebody else, with wrong input. A route it doesn't call is a failure |
-| `restart` | The only copy is stopped, or killed, while names, files and commands are saved, during an upload and during the timed work. Nothing saved is lost, nothing happens twice |
+| `restart` | A copy is stopped, or killed, with no other one there, while names, files and commands are saved, during an upload and during the timed work. Nothing saved is lost, nothing happens twice |
 | `upgrade` | A database that 4.2.0 made on Postgres 17: copied, migrated, used, and the way back below |
 | `practice` | A practice copy deletes, refreshes, sends and mails nothing |
-| `two-copies` | Only when named: `test.sh extend two-copies`. See "Before there are two" |
+| `two-copies` | Two copies at once: a device on one, its commands arriving at the other, files through either one, timed work done once. One copy is stopped during a command, and one is killed: no request fails, and the device works on through the other |
 
 To look around yourself, put `sleep 3600` before the last line of `run.sh` and use `docker exec`. The same runs on GitHub
-with every push to `next/pods` (`.github/workflows/pod.yml`).
+for every pull request and every push to `main` that changes the backend (`.github/workflows/pod.yml`).
 
 ## How the copies work together
 
@@ -54,16 +54,9 @@ After `SIGTERM` the copy says "not ready", takes no new command, and closes ever
 open until the answer is there, and so does the request that waits for it. The copy ends as soon as nothing runs, at the
 latest after `EXTEND_STOP_LIMIT_S` (330 s: a command may take 300). Whoever is still waiting then is told that the command may have run.
 
-**One copy is the normal case now** (`deploy/pod.yaml`: `update: stop_first`, one at most). The new copy starts after the old
-one ended, so the image sets `EXTEND_STOP_LIMIT_S` to 20: up to 20 s for commands that still run, up to 5 for the timed work,
-and 5 to spare before Kubernetes ends the process after `stop_seconds: 30`. Devices are away for about half a minute at most. A command that takes
-longer is cut off with the answer that it may have run. Being killed is no catastrophe either: `restart` tests that too.
-
-### Before there are two
-
-- The test `two-copies` passes, for the image and as `cargo test --test two_copies`.
-- `deploy/pod.yaml`: a higher `scale`, `update` without `stop_first`, `EXTEND_STOP_LIMIT_S` 330 and `stop_seconds` 345. Nobody waits
-  for the copy that ends then, so a command may finish.
+**Extend runs as one to six copies** (`deploy/pod.yaml`: `scale`), more when the processor is busy. In an update the new copy starts
+first, and the old one ends when its commands are done, so nobody waits for it. `stop_seconds: 345` gives it 330 s for commands,
+5 for the timed work and 10 to spare. Being killed is no catastrophe either: `restart` and `two-copies` test that too.
 
 ## Moving in, and the way back
 

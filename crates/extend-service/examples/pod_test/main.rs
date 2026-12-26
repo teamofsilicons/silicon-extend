@@ -1049,9 +1049,10 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
         }));
     }
     // The device's command runs on the copy that is told to stop.
-    for (copy, why) in [
-        (0usize, "asked for at the other copy"),
-        (1, "asked for at the copy that stops"),
+    // The first one takes longer than the 25 s most programs have for stopping.
+    for (copy, why, ms) in [
+        (0usize, "asked for at the other copy", 30_000),
+        (1, "asked for at the copy that stops", 6000),
     ] {
         *d.wanted.lock().unwrap() = Some(copy);
         if *d.on.lock().unwrap() != Some(copy) {
@@ -1063,7 +1064,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
         let at = Instant::now();
         let ask = async {
             let from = if copy == 0 { 1 } else { copy };
-            t.api(from, "POST", &path, &chef, Some(command("wait", &["6000".into()])))
+            t.api(from, "POST", &path, &chef, Some(command("wait", &[ms.to_string()])))
                 .await
         };
         let stop = async {
@@ -1083,7 +1084,8 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
         );
         t.ask(&format!("gone {}", copy + 1)).await?;
         println!(
-            "     told to stop during a 6 s command ({why}): answered, and gone {:?} after it started",
+            "     told to stop during a command of {} s ({why}): answered, and gone {:?} after it started",
+            ms / 1000,
             at.elapsed()
         );
         ensure!(

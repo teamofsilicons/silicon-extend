@@ -3,11 +3,11 @@
 #
 #   deploy/pods/test.sh IMAGE [TEST…]     which tests, and what else can be set: deploy/pods/run.sh
 #
-# Without a name it runs what the pod needs to go live with the one copy deploy/pod.yaml asks for.
+# Without a name it runs all of them.
 set -euo pipefail
 image=${1:?Which image? Usage: deploy/pods/test.sh IMAGE [TEST…]}
 shift
-if [ $# = 0 ]; then set -- calls restart upgrade practice; fi
+if [ $# = 0 ]; then set -- calls restart upgrade practice two-copies; fi
 here=$(cd "$(dirname "$0")" && pwd)
 docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 
