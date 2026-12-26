@@ -1079,7 +1079,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         204,
     )
     .await;
-    c.call("again", wake, &wake.path(), &chef, reason, &[200, 201]).await;
+    c.call("again", wake, &wake.path(), &chef, reason, &[429]).await;
     c.four(
         r("POST", "/api/v2/devices/{device_id}/wake-requests/answer", &dev),
         &alice,
@@ -1090,7 +1090,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
             &[409, 422],
         )),
         data("wake_answer", json!({"answer": "declined"})),
-        200,
+        409,
     )
     .await;
     c.four(
@@ -1144,7 +1144,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         "/api/v2/reports",
         &alice,
         data("report", json!({"message": "A test.", "client_version": "4.2.0"})),
-        &[200, 201],
+        &[202],
     )
     .await;
 

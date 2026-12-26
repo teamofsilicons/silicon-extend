@@ -1,4 +1,4 @@
-Next: correct the pod-test expectations from the handover, then format, commit, push, and read the GitHub run.
+Next: run the corrected pod tests on Saket's Mac, then push and read the GitHub run.
 
 # Extend pod work
 
@@ -7,3 +7,4 @@ Next: correct the pod-test expectations from the handover, then format, commit, 
 - The server-side pairing protection remains in `state.rs`, `routes/mod.rs`, and `routes/device_app.rs`, with coverage in `tests/missing_data.rs`.
 - The four open failures are test expectations for known 4.2.0 behavior: pairing TTL validation, wake-rate limiting, an answer with no open request, and queued report status.
 - The interrupted-upload check from `65fd0c1` still needs its GitHub run.
+- Corrected the pod tests to use a 30-day TTL, expect wake rate limiting (`429`), expect no-open-wake conflict (`409`), and expect queued reports (`202`). `cargo fmt --all -- --check` passed.

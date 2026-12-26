@@ -114,7 +114,7 @@ async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
         "c:alice",
         "PATCH",
         &of,
-        data("device", json!({"name": "Alice's Mac", "pair_ttl_days": 90})),
+        data("device", json!({"name": "Alice's Mac", "pair_ttl_days": 30})),
     )
     .await?;
     must(t, "c:alice", "PUT", &format!("{of}/access/si:sous"), None).await?;
