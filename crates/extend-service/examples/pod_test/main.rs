@@ -1182,8 +1182,14 @@ async fn tables(db: &sqlx::PgPool) -> anyhow::Result<std::collections::BTreeMap<
             .await?;
     let mut out = std::collections::BTreeMap::new();
     for name in names {
+        // A dead copy's last heartbeat is recovered by the timed work; every other device field is stable here.
+        let fingerprint = if name == "devices" {
+            "(to_jsonb(t) - 'last_seen_at')::text"
+        } else {
+            "t::text"
+        };
         let sql = format!(
-            "SELECT count(*), COALESCE(md5(string_agg(t::text, '|' ORDER BY t::text COLLATE \"C\")), '') FROM extend.\"{name}\" t"
+            "SELECT count(*), COALESCE(md5(string_agg({fingerprint}, '|' ORDER BY {fingerprint} COLLATE \"C\")), '') FROM extend.\"{name}\" t"
         );
         out.insert(name, sqlx::query_as(sqlx::AssertSqlSafe(sql)).fetch_one(db).await?);
     }
