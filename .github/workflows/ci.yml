@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   rust:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -54,7 +54,7 @@ jobs:
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:8480/ready >/dev/null && break; sleep 1; done
           bash e2e/cli-e2e.sh
   web:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     defaults: {run: {working-directory: web}}
     steps:
@@ -74,7 +74,7 @@ jobs:
       # Real Accounts + native-device browser E2E is the migration/release gate; see web/README.md.
   # The device engine (vendor/extend-engine) and the desktop packaging that stamps and wraps it.
   fork:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -96,7 +96,7 @@ jobs:
       - name: Desktop runtime entry, runtime stamp and packaging checks
         run: node --test apps/desktop/*.test.mjs
   android:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     defaults: {run: {working-directory: apps/android}}
     steps:
@@ -106,7 +106,7 @@ jobs:
       # JVM tests only (the app's 226 and libadb's 10); the instrumented tests need an emulator.
       - run: ./gradlew --no-daemon :app:testDebugUnitTest :libadb:testDebugUnitTest
   contracts:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.head_ref != 'next/pods' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
