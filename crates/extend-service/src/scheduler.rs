@@ -123,14 +123,16 @@ async fn lead(
 /// Ends the sessions that are due, and says how long until the next one is.
 async fn sessions(state: &AppState, world: &World) -> crate::error::AppResult<Duration> {
     let actor = domain::system_member();
-    // The devices of a copy that is gone were last heard of when it was.
+    // The devices of a copy that died were last heard of when it was. The ones that left a stopping
+    // copy have the right time already, and that copy may have run on for others.
     sqlx::query(
         "WITH gone AS (
              DELETE FROM extend_global.connections c USING extend_global.copies p
               WHERE p.copy_id = c.copy_id AND p.beat_at <= now() - make_interval(secs => $1)
-             RETURNING c.device_id, c.attached, p.beat_at)
+             RETURNING c.device_id, c.attached, c.left_at, p.beat_at)
          UPDATE extend.devices d SET last_seen_at = GREATEST(d.last_seen_at, gone.beat_at)
-           FROM gone WHERE d.device_id = gone.device_id OR (d.device_id = ANY(gone.attached) AND d.host_device_id = gone.device_id)",
+           FROM gone WHERE gone.left_at IS NULL
+                       AND (d.device_id = gone.device_id OR (d.device_id = ANY(gone.attached) AND d.host_device_id = gone.device_id))",
     )
     .bind(f64::from(crate::hub::COPY_GONE_S))
     .execute(&state.pool)
