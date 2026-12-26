@@ -241,7 +241,7 @@ async fn a_silicons_files_go_to_its_briefcase_with_its_own_proof() {
                 operation_id: Uuid::now_v7(),
                 name: "shot.png",
                 content_type: "image/png",
-                bytes: b"\x89PNG".to_vec(),
+                bytes: b"\x89PNG".to_vec().into(),
                 owner_carbon: Some(Recipient {
                     uuid: &alice,
                     id: "c:alice",

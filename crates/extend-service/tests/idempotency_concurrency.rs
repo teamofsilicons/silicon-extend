@@ -32,8 +32,8 @@ where
         data.clone(),
         Tuning::default(),
     );
-    let mut first = extend_service::build(cfg.clone()).await.unwrap();
-    let mut second = extend_service::build(cfg).await.unwrap();
+    let mut first = extend_service::migrate_and_build(cfg.clone()).await.unwrap();
+    let mut second = extend_service::migrate_and_build(cfg).await.unwrap();
     // A provider wait or a duplicate's polling must leave this sole connection usable.
     for state in [&mut first, &mut second] {
         let pool = sqlx::postgres::PgPoolOptions::new()

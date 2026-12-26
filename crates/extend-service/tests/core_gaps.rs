@@ -48,7 +48,7 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Builds the service's state; `files` may swap in another file store.
 async fn build(cfg: Config, files: Option<DynFiles>) -> Shared {
-    let state = extend_service::build(cfg).await.unwrap();
+    let state = extend_service::migrate_and_build(cfg).await.unwrap();
     let state = match files {
         None => state,
         Some(files) => {

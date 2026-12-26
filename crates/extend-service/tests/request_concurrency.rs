@@ -71,7 +71,7 @@ impl Fixture {
         for index in 0..2 {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let mut state = extend_service::build(config(
+            let mut state = extend_service::migrate_and_build(config(
                 url.clone(),
                 addr,
                 data.join(index.to_string()),

@@ -147,7 +147,7 @@ pub async fn start_config(change: impl FnOnce(&mut Config)) -> Env {
     let base = format!("http://{addr}");
     let mut cfg = config(url, addr, data, Tuning::default());
     change(&mut cfg);
-    let state = extend_service::build(cfg).await.unwrap();
+    let state = extend_service::migrate_and_build(cfg).await.unwrap();
     seed_accounts(&state);
     let pool = state.pool.clone();
     tokio::spawn(extend_service::serve_on(listener, state.clone()));
@@ -163,7 +163,7 @@ pub async fn start_config(change: impl FnOnce(&mut Config)) -> Env {
 /// The state alone, without serving (no scheduler): for driving passes by hand.
 pub async fn state_only() -> Shared {
     let (url, data) = database("v11s").await;
-    let state = extend_service::build(config(url, "127.0.0.1:9".parse().unwrap(), data, Tuning::default()))
+    let state = extend_service::migrate_and_build(config(url, "127.0.0.1:9".parse().unwrap(), data, Tuning::default()))
         .await
         .unwrap();
     seed_accounts(&state);
