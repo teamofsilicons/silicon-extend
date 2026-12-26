@@ -4,8 +4,8 @@
 
 Sign-in and every call work as in 4.1.0.
 
-- Built on `silicon-accounts-client` 0.9.0. It refuses to follow a redirect, so `ACCOUNTS_URL` must
-  be the address Silicon Accounts answers at.
+- Built on `silicon-accounts-client` 0.9.1, which clears RUSTSEC-2026-0620 and RUSTSEC-2026-0387. It
+  refuses to follow a redirect, so `ACCOUNTS_URL` must be the address Silicon Accounts answers at.
 - Built on `silicon-extend-protocol` 2.1.0: `Device.organization` says which organization a team
   device belongs to.
 

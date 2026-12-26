@@ -48,8 +48,8 @@ silicon-accounts-client.workspace = true
 # The local Silicon Accounts stand-in (development and tests, refused in production) signs its
 # access tokens the way Silicon Accounts does: EdDSA (Ed25519) JWTs. Both crates are already in the
 # graph through silicon-accounts-client.
-jsonwebtoken = { version = "11.1.0", features = ["rust_crypto"] }
-ed25519-dalek = { version = "2.2.0", features = ["pkcs8", "rand_core"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
+ed25519-dalek = { version = "3.0.0", features = ["pkcs8", "rand_core"] }
 aes-gcm = "0.10.3"
 
 [dev-dependencies]
