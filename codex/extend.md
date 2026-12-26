@@ -1,4 +1,4 @@
-Next: push the checked pod branch and read its GitHub proof from `silicon-github/runs.txt`.
+Next: push `024dc3f`, then read the GitHub pod proof before wiring the shared pipeline.
 
 # Extend pod work
 
@@ -8,3 +8,7 @@ Next: push the checked pod branch and read its GitHub proof from `silicon-github
 - `cargo fmt --all -- --check` passed locally. Clippy passed on Saket's Mac with the repository's Rust toolchain.
 - The isolated pod integration suite passed on Saket's Mac against Postgres 18. It covered accounts, device flows, migrations, concurrent requests, multi-carbon behavior, waking, and the incomplete-data tests.
 - The earlier GitHub pod run `51886502674` timed out before producing a failure log. The image harness also needs a fresh GitHub run because the remote Mac's Docker storage is full and its temporary volume is not visible to Colima. No application change was made for that machine-only condition.
+
+- Added the manager-required readiness contract. `/healthz` and `/readyz` return 200 when healthy, while `/live` and `/ready` retain their legacy 204 responses. The pod call matrix now checks those exact statuses.
+- Added a real open wake-request case from a second Silicon and a 200 answer by the device owner. The later empty-request 409 remains covered.
+- The changed Rust targets compiled successfully on Saket's Mac with `cargo check --locked`.
