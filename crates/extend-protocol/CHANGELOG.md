@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
 
+- `endpoints`: every teamofsilicons.com address Extend uses, and the names of the variables that
+  change them (`SILICON_EXTEND_BACKEND_URL`, `SILICON_ACCOUNTS_BACKEND_URL` and others). Extend's
+  backend is `https://backend.extend.teamofsilicons.com`.
 - `ting`: the four types have names Ting takes: `deviceRequested`, `deviceWakeRequested`,
   `deviceWoken` and `deviceWakeDeclined`. Ting refuses the earlier ones (`device.requested` and the
   like), because a name may have only ASCII letters and digits. `find` knows only the new names.
