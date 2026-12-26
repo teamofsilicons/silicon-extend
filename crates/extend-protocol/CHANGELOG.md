@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0
+
+- `Device.organization` (`DeviceOrganization`): the organization a team device belongs to, whether
+  you can manage the device (`can_manage`), and, if you can, the teams it is shared with
+  (`team_ids`). API v2 only, and left out for a personal device; the device wire is unchanged.
+  Struct literals of `Device` outside this crate need the new field.
+
 ## 2.0.0
 
 Extend 4: everyone signs in with Silicon Accounts with a personal account, devices aren't shared

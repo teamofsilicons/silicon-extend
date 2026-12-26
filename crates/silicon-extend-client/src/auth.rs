@@ -46,6 +46,8 @@ pub const MINT_SLT: &str = "silicon-accounts login --app extend -q";
 pub const SILICON_SIGN_IN: &str = "silicon-accounts login --app extend -q | extend login --slt-stdin";
 /// How long a request to Silicon Accounts may take.
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Asks Silicon Accounts to record no telemetry, on the requests this crate makes itself.
+const ACCOUNTS_TELEMETRY_HEADER: &str = "X-Accounts-Telemetry";
 
 /// A token or code that must never end up in a log by accident: `Debug` shows only its public
 /// prefix (`sar_…`). [`Secret::expose`] returns the value where it has to leave the program.
@@ -339,13 +341,12 @@ impl SignIn {
             || concat!("silicon-extend-client/", env!("CARGO_PKG_VERSION")).to_owned(),
             |ua| format!("{ua} silicon-extend-client/{}", env!("CARGO_PKG_VERSION")),
         );
-        // Extend records no telemetry, and asks Silicon Accounts to record none for its calls
-        // (`X-Accounts-Telemetry: off` on every request, here and in `post_form`).
+        // Extend records no telemetry, and asks Silicon Accounts to record none for its calls:
+        // `silicon-accounts-client` sends `X-Accounts-Telemetry: off` itself, `post_form` adds it.
         let accounts = AccountsClient::builder()
             .base_url(&base)
             .user_agent(product.clone())
             .timeout(TIMEOUT)
-            .telemetry(false)
             .build()
             .map_err(|e| {
                 AuthError::new(
@@ -529,7 +530,7 @@ impl SignIn {
         let resp = self
             .http
             .post(&url)
-            .header(silicon_accounts_client::TELEMETRY_HEADER, "off")
+            .header(ACCOUNTS_TELEMETRY_HEADER, "off")
             .form(form)
             .send()
             .await
