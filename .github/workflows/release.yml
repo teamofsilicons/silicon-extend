@@ -117,6 +117,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      # Only Linux x64 lints. The other machines take the same compiler without rustfmt and Clippy, which
+      # GitHub's ARM machine can't add to it ("detected conflict: 'bin/cargo-clippy'").
+      - name: Take the compiler alone
+        if: matrix.package != 'linux-x86_64'
+        shell: bash
+        run: |
+          version=$(sed -n 's/^channel = "\([0-9.]*\)".*/\1/p' rust-toolchain.toml)
+          test -n "$version"
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+          rustup toolchain install "$version" --profile minimal
       - run: rustup target add ${{ matrix.target }}
       - name: Check CLI release
         if: matrix.package == 'linux-x86_64'
