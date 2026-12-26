@@ -163,7 +163,7 @@ if [ "$test" = upgrade ] && [ -z "${OLD_BIN:-}" ]; then
   old_commit=5a67f49486984acca1c2ee164cb028b9508bfdea0
   # The shared pull-request workflow checks out one commit, so obtain the pinned old server before archiving it.
   if ! git cat-file -e "$old_commit^{commit}" 2>/dev/null; then
-    git fetch --no-tags --depth=1 origin "$old_commit"
+    git fetch --no-tags --depth=1 origin main
   fi
   git cat-file -e "$old_commit^{commit}"
   git archive "$old_commit" | docker build -q -t "$OLD_IMAGE" - >/dev/null
