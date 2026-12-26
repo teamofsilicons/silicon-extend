@@ -440,7 +440,8 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
     let long = match during {
         During::SmallWork => None,
         During::LongCommand => Some(command("wait", &["45000".into()])),
-        During::Command => Some(command("wait", &["9000".into()])),
+        // The timed work looks once a minute, and the command must still run then.
+        During::Command => Some(command("wait", &["120000".into()])),
         During::Upload => Some(command("screenshot", &["0".into(), HUGE.to_string()])),
     };
     let long = if let Some(command) = long {
@@ -471,7 +472,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
             })
             .await?;
         }
-        During::Upload | During::LongCommand => tokio::time::sleep(Duration::from_millis(700)).await,
+        During::Upload | During::LongCommand => tokio::time::sleep(Duration::from_millis(400)).await,
     }
 
     let at = Instant::now();
@@ -565,6 +566,24 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
         rename(before, &device, &name);
     }
     saved.still_there(t, d).await?;
+    if during == During::Upload {
+        // Only that a file was announced is left in the database, and goes once nobody can be sending it any
+        // more. What S3 has of it is removed by the bucket's own rule (deploy/pods/README.md).
+        let aged = "UPDATE extend.uploads SET expires_at = now() - interval '20 minutes' WHERE NOT received";
+        let n = sqlx::query(aged).execute(&t.db()).await?.rows_affected();
+        ensure!(n == 1, "{n} uploads were cut off, not 1");
+        eventually(
+            "the rest of the upload is deleted",
+            Duration::from_secs(75),
+            async || {
+                let left: Result<i64, _> = sqlx::query_scalar("SELECT count(*) FROM extend.uploads WHERE NOT received")
+                    .fetch_one(&t.db())
+                    .await;
+                left.is_ok_and(|n| n == 0)
+            },
+        )
+        .await?;
+    }
     let (left, uploads): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM extend_global.relay), (SELECT count(*) FROM extend_global.upload_objects)",
     )
