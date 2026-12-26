@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Rust 1.98 (pinned in `rust-toolchain.toml`), PostgreSQL 16 or newer, Node 22+ with pnpm (website, the
+Rust 1.101 (pinned in `rust-toolchain.toml`), PostgreSQL 16 or newer, Node 22+ with pnpm (website, the
 device engine), Python 3.9+ (packaging and the end-to-end lanes), and for device apps: the Android SDK
 (API 36) with a JDK 17+, and Xcode on a Mac. Docker is one way to run PostgreSQL; a few manual lanes
 (Linux desktop recordings) need it.
