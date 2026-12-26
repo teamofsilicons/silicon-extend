@@ -186,15 +186,7 @@ const MOVES: &[&str] = &[
 
 /// A session can end or receive commands while the restart rounds are in progress. Its identity
 /// and row must remain, while these lifecycle fields are expected to move.
-const SESSION_MOVES: &[&str] = &[
-    "state",
-    "last_command_at",
-    "idle_ends_at",
-    "ended_at",
-    "end_reason",
-    "command_count",
-    "takeover",
-];
+const SESSION_MOVES: &[&str] = &["command_count", "last_command_at"];
 
 /// Whether everything in `before` is still in `now`, which may have more. The first difference.
 fn missing(at: &str, before: &Value, now: &Value) -> Option<String> {
@@ -474,7 +466,8 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
             d.ran.lock().unwrap().len() > ran
         })
         .await?;
-        Some(asked)
+        let cut_id: Uuid = d.ran.lock().unwrap()[ran].parse()?;
+        Some((asked, cut_id))
     } else {
         None
     };
@@ -498,13 +491,16 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
     for g in going {
         g.await?;
     }
-    if let Some(asked) = long {
+    let cut_id = if let Some((asked, cut_id)) = long {
         let answer = asked.await?;
         ensure!(
             !matches!(&answer, Ok((200, _))),
             "a command that was cut off was answered as if it went well: {answer:?}"
         );
-    }
+        Some(cut_id)
+    } else {
+        None
+    };
     t.ask(if gently { "gone 1" } else { "dead 1" }).await?;
     let gone = at.elapsed();
     // Kubernetes ends it the hard way after 30 s (deploy/pod.yaml).
@@ -587,30 +583,52 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
     if during == During::Upload {
         // Only that a file was announced is left in the database, and goes once nobody can be sending it any
         // more. What S3 has of it is removed by the bucket's own rule (deploy/pods/README.md).
-        let aged = "UPDATE extend.uploads SET expires_at = now() - interval '20 minutes' WHERE NOT received";
-        let n = sqlx::query(aged).execute(&t.db()).await?.rows_affected();
-        ensure!(n == 1, "{n} uploads were cut off, not 1");
+        let cut_id = cut_id.context("the upload command had no id")?;
+        let (reserved, received): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE received) FROM extend.uploads WHERE command_id = $1",
+        )
+        .bind(cut_id)
+        .fetch_one(&t.db())
+        .await?;
+        ensure!(
+            (reserved, received) == (4, 0),
+            "the cut-off command reserved {reserved} uploads, {received} were received"
+        );
+        let n =
+            sqlx::query("UPDATE extend.uploads SET expires_at = now() - interval '20 minutes' WHERE command_id = $1")
+                .bind(cut_id)
+                .execute(&t.db())
+                .await?
+                .rows_affected();
+        ensure!(n == 4, "{n} uploads were cut off, not 4");
         eventually(
             "the rest of the upload is deleted",
             Duration::from_secs(75),
             async || {
-                let left: Result<i64, _> = sqlx::query_scalar("SELECT count(*) FROM extend.uploads WHERE NOT received")
-                    .fetch_one(&t.db())
-                    .await;
+                let left: Result<i64, _> =
+                    sqlx::query_scalar("SELECT count(*) FROM extend.uploads WHERE command_id = $1")
+                        .bind(cut_id)
+                        .fetch_one(&t.db())
+                        .await;
                 left.is_ok_and(|n| n == 0)
             },
         )
         .await?;
     }
-    let (left, uploads): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM extend_global.relay), (SELECT count(*) FROM extend_global.upload_objects)",
+    eventually(
+        "nothing is left between the copies and no file is in transit",
+        Duration::from_secs(120),
+        async || {
+            let counts: Result<(i64, i64), _> = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM extend_global.relay), (SELECT count(*) FROM extend_global.upload_objects)",
+            )
+            .fetch_one(&t.db())
+            .await;
+            counts.is_ok_and(|counts| counts == (0, 0))
+        },
     )
-    .fetch_one(&t.db())
     .await?;
-    ensure!(
-        (left, uploads) == (0, 0),
-        "{left} frames and {uploads} uploads were left behind"
-    );
+    saved.waiting = enroll(t).await?;
     saved.look(t).await
 }
 
