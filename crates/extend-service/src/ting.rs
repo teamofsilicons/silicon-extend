@@ -317,7 +317,8 @@ impl Notifier for TingNotifier {
 /// with an injected missing type, an unenrolled recipient, or as unreachable.
 #[derive(Default)]
 pub struct LocalNotifier {
-    /// Every Ting accepted: `{"type", "for", "for_id", "key", "data"}`.
+    /// Every first Ting accepted: `{"type", "for", "for_id", "key", "data"}`. Keys are
+    /// idempotent like the real Ting service, so a concurrent retry does not add a notification.
     pub sent: tokio::sync::Mutex<Vec<Value>>,
     /// Recipients enrolled (uuids), once each.
     pub registered: tokio::sync::Mutex<Vec<String>>,
@@ -387,8 +388,15 @@ impl Notifier for LocalNotifier {
         if self.require_registration.load(Ordering::Relaxed) && !self.registered.lock().await.contains(&recipient) {
             return Err(Self::refusal(403, "recipient_not_registered", body));
         }
+        let mut sent = self.sent.lock().await;
+        if body
+            .get("key")
+            .is_some_and(|key| sent.iter().any(|old| old.get("key") == Some(key)))
+        {
+            return Ok(());
+        }
         tracing::info!(to = recipient, ty, "local Ting: sent");
-        self.sent.lock().await.push(json!({
+        sent.push(json!({
             "type": ty,
             "for": recipient,
             "for_id": body.get("for_id"),
@@ -421,6 +429,22 @@ impl Notifier for LocalNotifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn local_notifier_accepts_one_notification_per_key() {
+        let notifier = LocalNotifier::default();
+        let body = json!({
+            "type": "extend.device.wake_requested",
+            "for": "carbon-uuid",
+            "for_id": "c:alice",
+            "key": "wake:test:1",
+            "data": {}
+        });
+        let (first, second) = tokio::join!(notifier.send_frozen(&body), notifier.send_frozen(&body));
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(notifier.sent.lock().await.len(), 1);
+    }
 
     #[test]
     fn refusals_say_what_why_and_what_to_do() {
