@@ -1,4 +1,4 @@
-Next: push `024dc3f`, then read the GitHub pod proof before wiring the shared pipeline.
+Next: push the cache-backed pod gate, then read its GitHub proof before wiring the shared pipeline.
 
 # Extend pod work
 
@@ -12,3 +12,5 @@ Next: push `024dc3f`, then read the GitHub pod proof before wiring the shared pi
 - Added the manager-required readiness contract. `/healthz` and `/readyz` return 200 when healthy, while `/live` and `/ready` retain their legacy 204 responses. The pod call matrix now checks those exact statuses.
 - Added a real open wake-request case from a second Silicon and a 200 answer by the device owner. The later empty-request 409 remains covered.
 - The changed Rust targets compiled successfully on Saket's Mac with `cargo check --locked`.
+
+- GitHub run `51897779895` cancelled at the 60-minute job limit without a failed-step log, repeating the earlier timeout. The pod workflow now uses BuildKit with a GitHub cache and a 75-minute limit instead of a background raw Docker build, so image completion is visible and bounded.

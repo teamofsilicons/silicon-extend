@@ -19,7 +19,7 @@ jobs:
     # The pull request of next/pods itself: the push to that branch already runs this.
     if: github.event_name != 'pull_request' || github.head_ref != 'next/pods'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -43,11 +43,6 @@ jobs:
       - if: steps.backend.outputs.changed == 'yes'
         uses: Swatinem/rust-cache@v2
         with: {cache-on-failure: true}
-      # Beside the other builds. Waited for below.
-      - if: steps.backend.outputs.changed == 'yes'
-        run: |
-          (docker build -t extend-pods-test . >"$RUNNER_TEMP/image.log" 2>&1; echo $? >"$RUNNER_TEMP/image.done") >/dev/null 2>&1 &
-
       # First what the pod needs to go live. Every step runs even when one before it failed: one run
       # shows everything there is to fix. say.sh puts the error lines on the run's first page.
       - name: The other half of the tests
@@ -60,11 +55,18 @@ jobs:
           git archive 5a67f49 | tar -x -C "$RUNNER_TEMP/before"
           export CARGO_TARGET_DIR="$PWD/target/before" RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d' ' -f1)"
           bash deploy/pods/say.sh cargo build --locked --manifest-path "$RUNNER_TEMP/before/Cargo.toml" -p extend-service --bin extend-service
+      - name: Prepare the image builder
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
+        uses: docker/setup-buildx-action@v4
       - name: The image
         if: steps.backend.outputs.changed == 'yes' && !cancelled()
-        run: |
-          until [ -f "$RUNNER_TEMP/image.done" ]; do sleep 1; done
-          bash deploy/pods/say.sh sh -c 'tail -40 "$RUNNER_TEMP/image.log"; exit "$(cat "$RUNNER_TEMP/image.done")"'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          tags: extend-pods-test
+          load: true
+          cache-from: type=gha,scope=extend-pod
+          cache-to: type=gha,scope=extend-pod,mode=max
       - name: All backend tests against it
         if: steps.backend.outputs.changed == 'yes' && !cancelled()
         env:
