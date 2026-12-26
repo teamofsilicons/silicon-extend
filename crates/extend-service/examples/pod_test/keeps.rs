@@ -180,6 +180,7 @@ const MOVES: &[&str] = &[
     "last_activity_at",
     "last_used_at",
     "pair_expires_at",
+    "command_count",
     "version",
     "next_cursor",
 ];
