@@ -7,7 +7,7 @@
 set -euo pipefail
 image=${1:?Which image? Usage: deploy/pods/test.sh IMAGE [TEST…]}
 shift
-if [ $# = 0 ]; then set -- calls restart upgrade; fi
+if [ $# = 0 ]; then set -- calls restart upgrade practice; fi
 here=$(cd "$(dirname "$0")" && pwd)
 docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 
@@ -19,9 +19,10 @@ for test in "$@"; do
   # As many checks as each has: a test that stops early or tests nothing doesn't count.
   case "$test" in
     calls) least=4 ;;
-    restart) least=3 ;;
-    upgrade) least=6 ;;
-    two-copies) least=14 ;;
+    restart) least=5 ;;
+    upgrade) least=7 ;;
+    practice) least=3 ;;
+    two-copies) least=12 ;;
     *) echo "there is no test $test"; exit 2 ;;
   esac
   if ! bash "$here/run.sh" "$image" "$test" | tee "$out" || ! tail -1 "$out" | grep -qx "$test: all passed"; then

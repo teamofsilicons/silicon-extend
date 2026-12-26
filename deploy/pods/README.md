@@ -23,10 +23,19 @@ TEST_BIN=target/debug/examples/pod_test deploy/pods/test.sh extend   # on Linux
 deploy/pods/test.sh extend                                           # elsewhere: builds the test in a container
 ```
 
-`test.sh` is all backend tests against a finished image; it ends with 0 only if all of them ran and passed.
-`two-copies.sh`, the part it runs now, starts Postgres 18, an S3 stand-in, `migrate`, and two copies with a read-only
-disk and 256 MB of memory. To look around in two copies yourself, put `sleep 3600` before its last line and use
-`docker exec`. The same runs on GitHub with every push to `next/pods` (`.github/workflows/pod.yml`).
+`test.sh` is all backend tests against a finished image. It ends with 0 only if every one of them ran and passed. Each
+starts its own Postgres 18, an S3 stand-in and stand-ins for the other apps, and removes them again:
+
+| Test | What it shows |
+| --- | --- |
+| `calls` | `migrate` on an empty database, then every route of the router: as meant, signed out, as somebody else, with wrong input. A route it doesn't call is a failure |
+| `restart` | The only copy is stopped, or killed, while names, files and commands are saved, during an upload and during the timed work. Nothing saved is lost, nothing happens twice |
+| `upgrade` | A database that 4.2.0 made on Postgres 17: copied, migrated, used, and the way back below |
+| `practice` | A practice copy deletes, refreshes, sends and mails nothing |
+| `two-copies` | Only when named: `test.sh extend two-copies`. See "Before there are two" |
+
+To look around yourself, put `sleep 3600` before the last line of `run.sh` and use `docker exec`. The same runs on GitHub
+with every push to `next/pods` (`.github/workflows/pod.yml`).
 
 ## How the copies work together
 
@@ -45,10 +54,35 @@ After `SIGTERM` the copy says "not ready", takes no new command, and closes ever
 open until the answer is there, and so does the request that waits for it. The copy ends as soon as nothing runs, at the
 latest after `EXTEND_STOP_LIMIT_S` (330 s: a command may take 300). Whoever is still waiting then is told that the command may have run.
 
-**With one copy only** (`update: stop_first`, `scale: { min: 1, max: 1 }`) the new copy starts after the old one ended, so
-one long command would keep every device offline for as long as it runs. Then set `stop_seconds: 30` and
-`EXTEND_STOP_LIMIT_S` to 25: devices are away for about half a minute, and a command that takes longer is cut off with the
-answer that it may have run. With two copies or more, 330 is right: nobody waits for the copy that ends.
+**One copy is the normal case now** (`deploy/pod.yaml`: `update: stop_first`, one at most). The new copy starts after the old
+one ended, so the image sets `EXTEND_STOP_LIMIT_S` to 20: up to 20 s for commands that still run, up to 5 for the timed work,
+and 5 to spare before Kubernetes ends the process after `stop_seconds: 30`. Devices are away for about half a minute at most. A command that takes
+longer is cut off with the answer that it may have run. Being killed is no catastrophe either: `restart` tests that too.
+
+### Before there are two
+
+- The test `two-copies` passes, for the image and as `cargo test --test two_copies`.
+- `deploy/pod.yaml`: a higher `scale`, `update` without `stop_first`, `EXTEND_STOP_LIMIT_S` 330 and `stop_seconds` 345. Nobody waits
+  for the copy that ends then, so a command may finish.
+
+## Moving in, and the way back
+
+1. Stop the server that ran before, copy its database, run `migrate`, and **compare the number of rows in every table before any
+   device can reach the new server.** Then start it.
+2. The way back: stop the new server, copy **the new database** back, start 4.2.0 on that copy. 4.2.0 runs on it as it is.
+
+**Never start the old server on its old database again once devices have used the new one.** It doesn't know the devices
+paired since, or the keys replaced since. It would tell them that they aren't paired; the apps then forget their
+pairing, and people have to pair again.
+
+A dump of Postgres 18 goes back to 17 only as text, and made by `pg_dump` 18. The older one refuses a newer server and can't read its archives:
+
+```sh
+pg_dump --no-owner --no-privileges -d "$NEW" -f extend.sql                  # version 18
+psql -v ON_ERROR_STOP=1 --single-transaction -d "$OLD" -f extend.sql     # into an empty database
+```
+
+`upgrade` does exactly this, in both directions, with a device whose key was replaced and one that was paired in between.
 
 ## A practice copy
 
@@ -68,6 +102,10 @@ test runs such a copy on a database where files and proofs are due, and then the
 
 ## What surprises people
 
+- **Without its data the server answers 503 to devices, not 401.** An installed app that is told "not paired" forgets its pairing for
+  good. So when a key is unknown and there is no device at all, or the database is gone or not migrated, the answer is 503 or
+  another 5xx, and the app tries again. 401 is for a key that is unknown while other devices are there. The protection ends as soon as
+  one device pairs, so it doesn't replace counting the rows. Whatever answers at Extend's addresses while no server runs must not say 401, 403 or 404 either.
 - **`EXTEND_DELEGATION_ENCRYPTION_KEY` must stay the value it is.** With another one no stored proof can be opened, and files
   stay in Briefcase after their time until their Silicon uses Extend again.
 - **`serve` never changes tables.** On a database that isn't ready it says so and ends.

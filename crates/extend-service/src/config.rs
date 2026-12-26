@@ -86,6 +86,9 @@ pub struct Config {
     pub files: FilesMode,
     pub ting: TingMode,
     pub postmark_token: Option<String>,
+    /// `EXTEND_POSTMARK_URL`: where bug reports are mailed from. Another one only in tests, which must
+    /// not reach the real one.
+    pub postmark_url: String,
     pub report_recipients: Vec<String>,
     pub device_app_min_version: String,
     /// Reverse proxies whose `X-Forwarded-For` is believed (`TRUSTED_PROXY_NETWORKS`). Empty:
@@ -504,6 +507,10 @@ impl Config {
             files,
             ting,
             postmark_token: var("EXTEND_POSTMARK_SERVER_TOKEN"),
+            postmark_url: checked_url(
+                "EXTEND_POSTMARK_URL",
+                &var_or("EXTEND_POSTMARK_URL", "https://api.postmarkapp.com"),
+            )?,
             report_recipients: var_or(
                 "EXTEND_REPORT_RECIPIENTS",
                 "saketdev12@gmail.com,shubhastro2@gmail.com,bugs@teamofsilicons.com",

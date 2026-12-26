@@ -77,17 +77,19 @@ jobs:
       - name: Postgres and S3 for the server's own tests
         if: env.OWN_TESTS == 'true' && !cancelled()
         run: |
-          docker run -d --name tests-postgres -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
+          made_up=$(openssl rand -hex 16)
+          echo "::add-mask::$made_up"
+          docker run -d --name tests-postgres -e POSTGRES_USER=extend -e "POSTGRES_PASSWORD=$made_up" -e POSTGRES_DB=extend \
             -p 127.0.0.1:5440:5432 postgres:18-alpine -c max_connections=300
           docker run -d --name tests-s3 -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=extend-test \
             -p 127.0.0.1:9095:9090 adobe/s3mock
           timeout 90 sh -c 'until docker exec tests-postgres pg_isready -q -h 127.0.0.1 && curl -s -o /dev/null http://127.0.0.1:9095/; do sleep 1; done'
           {
-            echo EXTEND_TEST_ADMIN_URL=postgres://extend:extend@127.0.0.1:5440/postgres
+            echo EXTEND_TEST_ADMIN_URL=postgres://extend:$made_up@127.0.0.1:5440/postgres
             echo EXTEND_TEST_S3_ENDPOINT=http://127.0.0.1:9095
             echo AWS_REGION=us-east-1
-            echo AWS_ACCESS_KEY_ID=test
-            echo AWS_SECRET_ACCESS_KEY=test
+            echo "AWS_ACCESS_KEY_ID=$made_up"
+            echo "AWS_SECRET_ACCESS_KEY=$made_up"
           } >>"$GITHUB_ENV"
       - if: env.OWN_TESTS == 'true' && !cancelled()
         run: bash deploy/pods/say.sh cargo test --locked -p extend-service --lib --test missing_data
@@ -110,3 +112,14 @@ jobs:
         continue-on-error: true
         env: {TEST_BIN: target/debug/examples/pod_test}
         run: bash deploy/pods/say.sh bash deploy/pods/test.sh extend-pods-test two-copies
+      # The lists of runs show only the newest lines, so all reasons once more, in one place.
+      - name: What failed
+        if: ${{ !cancelled() }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/failed" ]; then exit 0; fi
+          cat "$RUNNER_TEMP/failed"
+          text=$(tr '\n' ' ' <"$RUNNER_TEMP/failed" | tr -s ' ')
+          for part in 2 1 0; do
+            some=$(printf '%s' "$text" | cut -c$((part * 1450 + 1))-$((part * 1450 + 1450)))
+            if [ -n "$some" ]; then echo "::error::$some"; fi
+          done

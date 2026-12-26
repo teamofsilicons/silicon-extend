@@ -13,6 +13,8 @@ struct Saved {
     /// A pairing screen that waits: its enrollment, its secret and its code.
     waiting: (String, String, String),
     files: Vec<String>,
+    /// The device's history, in the database: the API shows it in pages.
+    history: Vec<Uuid>,
     /// (whose sign-in, path) and the answer.
     shown: Vec<(&'static str, String, Value)>,
 }
@@ -28,14 +30,22 @@ fn text(v: &Value) -> anyhow::Result<String> {
 /// A call that has to go well.
 async fn must(t: &Test, who: &str, method: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
     let (status, answer) = t.api(0, method, path, &t.token(who)?, body).await?;
-    ensure!((200..300).contains(&status), "{who} {method} {path}: {status} {answer}");
+    ensure!(
+        (200..300).contains(&status),
+        "{who} {method} {path}: {status} {}",
+        hidden(&answer)
+    );
     Ok(answer)
 }
 
 /// The same without a person: a device's own calls.
 async fn must_as(t: &Test, auth: &str, method: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
     let (status, answer) = call(&t.http, &t.copies[0], method, path, auth, body).await?;
-    ensure!((200..300).contains(&status), "{method} {path}: {status} {answer}");
+    ensure!(
+        (200..300).contains(&status),
+        "{method} {path}: {status} {}",
+        hidden(&answer)
+    );
     Ok(answer)
 }
 
@@ -70,22 +80,33 @@ async fn a_file(t: &Test, session: &str) -> anyhow::Result<String> {
     text(&r["data"]["files"][0]["file_id"])
 }
 
-/// Pairs a device and uses it, so that most tables have something in them.
-async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
-    let (enrollment, secret, code) = enroll(t).await?;
-    let claim = json!({"pairing_code": code, "name": "Mac", "silicon_ids": ["si:chef"]});
-    let paired = must(t, "c:alice", "POST", "/api/v2/pairings", data("pairing", claim)).await?;
-    let device = text(&paired["data"]["device_id"])?;
+/// Pairs what shows this code, and lets it connect; its id and its key.
+async fn pair(
+    t: &Test,
+    app: &Arc<Device>,
+    who: &str,
+    mut claim: Value,
+    (enrollment, secret, code): (String, String, String),
+) -> anyhow::Result<(String, String)> {
+    claim["pairing_code"] = json!(code);
+    let paired = must(t, who, "POST", "/api/v2/pairings", data("pairing", claim)).await?;
     let state = must_as(t, &secret, "GET", &format!("/api/v1/enrollments/{enrollment}"), None).await?;
     let key = text(&state["data"]["device_credential"])?;
     tokio::spawn(super::device(
-        device_app.clone(),
+        app.clone(),
         t.copies.clone(),
         Balancer::both(),
         key.clone(),
         t.http.clone(),
     ));
-    device_app.connected().await?;
+    app.connected().await?;
+    Ok((text(&paired["data"]["device_id"])?, key))
+}
+
+/// Pairs a device and uses it, so that most tables have something in them.
+async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
+    let claim = json!({"name": "Mac", "silicon_ids": ["si:chef"]});
+    let (device, key) = pair(t, device_app, "c:alice", claim, enroll(t).await?).await?;
 
     let of = format!("/api/v2/devices/{device}");
     must(
@@ -133,6 +154,7 @@ async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
     let mut saved = Saved {
         waiting: enroll(t).await?,
         shown: Vec::new(),
+        history: Vec::new(),
         device,
         key,
         session,
@@ -140,6 +162,12 @@ async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
     };
     saved.look(t).await?;
     Ok(saved)
+}
+
+async fn history(t: &Test) -> anyhow::Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT id FROM extend.activity")
+        .fetch_all(&t.db())
+        .await?)
 }
 
 /// What changes by itself while nothing is lost.
@@ -184,7 +212,6 @@ impl Saved {
             ("c:alice", of.clone()),
             ("c:alice", format!("{of}/access")),
             ("c:alice", format!("{of}/setup")),
-            ("c:alice", format!("{of}/activity?limit=100")),
             ("c:alice", format!("{of}/requests")),
             ("c:alice", "/api/v2/devices".into()),
             ("c:alice", "/api/v2/silicons".into()),
@@ -193,10 +220,11 @@ impl Saved {
             ("si:chef", "/api/v2/devices".into()),
             ("si:chef", "/api/v2/sessions".into()),
             ("si:chef", format!("/api/v2/sessions/{}", self.session)),
-            ("si:chef", "/api/v2/files".into()),
+            ("si:chef", "/api/v2/files?limit=100".into()),
             ("si:sous", "/api/v2/requests".into()),
         ];
         paths.extend(self.files.iter().map(|f| ("si:chef", format!("/api/v2/files/{f}"))));
+        self.history = history(t).await?;
         self.shown.clear();
         for (who, path) in paths {
             let answer = must(t, who, "GET", &path, None).await?;
@@ -214,6 +242,12 @@ impl Saved {
                 anyhow::bail!("{who} GET {path}: {lost}");
             }
         }
+        let now: std::collections::HashSet<Uuid> = history(t).await?.into_iter().collect();
+        let lost = self.history.iter().filter(|id| !now.contains(id)).count();
+        ensure!(
+            !self.history.is_empty() && lost == 0,
+            "{lost} entries of the history are gone"
+        );
         for file in &self.files {
             let r = t
                 .http
@@ -230,7 +264,7 @@ impl Saved {
             screen["data"]["pairing_code"] == **code,
             "the pairing screen that waits: {screen}"
         );
-        let own = must_as(t, &format!("Extend-Device {}", self.key), "GET", "/api/v1/device", None).await?;
+        let own = must_as(t, &d.signs_in(&self.key), "GET", "/api/v1/device", None).await?;
         ensure!(own["data"]["device_id"] == *self.device, "the device's own view: {own}");
         ensure!(
             d.bad.lock().unwrap().is_empty() && !d.closed.lock().unwrap().iter().any(|c| [4401, 4409].contains(c)),
@@ -270,7 +304,12 @@ fn not_taken(r: &anyhow::Result<(u16, Value)>) -> bool {
     }
 }
 
-async fn work(t: &Arc<Test>, saved: &Saved, w: &Arc<Work>) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
+async fn work(
+    t: &Arc<Test>,
+    saved: &Saved,
+    w: &Arc<Work>,
+    commands_too: bool,
+) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
     let (alice, chef) = (t.token("c:alice")?, t.token("si:chef")?);
     let device = format!("/api/v2/devices/{}", saved.device);
     let commands = format!("/api/v2/sessions/{}/commands", saved.session);
@@ -299,6 +338,9 @@ async fn work(t: &Arc<Test>, saved: &Saved, w: &Arc<Work>) -> anyhow::Result<Vec
             }
         })
     };
+    if !commands_too {
+        return Ok(vec![names]);
+    }
     let runs = {
         let (t, w) = (t.clone(), w.clone());
         tokio::spawn(async move {
@@ -330,89 +372,237 @@ async fn work(t: &Arc<Test>, saved: &Saved, w: &Arc<Work>) -> anyhow::Result<Vec
     Ok(vec![names, runs])
 }
 
+/// What was going on when the server was stopped or killed.
+#[derive(Clone, Copy, PartialEq)]
+enum During {
+    SmallWork,
+    Command,
+    Upload,
+    /// A command that takes longer than a stopping server may wait.
+    LongCommand,
+}
+
 pub async fn restart(t: &Arc<Test>) -> anyhow::Result<()> {
     t.ask("start 1").await?;
     t.until_ready(0).await?;
     let d = Device::new(None);
     let mut saved = fill(t, &d).await?;
-    for (how, gently) in [("SIGTERM", true), ("kill -9", false)] {
-        let w = Arc::new(Work::default());
-        let logged = async || {
-            sqlx::query_scalar::<_, i64>(
-                "SELECT count(*) FROM extend.activity WHERE session_id = $1 AND command IS NOT NULL",
-            )
-            .bind(&saved.session)
-            .fetch_one(&t.db)
+    for (how, during, what) in [
+        ("term", During::SmallWork, "SIGTERM in the middle of work"),
+        (
+            "term",
+            During::LongCommand,
+            "SIGTERM during a command that takes too long",
+        ),
+        ("kill", During::Command, "SIGKILL during a command and the timed work"),
+        ("kill", During::Upload, "SIGKILL during an upload"),
+    ] {
+        round(t, &d, &mut saved, how, during)
             .await
-        };
-        let before = logged().await?;
-        let going = work(t, &saved, &w).await?;
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        let at = Instant::now();
-        t.ask(if gently { "term 1" } else { "kill 1" }).await?;
-        for g in going {
-            g.await?;
-        }
-        t.ask(if gently { "gone 1" } else { "dead 1" }).await?;
-        let gone = at.elapsed();
-        t.ask("start 1").await?;
-        t.until_ready(0).await?;
-        println!("     {how}: gone after {gone:?}, ready again after {:?}", at.elapsed());
-
-        // What was answered is saved: names, files, and what ran.
-        let (names, files, ran) = (
-            w.names.lock().unwrap().clone(),
-            w.files.lock().unwrap().clone(),
-            w.commands.load(Ordering::SeqCst),
-        );
-        ensure!(
-            names.len() > 5 && files.len() > 2 && ran > 5,
-            "too little work: {names:?} {files:?} {ran}"
-        );
-        if gently {
-            let failed = w.failed.lock().unwrap();
-            ensure!(
-                failed.is_empty(),
-                "a request that was taken wasn't answered: {failed:?}"
-            );
-        }
-        let shown = must(t, "c:alice", "GET", &format!("/api/v2/devices/{}", saved.device), None).await?;
-        let name = text(&shown["data"]["name"])?;
-        let known: Vec<&str> = names.iter().rev().take(2).map(|n| n.trim_start_matches('?')).collect();
-        ensure!(
-            known.contains(&name.as_str()),
-            "the name is {name:?}, the last ones saved were {known:?}"
-        );
-        let now = logged().await?;
-        ensure!(
-            now - before >= ran as i64,
-            "{ran} commands were answered, {} are in the log",
-            now - before
-        );
-        println!(
-            "     {} names, {} files and {ran} commands were saved in the middle of it",
-            names.len(),
-            files.len()
-        );
-        saved.files.extend(files);
-        // The name is the one thing the work changed on purpose.
-        for (_, path, before) in &mut saved.shown {
-            rename(path, before, &saved.device, &name);
-        }
-        saved.still_there(t, &d).await?;
-        saved.look(t).await?;
+            .with_context(|| what.to_owned())?;
         passed(&format!(
-            "{how} in the middle of work, a start with nothing kept: everything is there, and the device is back with its old key"
+            "{what}, then a start with nothing kept: everything saved is there, nothing happened twice, and the device is back with its old key"
         ));
     }
     Ok(())
 }
 
-/// The device's name changed: wherever it is shown, but not in its history.
-fn rename(path: &str, v: &mut Value, device: &str, name: &str) {
-    if path.contains("/activity") {
-        return;
+async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, during: During) -> anyhow::Result<()> {
+    let gently = how == "term";
+    let w = Arc::new(Work::default());
+    let answered = "SELECT count(*) FROM extend.activity WHERE session_id = $1 AND command IS NOT NULL";
+    let before: i64 = sqlx::query_scalar(answered)
+        .bind(&saved.session)
+        .fetch_one(&t.db())
+        .await?;
+
+    // Files that are due to be deleted, and a bug report whose mail has to go out again.
+    let mut due = Vec::new();
+    let mails = t.s.counted.mails.load(Ordering::SeqCst);
+    let deleted = t.s.counted.trashed.lock().unwrap().len();
+    if during == During::Command {
+        for _ in 0..12 {
+            due.push(a_file(t, &saved.session).await?);
+        }
+        a_mail_that_waits(t).await?;
+        t.s.slow.store(true, Ordering::SeqCst);
+        let ids: Vec<Uuid> = due.iter().map(|id| id.parse()).collect::<Result<_, _>>()?;
+        sqlx::query("UPDATE extend.files SET self_destruct_at = now() - interval '1 hour' WHERE file_id = ANY($1)")
+            .bind(&ids)
+            .execute(&t.db())
+            .await?;
+        sqlx::query("UPDATE extend_global.report_mails SET next_at = now() - interval '1 hour'")
+            .execute(&t.db())
+            .await?;
     }
+
+    let going = work(t, saved, &w, during == During::SmallWork).await?;
+    let long = match during {
+        During::SmallWork => None,
+        During::LongCommand => Some(command("wait", &["45000".into()])),
+        During::Command => Some(command("wait", &["9000".into()])),
+        During::Upload => Some(command("screenshot", &["0".into(), HUGE.to_string()])),
+    };
+    let long = if let Some(command) = long {
+        let ran = d.ran.lock().unwrap().len();
+        let (t2, path, chef) = (
+            t.clone(),
+            format!("/api/v2/sessions/{}/commands", saved.session),
+            t.token("si:chef")?,
+        );
+        let asked = tokio::spawn(async move { t2.api(0, "POST", &path, &chef, Some(command)).await });
+        eventually("the command runs", Duration::from_secs(10), async || {
+            d.ran.lock().unwrap().len() > ran
+        })
+        .await?;
+        Some(asked)
+    } else {
+        None
+    };
+    match during {
+        During::SmallWork => tokio::time::sleep(Duration::from_secs(4)).await,
+        // In the middle of deleting: some are gone, some are not.
+        During::Command => {
+            sqlx::query("SELECT pg_notify('extend_all', 'work')")
+                .execute(&t.db())
+                .await?;
+            eventually("the timed work deletes files", Duration::from_secs(60), async || {
+                t.s.counted.trashed.lock().unwrap().len() >= deleted + 4
+            })
+            .await?;
+        }
+        During::Upload | During::LongCommand => tokio::time::sleep(Duration::from_millis(700)).await,
+    }
+
+    let at = Instant::now();
+    t.ask(&format!("{how} 1")).await?;
+    for g in going {
+        g.await?;
+    }
+    if let Some(asked) = long {
+        let answer = asked.await?;
+        ensure!(
+            !matches!(&answer, Ok((200, _))),
+            "a command that was cut off was answered as if it went well: {answer:?}"
+        );
+    }
+    t.ask(if gently { "gone 1" } else { "dead 1" }).await?;
+    let gone = at.elapsed();
+    // Kubernetes ends it the hard way after 30 s (deploy/pod.yaml).
+    ensure!(gone < Duration::from_secs(27), "it took {gone:?} to stop");
+    let cut = t.s.counted.trashed.lock().unwrap().len() - deleted;
+    if during == During::Command {
+        ensure!(cut < due.len(), "all files were deleted before the end came");
+    }
+    t.s.slow.store(false, Ordering::SeqCst);
+    t.ask("start 1").await?;
+    t.until_ready(0).await?;
+    println!("     gone after {gone:?}, ready again after {:?}", at.elapsed());
+
+    // What was answered is saved: names, files, and what ran.
+    let (names, files, ran) = (
+        w.names.lock().unwrap().clone(),
+        w.files.lock().unwrap().clone(),
+        w.commands.load(Ordering::SeqCst),
+    );
+    ensure!(names.len() > 2, "too little work: {names:?}");
+    if during == During::SmallWork {
+        ensure!(files.len() > 2 && ran > 5, "too little work: {files:?} {ran}");
+    }
+    if gently {
+        let failed = w.failed.lock().unwrap();
+        ensure!(
+            failed.is_empty(),
+            "a request that was taken wasn't answered: {failed:?}"
+        );
+    }
+    let shown = must(t, "c:alice", "GET", &format!("/api/v2/devices/{}", saved.device), None).await?;
+    let name = text(&shown["data"]["name"])?;
+    let known: Vec<&str> = names.iter().rev().take(2).map(|n| n.trim_start_matches('?')).collect();
+    ensure!(
+        known.contains(&name.as_str()),
+        "the name is {name:?}, the last ones saved were {known:?}"
+    );
+    let now: i64 = sqlx::query_scalar(answered)
+        .bind(&saved.session)
+        .fetch_one(&t.db())
+        .await?;
+    let ran = ran + due.len();
+    ensure!(
+        now - before >= ran as i64,
+        "{ran} commands were answered, {} are in the log",
+        now - before
+    );
+    println!(
+        "     {} names, {} files and {ran} commands were saved in the middle of it",
+        names.len(),
+        files.len()
+    );
+
+    if during == During::Command {
+        // The rest is deleted now, each file once: the one that was cut off is asked for with the same id.
+        eventually("the rest of the files", Duration::from_secs(75), async || {
+            t.s.counted.trashed.lock().unwrap().len() == deleted + due.len()
+                && t.s.counted.mails.load(Ordering::SeqCst) == mails + 1
+        })
+        .await?;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let again: usize = t.s.counted.trashed.lock().unwrap().values().map(|n| n - 1).sum();
+        let mailed = t.s.counted.mails.load(Ordering::SeqCst) - mails;
+        ensure!(again <= 1 && mailed == 1, "{again} deletions repeated, {mailed} mails");
+        let path = format!("/api/v2/files/{}", due[0]);
+        let (status, _) = t.api(0, "GET", &path, &t.token("si:chef")?, None).await?;
+        ensure!(status == 404, "a deleted file still shows: {status}");
+        println!(
+            "     {cut} of {} files were deleted before the end, the rest after it, {again} asked for again with the same id; 1 mail",
+            due.len()
+        );
+    }
+    saved.files.extend(files);
+    // The name is the one thing the work changed on purpose.
+    let device = saved.device.clone();
+    for (_, _, before) in &mut saved.shown {
+        rename(before, &device, &name);
+    }
+    saved.still_there(t, d).await?;
+    let (left, uploads): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM extend_global.relay), (SELECT count(*) FROM extend_global.upload_objects)",
+    )
+    .fetch_one(&t.db())
+    .await?;
+    ensure!(
+        (left, uploads) == (0, 0),
+        "{left} frames and {uploads} uploads were left behind"
+    );
+    saved.look(t).await
+}
+
+/// A bug report that Postmark didn't take when it was sent.
+async fn a_mail_that_waits(t: &Test) -> anyhow::Result<()> {
+    t.s.mail_down.store(true, Ordering::SeqCst);
+    let report = json!({"message": "A test.", "client_version": "4.2.0"});
+    let r = must(t, "c:alice", "POST", "/api/v2/reports", data("report", report)).await?;
+    t.s.mail_down.store(false, Ordering::SeqCst);
+    ensure!(r["data"]["notification"] == "queued", "{r}");
+    Ok(())
+}
+
+/// Files, a proof, a Ting and a mail are due, and a copy with made-up secrets starts.
+pub async fn practice_copy(t: &Arc<Test>) -> anyhow::Result<()> {
+    t.ask("start 1").await?;
+    t.until_ready(0).await?;
+    let d = Device::new(None);
+    let saved = fill(t, &d).await?;
+    a_file(t, &saved.session).await?;
+    a_mail_that_waits(t).await?;
+    d.away.store(true, Ordering::SeqCst);
+    t.ask("term 1").await?;
+    t.ask("gone 1").await?;
+    super::practice(t, &saved.device).await
+}
+
+/// The device's name changed: wherever it is shown.
+fn rename(v: &mut Value, device: &str, name: &str) {
     match v {
         Value::Object(o) => {
             if o.get("device_id").is_some_and(|d| d == device) {
@@ -423,10 +613,10 @@ fn rename(path: &str, v: &mut Value, device: &str, name: &str) {
                 }
             }
             for v in o.values_mut() {
-                rename(path, v, device, name);
+                rename(v, device, name);
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(|v| rename(path, v, device, name)),
+        Value::Array(a) => a.iter_mut().for_each(|v| rename(v, device, name)),
         _ => {}
     }
 }
@@ -460,80 +650,214 @@ async fn everything(db: &sqlx::PgPool, only: &BTreeMap<String, Table>) -> anyhow
     Ok(all)
 }
 
+/// A table of `before` that isn't the same in `now`.
+fn changed(before: &BTreeMap<String, Table>, now: &BTreeMap<String, Table>) -> Vec<String> {
+    before
+        .iter()
+        .filter(|(name, (_, rows, sum))| now.get(*name).is_none_or(|(_, r, s)| (r, s) != (rows, sum)))
+        .map(|(name, (_, rows, _))| format!("{name} ({rows} rows, now {:?})", now.get(name).map(|t| t.1)))
+        .collect()
+}
+
+/// Copies the whole database to the other Postgres, and uses that one: `over` to the new one, `back` to the old one.
+async fn moved(t: &Test, way: &str) -> anyhow::Result<()> {
+    let before = everything(&t.db(), &BTreeMap::new()).await?;
+    t.ask(&format!("move {way}")).await?;
+    t.uses(if way == "over" {
+        "EXTEND_DATABASE_URL"
+    } else {
+        "OLD_DATABASE_URL"
+    })
+    .await?;
+    let lost = changed(&before, &everything(&t.db(), &before).await?);
+    ensure!(lost.is_empty(), "not the same after moving {way}: {lost:?}");
+    Ok(())
+}
+
+/// A session on this device, a file from it, and the end of the session.
+async fn works(t: &Test, who: &str, device: &str) -> anyhow::Result<()> {
+    let s = must(
+        t,
+        who,
+        "POST",
+        "/api/v2/sessions",
+        data("session", json!({"device_id": device})),
+    )
+    .await?;
+    let session = text(&s["data"]["session_id"])?;
+    let shot = command("screenshot", &["0".into(), "70000".into()]);
+    let r = must(
+        t,
+        who,
+        "POST",
+        &format!("/api/v2/sessions/{session}/commands"),
+        Some(shot),
+    )
+    .await?;
+    text(&r["data"]["files"][0]["file_id"])?;
+    must(t, who, "POST", &format!("/api/v2/sessions/{session}/end"), None).await?;
+    Ok(())
+}
+
+async fn stopped(t: &Test, devices: &[&Arc<Device>]) -> anyhow::Result<()> {
+    for d in devices {
+        d.away.store(true, Ordering::SeqCst);
+    }
+    t.ask("term 1").await?;
+    t.ask("dead 1").await
+}
+
 pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
-    // 4.2.0 makes the database and somebody uses it.
+    // 4.2.0 makes the database, on the Postgres it runs on, and somebody uses it.
+    t.uses("OLD_DATABASE_URL").await?;
     t.ask("old 1").await?;
     t.until_ready(0).await?;
     let d = Device::new(None);
     let mut saved = fill(t, &d).await?;
-    d.away.store(true, Ordering::SeqCst);
-    t.ask("term 1").await?;
-    t.ask("dead 1").await?;
+    stopped(t, &[&d]).await?;
 
-    let before = everything(&t.db, &BTreeMap::new()).await?;
+    moved(t, "over").await?;
+    let before = everything(&t.db(), &BTreeMap::new()).await?;
     let filled = before.values().filter(|t| t.1 > 0).count();
     ensure!(
         before.len() > 15 && filled > 10,
         "{filled} of {} tables have rows",
         before.len()
     );
+    passed("4.2.0's database copied to the new Postgres: every table has the same rows with the same content");
     t.ask("migrate").await?;
-    let after = everything(&t.db, &before).await?;
-    for (name, (_, rows, sum)) in &before {
-        let Some((_, now, changed)) = after.get(name) else {
-            anyhow::bail!("the table {name} is gone");
-        };
-        if (rows, sum) != (now, changed) {
-            // The one thing `migrate` writes into an old table: how far the database is.
-            println!("     changed by migrate: {name}, {rows} rows before, {now} after");
-            ensure!(
-                name == "extend_global.schema_versions" && now >= rows,
-                "{name} was changed"
-            );
-        }
-    }
+    let after = everything(&t.db(), &before).await?;
+    // The one thing `migrate` writes into an old table: how far the database is.
+    let versions = "extend_global.schema_versions";
+    let wrong: Vec<String> = changed(&before, &after)
+        .into_iter()
+        .filter(|c| !c.starts_with(versions))
+        .collect();
+    ensure!(wrong.is_empty(), "migrate changed {wrong:?}");
+    ensure!(after[versions].1 >= before[versions].1, "migrate forgot a version");
+    let once = everything(&t.db(), &BTreeMap::new()).await?;
     println!(
         "     {} old tables ({filled} with rows, {} rows in all), {} new ones",
         before.len(),
         before.values().map(|t| t.1).sum::<i64>(),
-        after.len() - before.len()
+        once.len() - before.len()
     );
     passed("migrate on a database filled by 4.2.0: every old table has the same rows with the same content");
-    let once = everything(&t.db, &BTreeMap::new()).await?;
     t.ask("migrate").await?;
     ensure!(
-        once == everything(&t.db, &BTreeMap::new()).await?,
+        once == everything(&t.db(), &BTreeMap::new()).await?,
         "a second migrate changed something"
     );
     passed("a second migrate changes nothing");
 
-    // The new version, the old one again, and the new one again: each reads what the others wrote.
-    for (start, what) in [
-        ("start 1", "this version on 4.2.0's data"),
-        ("old 1", "the way back: 4.2.0 on the migrated database"),
-        ("start 1", "this version again, after 4.2.0 wrote"),
-    ] {
-        t.ask(start).await?;
-        t.until_ready(0).await?;
-        d.away.store(false, Ordering::SeqCst);
-        saved.still_there(t, &d).await.with_context(|| what.to_owned())?;
-        saved.files.push(a_file(t, &saved.session).await?);
-        let name = json!({"name": format!("Mac after {} files", saved.files.len())});
-        must(
-            t,
-            "c:alice",
-            "PATCH",
-            &format!("/api/v2/devices/{}", saved.device),
-            data("device", name),
+    // This version on 4.2.0's data.
+    t.ask("start 1").await?;
+    t.until_ready(0).await?;
+    d.away.store(false, Ordering::SeqCst);
+    saved.still_there(t, &d).await?;
+    used(t, &mut saved).await?;
+    passed("this version on 4.2.0's data: everything is there, the device connects with its old key and works");
+
+    // What only the new database knows: a device paired here, and keys replaced here. That happens when
+    // a session ends on a computer that two people paired.
+    let (bobs, new) = (Device::new(None), Device::new(None));
+    let more = must_as(t, &d.signs_in(&saved.key), "POST", "/api/v1/device/enrollments", None).await?;
+    let more = &more["data"];
+    let shows = (
+        text(&more["enrollment_id"])?,
+        format!("Extend-Enrollment {}", text(&more["enrollment_secret"])?),
+        text(&more["pairing_code"])?,
+    );
+    let (bobs_id, bobs_key) = pair(t, &bobs, "c:bob", json!({"name": "Bob's Mac"}), shows).await?;
+    let claim = json!({"name": "Second Mac", "silicon_ids": ["si:sous"]});
+    let (new_id, _) = pair(t, &new, "c:alice", claim, enroll(t).await?).await?;
+    works(t, "si:sous", &new_id).await?;
+    must(
+        t,
+        "si:chef",
+        "POST",
+        &format!("/api/v2/sessions/{}/end", saved.session),
+        None,
+    )
+    .await?;
+    for (app, id) in [(&d, &saved.device), (&bobs, &bobs_id)] {
+        eventually("the key is replaced", Duration::from_secs(15), async || {
+            let Some(key) = app.new_key.lock().unwrap().clone() else {
+                return false;
+            };
+            let counts: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+                "SELECT credential_digest, next_credential_digest FROM extend.devices WHERE device_id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&t.db())
+            .await
+            .unwrap_or_default();
+            counts == Some((Some(extend_protocol::ids::secret_digest(&key)), None))
+        })
+        .await?;
+    }
+    for old in [&saved.key, &bobs_key] {
+        let (status, _) = call(
+            &t.http,
+            &t.copies[0],
+            "GET",
+            "/api/v1/device",
+            &format!("Extend-Device {old}"),
+            None,
         )
         .await?;
-        saved.look(t).await?;
-        d.away.store(true, Ordering::SeqCst);
-        t.ask("term 1").await?;
-        t.ask("dead 1").await?;
+        ensure!(status == 401, "a key that was replaced still works: {status}");
+    }
+    let s = data("session", json!({"device_id": saved.device}));
+    let s = must(t, "si:chef", "POST", "/api/v2/sessions", s).await?;
+    saved.session = text(&s["data"]["session_id"])?;
+    used(t, &mut saved).await?;
+    let all = [&d, &bobs, &new];
+    stopped(t, &all).await?;
+
+    // The way back: the new database is copied back, and 4.2.0 starts on the copy. Then over again.
+    for (way, start, what) in [
+        ("back", "old 1", "the way back: 4.2.0 on a copy of the new database"),
+        ("over", "start 1", "this version again, on what 4.2.0 wrote since"),
+    ] {
+        moved(t, way).await?;
+        if way == "over" {
+            t.ask("migrate").await?;
+        }
+        t.ask(start).await?;
+        t.until_ready(0).await?;
+        for app in all {
+            app.away.store(false, Ordering::SeqCst);
+        }
+        let step = async {
+            for app in all {
+                app.connected().await?;
+            }
+            saved.still_there(t, &d).await?;
+            used(t, &mut saved).await?;
+            works(t, "si:sous", &new_id).await
+        };
+        step.await.with_context(|| what.to_owned())?;
+        for app in all {
+            let closed = app.closed.lock().unwrap().clone();
+            ensure!(
+                !closed.contains(&4401),
+                "a device was told that it isn't paired: {closed:?}"
+            );
+        }
+        stopped(t, &all).await?;
         passed(&format!(
-            "{what}: everything is there, the device connects with its old key and works, and new things are saved"
+            "{what}: everything is there; a device connects with the key that was replaced, and so does one that was paired later"
         ));
     }
     Ok(())
+}
+
+/// Changes a few things, and writes down how everything looks then.
+async fn used(t: &Test, saved: &mut Saved) -> anyhow::Result<()> {
+    saved.files.push(a_file(t, &saved.session).await?);
+    let name = json!({"name": format!("Mac after {} files", saved.files.len())});
+    let path = format!("/api/v2/devices/{}", saved.device);
+    must(t, "c:alice", "PATCH", &path, data("device", name)).await?;
+    saved.look(t).await
 }

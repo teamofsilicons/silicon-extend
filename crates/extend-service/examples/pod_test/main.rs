@@ -1,6 +1,7 @@
 //! The other half of `deploy/pods/run.sh`: stand-ins for the services Extend calls, and a client
 //! and a device that check the finished image. `TEST` says which test runs: `calls` (every call of
-//! the API), `restart` (nothing is lost), `upgrade` (from 4.2.0, and back) or `two-copies`.
+//! the API), `restart` (nothing is lost), `upgrade` (from 4.2.0, and back), `practice` (made-up secrets
+//! reach nothing real) or `two-copies`.
 //!
 //! Copies answer at `COPY1` and `COPY2`, the same one when only one runs. To have a copy stopped,
 //! killed or started, it writes a line like `term 1` to `$CTL/ask`, which the script does and removes.
@@ -36,6 +37,7 @@ const LARGE: u64 = 64 << 20;
 /// More than the memory a copy may use.
 const HUGE: u64 = 300 << 20;
 const HUGE_SHA256: &str = "17a88af83717f68b8bd97873ffcf022c8aed703416fe9b08e0fa9e3287692bf0";
+const POSTMARK_TOKEN: &str = "pm_two_copies";
 const WEBHOOK_SECRET: &str = "whsec_two_copies_0123456789";
 
 // ───────────────────────────── Stand-ins ─────────────────────────────
@@ -44,8 +46,10 @@ const WEBHOOK_SECRET: &str = "whsec_two_copies_0123456789";
 struct Counted {
     issued: AtomicUsize,
     refreshed: AtomicUsize,
-    trashed: AtomicUsize,
+    /// Files Briefcase was told to delete, by the operation's id: the same id again is the same deletion.
+    trashed: Mutex<HashMap<String, usize>>,
     tings: AtomicUsize,
+    mails: AtomicUsize,
     /// Calls with another secret than Extend's.
     refused: AtomicUsize,
 }
@@ -57,6 +61,10 @@ struct StandIns {
     files: Mutex<HashMap<Uuid, (String, u64, String, bool)>>,
     /// Silicon Contacts: what was saved, by the account's uuid.
     contacts: Mutex<std::collections::BTreeMap<String, Value>>,
+    /// Postmark takes no mail at the moment.
+    mail_down: AtomicBool,
+    /// Briefcase takes its time to delete a file.
+    slow: AtomicBool,
 }
 
 fn stamp(t: time::OffsetDateTime) -> String {
@@ -115,6 +123,7 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             "/.well-known/jwks.json",
             get(|State(s): Stand| async move { Json(serde_json::to_value(s.accounts.jwks_value()).unwrap_or_default()) }),
         )
+        .route("/email", post(postmark))
         .route("/v1/integrations/extend/me", get(organizations))
         .route("/v1/me", get(|| async { Json(json!({})) }))
         .route("/v1/contacts", get(contacts).post(save_contact))
@@ -137,8 +146,12 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
         )
         .route(
             "/api/v1/obo/entries/trash",
-            post(|State(s): Stand| async move {
-                s.counted.trashed.fetch_add(1, Ordering::SeqCst);
+            post(|State(s): Stand, Json(b): Json<Value>| async move {
+                let operation = b["operation_id"].as_str().unwrap_or("").to_owned();
+                *s.counted.trashed.lock().unwrap().entry(operation).or_default() += 1;
+                if s.slow.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                }
                 Json(json!({"state": "trashed"}))
             }),
         )
@@ -235,6 +248,25 @@ async fn organizations(State(s): Stand, headers: axum::http::HeaderMap) -> Respo
     Json(json!({"account_uuid": uuid, "organizations": orgs, "groups": [], "share_targets": targets})).into_response()
 }
 
+/// Postmark sends a mail only for the right token.
+async fn postmark(State(s): Stand, headers: axum::http::HeaderMap) -> Response {
+    let refuse = |status: u16, code: i64| {
+        let status = axum::http::StatusCode::from_u16(status).unwrap_or_default();
+        (status, Json(json!({"ErrorCode": code, "Message": "no"}))).into_response()
+    };
+    if s.mail_down.load(Ordering::SeqCst) {
+        return refuse(503, 100);
+    }
+    if headers
+        .get("x-postmark-server-token")
+        .is_none_or(|t| t != POSTMARK_TOKEN)
+    {
+        return refuse(401, 10);
+    }
+    s.counted.mails.fetch_add(1, Ordering::SeqCst);
+    Json(json!({"ErrorCode": 0, "Message": "OK"})).into_response()
+}
+
 async fn contacts(State(s): Stand) -> Json<Value> {
     let all: Vec<Value> = s.contacts.lock().unwrap().values().cloned().collect();
     Json(json!({"total": all.len(), "items": all}))
@@ -316,11 +348,24 @@ struct Test {
     s: Arc<StandIns>,
     copies: [String; 2],
     http: reqwest::Client,
-    db: sqlx::PgPool,
+    /// The database the server uses now: the upgrade moves from one to another.
+    db: Mutex<sqlx::PgPool>,
     ctl: std::path::PathBuf,
 }
 
 impl Test {
+    fn db(&self) -> sqlx::PgPool {
+        self.db.lock().unwrap().clone()
+    }
+
+    /// From now on the server uses the database that this variable names.
+    async fn uses(&self, variable: &str) -> anyhow::Result<()> {
+        let pool = sqlx::PgPool::connect(&std::env::var(variable)?).await?;
+        let before = std::mem::replace(&mut *self.db.lock().unwrap(), pool);
+        before.close().await;
+        Ok(())
+    }
+
     fn token(&self, who: &str) -> anyhow::Result<String> {
         let a = self.s.accounts.ensure(who, None).map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(self.s.accounts.mint(&a, 3000))
@@ -471,6 +516,8 @@ struct Device {
     /// Switched off: it stays away once its connection ended.
     away: AtomicBool,
     setup: Mutex<Value>,
+    /// The key the server gave it in place of the one it paired with.
+    new_key: Mutex<Option<String>>,
 }
 
 impl Device {
@@ -487,7 +534,14 @@ impl Device {
             reconnect: AtomicBool::new(false),
             away: AtomicBool::new(false),
             setup: Mutex::new(json!({"state": "complete", "steps": []})),
+            new_key: Mutex::default(),
         })
+    }
+
+    /// How it signs in: with `paired`, the key it paired with, or the one that replaced it.
+    fn signs_in(&self, paired: &str) -> String {
+        let key = self.new_key.lock().unwrap().clone();
+        format!("Extend-Device {}", key.as_deref().unwrap_or(paired))
     }
 
     async fn connected(&self) -> anyhow::Result<()> {
@@ -500,7 +554,6 @@ impl Device {
 
 async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: String, http: reqwest::Client) {
     let (out, mut outbox) = mpsc::unbounded_channel::<Value>();
-    let auth = format!("Extend-Device {credential}");
     loop {
         while d.away.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -509,7 +562,7 @@ async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: S
         let url = format!("{}/api/v1/device/connect", copies[copy].replacen("http", "ws", 1));
         let mut req = url.into_client_request().expect("a url");
         req.headers_mut()
-            .insert("authorization", auth.parse().expect("a header"));
+            .insert("authorization", d.signs_in(&credential).parse().expect("a header"));
         if let Ok((mut ws, _)) = tokio_tungstenite::connect_async(req).await {
             d.connections.fetch_add(1, Ordering::SeqCst);
             let os = extend_protocol::DeviceOs::Macos;
@@ -542,7 +595,13 @@ async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: S
                                 let _ = ws.send(Message::Text(json!({"type": "pong", "nonce": v["nonce"]}).to_string().into())).await;
                             }
                             "command" => {
-                                tokio::spawn(run(d.clone(), v, copies.clone(), auth.clone(), http.clone(), out.clone()));
+                                let auth = d.signs_in(&credential);
+                                tokio::spawn(run(d.clone(), v, copies.clone(), auth, http.clone(), out.clone()));
+                            }
+                            // Kept first, then confirmed, as the apps do.
+                            "credential" => {
+                                *d.new_key.lock().unwrap() = v["device_credential"].as_str().map(str::to_owned);
+                                let _ = ws.send(Message::Text(json!({"type": "credential_saved"}).to_string().into())).await;
                             }
                             k @ ("superseded" | "unpaired") => d.bad.lock().unwrap().push(k.to_owned()),
                             _ => {}
@@ -620,6 +679,26 @@ async fn eventually(what: &str, within: Duration, check: impl AsyncFn() -> bool)
     Ok(())
 }
 
+/// An answer as it may be printed: without what is secret, though here it's all made up.
+fn hidden(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| {
+                let secret = ["secret", "credential", "token", "code_verifier", "pairing_code"];
+                let v = if v.is_string() && secret.iter().any(|s| k.contains(s)) {
+                    json!("hidden")
+                } else {
+                    hidden(v)
+                };
+                (k.clone(), v)
+            })
+            .collect(),
+        Value::Array(a) => a.iter().map(hidden).collect(),
+        v => v.clone(),
+    }
+}
+
 fn passed(what: &str) {
     println!("PASS {what}");
 }
@@ -637,6 +716,8 @@ async fn main() -> anyhow::Result<()> {
         counted: Counted::default(),
         files: Mutex::default(),
         contacts: Mutex::default(),
+        mail_down: AtomicBool::new(false),
+        slow: AtomicBool::new(false),
     });
     for (who, custodian) in [
         ("c:alice", None),
@@ -655,13 +736,14 @@ async fn main() -> anyhow::Result<()> {
         s,
         copies: [var("COPY1")?, var("COPY2")?],
         http: reqwest::Client::new(),
-        db: sqlx::PgPool::connect(&var("EXTEND_DATABASE_URL")?).await?,
+        db: Mutex::new(sqlx::PgPool::connect(&var("EXTEND_DATABASE_URL")?).await?),
         ctl: var("CTL")?.into(),
     });
     match var("TEST")?.as_str() {
         "calls" => calls::run(&t).await,
         "restart" => keeps::restart(&t).await,
         "upgrade" => keeps::upgrade(&t).await,
+        "practice" => keeps::practice_copy(&t).await,
         "two-copies" => two_copies(t).await,
         other => anyhow::bail!("there is no test {other:?}"),
     }
@@ -888,7 +970,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     ensure!(st == 200, "{st} {r}");
     let counted: i64 = sqlx::query_scalar("SELECT count(*) FROM extend_global.connections WHERE device_id = $1")
         .bind(&id)
-        .fetch_one(&t.db)
+        .fetch_one(&t.db())
         .await?;
     ensure!(
         counted == 1 && d.bad.lock().unwrap().is_empty(),
@@ -900,17 +982,17 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     // 3. Timed work happens once.
     sqlx::query("UPDATE extend.sessions SET idle_ends_at = now() WHERE session_id = $1")
         .bind(&sid)
-        .execute(&t.db)
+        .execute(&t.db())
         .await?;
     sqlx::query("SELECT pg_notify('extend_all', 'work')")
-        .execute(&t.db)
+        .execute(&t.db())
         .await?;
     let ended = async || {
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM extend.activity WHERE session_id = $1 AND action = 'session_ended'",
         )
         .bind(&sid)
-        .fetch_one(&t.db)
+        .fetch_one(&t.db())
         .await
         .unwrap_or(0)
     };
@@ -1078,14 +1160,14 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     let (left, objects): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM extend_global.relay), (SELECT count(*) FROM extend_global.upload_objects)",
     )
-    .fetch_one(&t.db)
+    .fetch_one(&t.db())
     .await?;
     ensure!(
         (left, objects) == (0, 0),
         "{left} frames and {objects} uploads were left behind"
     );
     passed("7: no frame and no upload is left behind");
-    practice(&t, &id).await
+    Ok(())
 }
 
 /// Every table of Extend's own schema: how many rows, and a checksum of what is in them.
@@ -1123,15 +1205,12 @@ async fn timed_work_ran(db: &sqlx::PgPool) -> anyhow::Result<()> {
 /// (`practice_stand_ins` in deploy/pod.yaml), while the real server still runs. Whatever is due,
 /// it must not touch a file, a proof or a Ting that belong to the real one.
 async fn practice(t: &Test, device: &str) -> anyhow::Result<()> {
-    for ask in ["term 1", "gone 1", "term 2", "gone 2"] {
-        t.ask(ask).await?;
-    }
     let due = sqlx::query("UPDATE extend.files SET self_destruct_at = now() - interval '1 hour' WHERE NOT permanent")
-        .execute(&t.db)
+        .execute(&t.db())
         .await?
         .rows_affected();
     let proofs = sqlx::query("UPDATE extend.proof_grants SET token_expires_at = now() - interval '1 hour'")
-        .execute(&t.db)
+        .execute(&t.db())
         .await?
         .rows_affected();
     ensure!(
@@ -1140,22 +1219,29 @@ async fn practice(t: &Test, device: &str) -> anyhow::Result<()> {
     );
     sqlx::query("INSERT INTO extend.requests (request_id, device_id, team, from_id, to_id, reason, ting_body) VALUES ($1, $2, '', $3, $4, 'please', '{}')")
         .bind(Uuid::now_v7()).bind(device).bind(LocalAccounts::uuid_for("si:chef")).bind(LocalAccounts::uuid_for("c:alice"))
-        .execute(&t.db).await?;
+        .execute(&t.db()).await?;
     let c = &t.s.counted;
-    let count = || [&c.issued, &c.refreshed, &c.trashed, &c.tings].map(|n| n.load(Ordering::SeqCst));
-    let (before, calls) = (tables(&t.db).await?, count());
+    let deleted = || c.trashed.lock().unwrap().len();
+    let count = || {
+        let [a, b, d, e] = [&c.issued, &c.refreshed, &c.tings, &c.mails].map(|n| n.load(Ordering::SeqCst));
+        [a, b, deleted(), d, e]
+    };
+    let mail_due = "UPDATE extend_global.report_mails SET next_at = now() - interval '1 hour'";
+    let mails = sqlx::query(mail_due).execute(&t.db()).await?.rows_affected();
+    ensure!(mails == 1, "{mails} mails wait");
+    let (before, calls) = (tables(&t.db()).await?, count());
     t.ask("practice 1").await?;
     t.until_ready(0).await?;
     // Twice: at the start, and once more later.
-    timed_work_ran(&t.db).await?;
-    timed_work_ran(&t.db).await?;
+    timed_work_ran(&t.db()).await?;
+    timed_work_ran(&t.db()).await?;
     ensure!(t.ready(0).await, "the practice copy is not ready any more");
     ensure!(
         count() == calls,
         "it reached something real: {calls:?} became {:?}",
         count()
     );
-    let after = tables(&t.db).await?;
+    let after = tables(&t.db()).await?;
     for (name, (rows, sum)) in &before {
         let now = &after[name];
         ensure!(now.0 >= *rows, "{name} lost rows: {rows} became {}", now.0);
@@ -1165,23 +1251,34 @@ async fn practice(t: &Test, device: &str) -> anyhow::Result<()> {
         );
     }
     println!(
-        "     {due} files and {proofs} proofs were due; Accounts refused it {} times",
+        "     {due} files, {proofs} proofs, a Ting and a mail were due; Accounts refused it {} times",
         c.refused.load(Ordering::SeqCst)
     );
-    passed("8: a practice copy starts, and deletes, refreshes, sends and forgets nothing");
+    let waits: i64 = sqlx::query_scalar("SELECT count(*) FROM extend_global.report_mails")
+        .fetch_one(&t.db())
+        .await?;
+    ensure!(waits == 1, "the mail that waits was forgotten");
+    passed("a practice copy starts, and deletes, refreshes, sends, mails and forgets nothing");
 
     // With the real values the same work does happen, so the check above could have failed.
     t.ask("term 1").await?;
     t.ask("gone 1").await?;
+    sqlx::query(mail_due).execute(&t.db()).await?;
     t.ask("start 1").await?;
-    eventually("the files that were due", Duration::from_secs(60), async || {
-        c.trashed.load(Ordering::SeqCst) as u64 == due && c.refreshed.load(Ordering::SeqCst) > calls[1]
-    })
+    eventually(
+        "the files and the mail that were due",
+        Duration::from_secs(60),
+        async || {
+            deleted() as u64 == due
+                && c.refreshed.load(Ordering::SeqCst) > calls[1]
+                && c.mails.load(Ordering::SeqCst) == calls[4] + 1
+        },
+    )
     .await?;
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM extend.files WHERE NOT permanent")
-        .fetch_one(&t.db)
+        .fetch_one(&t.db())
         .await?;
     ensure!(left == 0, "{left} files are still listed");
-    passed("9: with the real values the same files are deleted, with a refreshed proof");
+    passed("with the real values the same files are deleted, with a refreshed proof, and the mail goes out once");
     Ok(())
 }

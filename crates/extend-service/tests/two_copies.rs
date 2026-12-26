@@ -114,7 +114,8 @@ struct Script {
 /// A device that runs commands beside its socket, as the computer apps do.
 struct Device {
     seen: mpsc::UnboundedReceiver<Value>,
-    out: mpsc::UnboundedSender<Value>,
+    /// Closes the socket when the device is dropped.
+    _open: mpsc::UnboundedSender<Value>,
 }
 
 /// What it got, or `{"closed": code}` at the end.
@@ -164,7 +165,7 @@ impl Device {
                 }
             }
         });
-        let mut d = Device { seen, out };
+        let mut d = Device { seen, _open: out };
         // The service answers pings after it registered the connection.
         d.wait("ping").await;
         d

@@ -122,6 +122,8 @@ pub fn config(database_url: String, bind: SocketAddr, data_dir: PathBuf, tuning:
         files: FilesMode::Local,
         ting: TingMode::Local,
         postmark_token: None,
+        // Nobody listens there: no test mails anybody.
+        postmark_url: "http://127.0.0.1:9".into(),
         report_recipients: vec!["bugs@example.test".into()],
         device_app_min_version: "1.0.0".into(),
         trusted_proxies: vec![],

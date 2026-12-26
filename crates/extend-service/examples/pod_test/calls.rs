@@ -114,6 +114,7 @@ impl Calls<'_> {
         match self.send(copy, r.method, path, auth, body).await {
             Ok((status, answer)) => {
                 if !want.contains(&status) {
+                    let answer = serde_json::from_str(&answer).map_or(answer.clone(), |v| hidden(&v).to_string());
                     self.wrong.push(format!(
                         "{} {path} {what}: {status} instead of {want:?}: {answer:.300}",
                         r.method

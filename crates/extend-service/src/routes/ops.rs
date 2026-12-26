@@ -36,7 +36,7 @@ async fn postmark(state: &AppState, report: &ReportInput, id: Uuid, member: &str
     });
     let resp = state
         .http
-        .post("https://api.postmarkapp.com/email")
+        .post(format!("{}/email", state.cfg.postmark_url))
         .header("X-Postmark-Server-Token", token)
         .header("Accept", "application/json")
         .json(&body)
@@ -56,7 +56,8 @@ async fn postmark(state: &AppState, report: &ReportInput, id: Uuid, member: &str
 const MAIL_TRIES: i32 = 3;
 
 /// Mails the reports Postmark didn't take at first. Part of the timed work, so one copy does it,
-/// and a restart forgets nothing. A try counts before it is made: better a mail less than two.
+/// and a restart forgets nothing. A mail is taken off the list before it is tried and comes back when
+/// that fails: a copy that dies in that moment means a mail less, never two. The report stays stored.
 pub async fn mail_again(state: &AppState, world: &crate::db::World) -> AppResult<()> {
     #[derive(sqlx::FromRow)]
     struct Due {
@@ -68,34 +69,42 @@ pub async fn mail_again(state: &AppState, world: &crate::db::World) -> AppResult
         client_version: String,
         context: Option<serde_json::Value>,
     }
-    let due: Vec<Due> = sqlx::query_as(sql!(
-        "UPDATE extend_global.report_mails m SET tries = m.tries + 1,
-                next_at = now() + CASE m.tries WHEN 0 THEN interval '5 minutes' ELSE interval '30 minutes' END
-           FROM {} r WHERE r.report_id = m.report_id AND m.next_at <= now()
-         RETURNING m.report_id, m.shown, m.tries, r.message, r.pr, r.client_version, r.context",
-        world.t("reports")
-    ))
-    .fetch_all(&state.pool)
-    .await?;
-    for d in due {
+    loop {
+        let due: Option<Due> = sqlx::query_as(sql!(
+            "WITH due AS (
+                 DELETE FROM extend_global.report_mails WHERE report_id =
+                        (SELECT report_id FROM extend_global.report_mails WHERE next_at <= now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+                 RETURNING report_id, shown, tries)
+             SELECT due.report_id, due.shown, due.tries, r.message, r.pr, r.client_version, r.context
+               FROM due JOIN {} r ON r.report_id = due.report_id",
+            world.t("reports")
+        ))
+        .fetch_optional(&state.pool)
+        .await?;
+        let Some(d) = due else { return Ok(()) };
         let report = ReportInput {
             message: d.message,
             pr: d.pr,
             client_version: d.client_version,
             context: d.context.unwrap_or_default(),
         };
-        let sent = postmark(state, &report, d.report_id, &d.shown).await;
-        if let Err(e) = &sent {
-            tracing::warn!(report_id = %d.report_id, tries = d.tries, error = %e, "mailing a bug report failed again; the report stays stored");
-        }
-        if sent.is_ok() || d.tries >= MAIL_TRIES {
-            sqlx::query("DELETE FROM extend_global.report_mails WHERE report_id = $1")
-                .bind(d.report_id)
-                .execute(&state.pool)
-                .await?;
+        let Err(e) = postmark(state, &report, d.report_id, &d.shown).await else {
+            continue;
+        };
+        let tries = d.tries + 1;
+        tracing::warn!(report_id = %d.report_id, tries, error = %e, "mailing a bug report failed again; the report stays stored");
+        if tries < MAIL_TRIES {
+            sqlx::query(
+                "INSERT INTO extend_global.report_mails (report_id, shown, tries, next_at)
+                 VALUES ($1, $2, $3, now() + CASE $3 WHEN 1 THEN interval '5 minutes' ELSE interval '30 minutes' END)",
+            )
+            .bind(d.report_id)
+            .bind(&d.shown)
+            .bind(tries)
+            .execute(&state.pool)
+            .await?;
         }
     }
-    Ok(())
 }
 
 pub async fn report(

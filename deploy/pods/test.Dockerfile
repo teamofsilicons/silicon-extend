@@ -1,4 +1,4 @@
-# The test half of deploy/pods/two-copies.sh, for a computer that isn't Linux itself.
+# The test half of deploy/pods/run.sh, for a computer that isn't Linux itself.
 FROM rust:1-trixie
 WORKDIR /src
 COPY . .

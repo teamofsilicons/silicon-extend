@@ -15,5 +15,7 @@ if [ "$code" != 0 ]; then
     text=$(printf '%s' "$errors" | tr '\n' ' ' | cut -c$((part * 1450 + 1))-$((part * 1450 + 1450)))
     if [ -n "$text" ]; then echo "::error::$text"; fi
   done
+  # The run's first page shows only the newest: the last step repeats them all at the end.
+  if [ -n "${RUNNER_TEMP:-}" ]; then printf '%s\n' "== ${SAY_AS:-$*}" "$errors" >>"$RUNNER_TEMP/failed"; fi
 fi
 exit "$code"

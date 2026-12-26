@@ -6,7 +6,8 @@
 # TEST is one of
 #   calls        every call of the API, in four cases: as meant, signed out, as somebody else, with wrong input
 #   restart      the only copy is stopped, and killed, in the middle of work: nothing is lost
-#   upgrade      a database made by 4.2.0: migrate, start, and back to 4.2.0
+#   upgrade      a database made by 4.2.0 on Postgres 17: move, migrate, start, and the way back
+#   practice     made-up secrets on a full database: nothing is deleted, refreshed, sent or mailed
 #   two-copies   two copies at once
 #
 # TEST_BIN  the built `pod_test` example, for this machine's own Linux. Unset: it is built in a container.
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/../.."
 
 run=extend-pods-$$
 image=${1:?Which image? Usage: deploy/pods/run.sh IMAGE TEST}
-test=${2:?Which test? calls, restart, upgrade or two-copies}
+test=${2:?Which test? calls, restart, upgrade, practice or two-copies}
 echo "=== $test"
 ctl=$(mktemp -d "${TMPDIR:-/tmp}/$run.XXXX")
 chmod 777 "$ctl"
@@ -53,7 +54,7 @@ openssl x509 -req -in "$ctl/tls/server.csr" -CA "$ctl/tls/rds.pem" -CAkey "$ctl/
 chmod 644 "$ctl"/tls/*
 
 # One network for all of them: the stand-ins answer on 127.0.0.1, the only place production allows without HTTPS.
-# Nothing here reaches Postmark, not even with a wrong token.
+# 4.2.0 can't be told another address for Postmark; this way it reaches nobody.
 docker run -d --name "$run-postgres" --add-host api.postmarkapp.com:127.0.0.1 -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
   -v "$ctl/tls:/tls:ro" --entrypoint sh "${POSTGRES_IMAGE:-postgres:18-alpine}" -c '
     install -o postgres -g postgres -m 600 /tls/server.key /etc/server.key
@@ -74,7 +75,7 @@ settings=(
   -e EXTEND_APP_SECRET=sa_app_two_copies
   -e EXTEND_ACCOUNTS_WEBHOOK_SECRET=whsec_two_copies_0123456789
   -e EXTEND_DELEGATION_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-  -e EXTEND_POSTMARK_SERVER_TOKEN=unused
+  -e EXTEND_POSTMARK_SERVER_TOKEN=pm_two_copies -e EXTEND_POSTMARK_URL=http://127.0.0.1:7000
   -e EXTEND_TING_MODE=off
   -e SILICON_ACCOUNTS_BACKEND_URL=http://127.0.0.1:7000
   -e SILICON_BRIEFCASE_BACKEND_URL=http://127.0.0.1:7000
@@ -86,6 +87,24 @@ settings=(
 )
 # As a pod is run: nothing writable but a small /tmp, no rights, little memory.
 box=(--read-only --tmpfs /tmp:size=16m --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1)
+
+# What 4.2.0 runs on: Postgres 17, with the database in it that the upgrade moves over and back.
+old_postgres=postgres://extend:extend@127.0.0.1:5433/extend
+if [ "$test" = upgrade ]; then
+  docker run -d --name "$run-before" "${net[@]}" -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
+    "${OLD_POSTGRES_IMAGE:-postgres:17-alpine}" -c port=5433 >/dev/null
+  timeout 60 sh -c "until docker exec $run-before pg_isready -q -h 127.0.0.1 -p 5433 -U extend; do sleep 0.5; done"
+fi
+# As deploy/pods/README.md says it: the newer pg_dump, as text, because the older one can't read a newer server or its archives.
+move() { # over (17 to 18) or back (18 to 17)
+  local from=5433 to=5432
+  if [ "$1" = back ]; then from=5432 to=5433; fi
+  docker exec -e PGPASSWORD=extend "$run-postgres" sh -ec "
+    psql -q -h 127.0.0.1 -p $to -U extend -d postgres -c 'DROP DATABASE IF EXISTS extend WITH (FORCE)' -c 'CREATE DATABASE extend'
+    pg_dump -h 127.0.0.1 -p $from -U extend --no-owner --no-privileges -d extend -f /tmp/extend.sql
+    psql -q -v ON_ERROR_STOP=1 --single-transaction -h 127.0.0.1 -p $to -U extend -d extend -f /tmp/extend.sql >/dev/null
+    rm /tmp/extend.sql"
+}
 
 serves() { # NAME MORE…: the image in its box, until it ends by itself; what it said is in $ctl/said
   local name=$1
@@ -110,8 +129,9 @@ elif [ "$test" != upgrade ]; then
   migrate
 fi
 
-# With one copy the next one starts after it ended, so it stops within 25 s (deploy/pod.yaml).
-if [ "$test" = two-copies ]; then stop_limit=330; else stop_limit=25; fi
+# With one copy the next one starts after it ended, so it stops within 25 s: 20 for commands,
+# 5 for the timed work (deploy/pod.yaml).
+if [ "$test" = two-copies ]; then stop_limit=330; else stop_limit=20; fi
 copy() { # NUMBER [MORE SETTINGS]: a new container every time, so nothing is kept
   local number=$1
   shift
@@ -128,7 +148,7 @@ old() {
     program=(-v "$(realpath "$OLD_BIN"):/old:ro" -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
       --entrypoint /old ubuntu:24.04)
   fi
-  docker run -d --name "$run-copy$number" "${net[@]}" "${settings[@]}" \
+  docker run -d --name "$run-copy$number" "${net[@]}" "${settings[@]}" -e "EXTEND_DATABASE_URL=$old_postgres" \
     -e EXTEND_ENVIRONMENT=production -e "EXTEND_BIND=127.0.0.1:808$number" -e EXTEND_LOG_FORMAT=json -e EXTEND_DATA_DIR=/tmp/data \
     -e EXTEND_PUBLIC_URL=https://backend.extend.teamofsilicons.com -e ACCOUNTS_URL=https://accounts.example.org -e ACCOUNTS_API_URL=http://127.0.0.1:7000 \
     -e EXTEND_BRIEFCASE_URL=http://127.0.0.1:7000 -e EXTEND_BRIEFCASE_WEB_URL=http://127.0.0.1:7000 \
@@ -147,7 +167,7 @@ practice=(-e EXTEND_APP_SECRET=sa_app_practice -e EXTEND_DELEGATION_ENCRYPTION_K
 second=8081
 if [ "$test" = two-copies ]; then second=8082; fi
 test_env=(-e "TEST=$test" -e COPY1=http://127.0.0.1:8081 -e "COPY2=http://127.0.0.1:$second" -e STAND_INS=127.0.0.1:7000 -e CTL=/ctl
-  -e EXTEND_DATABASE_URL=postgres://extend:extend@127.0.0.1:5432/extend)
+  -e EXTEND_DATABASE_URL=postgres://extend:extend@127.0.0.1:5432/extend -e "OLD_DATABASE_URL=$old_postgres")
 if [ -n "${TEST_BIN:-}" ]; then
   docker run -d --name "$run-test" "${net[@]}" -v "$ctl:/ctl" -v "$(realpath "$TEST_BIN"):/pod_test:ro" \
     -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro \
@@ -166,6 +186,7 @@ while [ "$(docker inspect -f '{{.State.Running}}' "$run-test")" = true ]; do
       start) copy "$number" ;;
       old) old "$number" ;;
       migrate) migrate ;;
+      move) move "$number" ;;
       dead) docker wait "$run-copy$number" >/dev/null ;;
       practice) copy "$number" "${practice[@]}" ;;
       idle) docker stats --no-stream --format '     a copy with nothing to do: {{.MemUsage}}, {{.CPUPerc}} CPU' "$run-copy$number" ;;
