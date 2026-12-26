@@ -51,8 +51,8 @@ docker run -d --name "$run-postgres" -e POSTGRES_USER=extend -e POSTGRES_PASSWOR
 net=(--network "container:$run-postgres")
 docker run -d --name "$run-s3" "${net[@]}" -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=extend-uploads \
   adobe/s3mock >/dev/null
-for _ in $(seq 60); do
-  docker exec "$run-postgres" pg_isready -q -h 127.0.0.1 -U extend && break
+for _ in $(seq 120); do
+  docker exec "$run-postgres" sh -c 'pg_isready -q -h 127.0.0.1 -U extend && nc -z 127.0.0.1 9090' && break
   sleep 0.5
 done
 
@@ -100,6 +100,7 @@ test_env=(-e COPY1=http://127.0.0.1:8081 -e COPY2=http://127.0.0.1:8082 -e STAND
   -e EXTEND_DATABASE_URL=postgres://extend:extend@127.0.0.1:5432/extend)
 if [ -n "${TEST_BIN:-}" ]; then
   docker run -d --name "$run-test" "${net[@]}" -v "$ctl:/ctl" -v "$(realpath "$TEST_BIN"):/pod_test:ro" \
+    -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro \
     "${test_env[@]}" ubuntu:24.04 /pod_test >/dev/null
 else
   docker build -q -t extend-pods-driver -f deploy/pods/test.Dockerfile . >/dev/null
