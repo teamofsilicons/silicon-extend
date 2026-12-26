@@ -21,9 +21,6 @@ pub const REQUEST_ATTEMPTS: i32 = 6;
 /// How long a request may wait for Ting before it is marked failed, whatever its attempts.
 pub const REQUEST_GIVE_UP: time::Duration = time::Duration::hours(24);
 
-/// The timed work is looked at this often even when nothing is known to be due.
-const LOOK_EVERY: Duration = Duration::from_secs(30);
-
 /// Runs the timed work on one of the running copies: the one that holds the lease. It sleeps until
 /// the next thing is due. The task ends when the copy is told to stop, and hands the work over at
 /// once; when a copy dies, another one takes over after the lease ran out.
@@ -45,7 +42,7 @@ pub fn spawn(state: Shared) -> tokio::task::JoinHandle<()> {
                     }
                     Duration::from_secs(1)
                 }
-                Ok(Err(left)) => left.clamp(Duration::from_secs(1), LOOK_EVERY),
+                Ok(Err(left)) => left.clamp(Duration::from_secs(1), Duration::from_secs(30)),
                 Err(sqlx_closed) if state.pool.is_closed() => {
                     tracing::debug!(error = %sqlx_closed, "timed work ends with the database pool");
                     return;
@@ -94,7 +91,7 @@ async fn lead(
                 Duration::from_secs(2)
             }
         };
-        if slow_at.is_none_or(|t| t.elapsed() >= LOOK_EVERY - Duration::from_secs(1)) {
+        if slow_at.is_none_or(|t| t.elapsed() + Duration::from_secs(1) >= state.cfg.tuning.look_every) {
             slow_at = Some(Instant::now());
             if let Err(e) = slow(state, &world, &mut deletions).await {
                 tracing::warn!(error = %e, "device upkeep failed");
@@ -130,7 +127,7 @@ async fn sessions(state: &AppState, world: &World) -> crate::error::AppResult<Du
     ))
     .fetch_all(&state.pool)
     .await?;
-    let mut next = LOOK_EVERY;
+    let mut next = state.cfg.tuning.look_every;
     for (sid, device_id, idle, idle_in) in running {
         // Idle (and takeovers that ran out). A command in flight pushes idle_ends_at past its
         // deadline, so a long command never counts as idle.

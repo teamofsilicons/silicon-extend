@@ -114,6 +114,9 @@ pub struct Tuning {
     pub uploads_bucket: Option<String>,
     /// `EXTEND_S3_ENDPOINT`: another S3 than Amazon's (tests).
     pub s3_endpoint: Option<String>,
+    /// The timed work looks this often even when nothing is known to be due. Not a setting: tests
+    /// that change the database behind the server's back shorten it.
+    pub look_every: std::time::Duration,
 }
 
 impl Default for Tuning {
@@ -124,6 +127,7 @@ impl Default for Tuning {
             stop_limit_s: 330,
             uploads_bucket: None,
             s3_endpoint: None,
+            look_every: std::time::Duration::from_secs(30),
         }
     }
 }
@@ -444,6 +448,7 @@ impl Config {
             s3_endpoint: var("EXTEND_S3_ENDPOINT")
                 .map(|v| checked_url("EXTEND_S3_ENDPOINT", &v))
                 .transpose()?,
+            look_every: Tuning::default().look_every,
         };
         if production && tuning.uploads_bucket.is_none() && var("EXTEND_DATA_DIR").is_none() {
             bail!(

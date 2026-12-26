@@ -126,7 +126,11 @@ pub fn config(database_url: String, bind: SocketAddr, data_dir: PathBuf, tuning:
         device_app_min_version: "1.0.0".into(),
         trusted_proxies: vec![],
         cors_origins: vec![],
-        tuning,
+        // The tests change rows directly, which nobody announces.
+        tuning: Tuning {
+            look_every: std::time::Duration::from_secs(2),
+            ..tuning
+        },
         obsolete: vec![],
     }
 }
@@ -136,7 +140,13 @@ pub async fn start() -> Env {
 }
 
 pub async fn start_with(tuning: Tuning) -> Env {
-    start_config(|c| c.tuning = tuning).await
+    start_config(|c| {
+        c.tuning = Tuning {
+            look_every: c.tuning.look_every,
+            ..tuning
+        }
+    })
+    .await
 }
 
 /// Starts a service whose configuration `change` adjusts first.

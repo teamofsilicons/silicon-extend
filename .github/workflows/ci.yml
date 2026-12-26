@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17.9-bookworm
+        image: postgres:18-alpine
         env: {POSTGRES_USER: extend, POSTGRES_PASSWORD: extend, POSTGRES_DB: extend}
         ports: ['5440:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-retries 20

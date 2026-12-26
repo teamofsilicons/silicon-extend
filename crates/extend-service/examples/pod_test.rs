@@ -694,7 +694,10 @@ async fn main() -> anyhow::Result<()> {
         }));
     }
     // The device's command runs on the copy that is told to stop.
-    for (copy, why) in [(0usize, "asked for at the other copy"), (1, "asked for at the copy that stops")] {
+    for (copy, why) in [
+        (0usize, "asked for at the other copy"),
+        (1, "asked for at the copy that stops"),
+    ] {
         *d.wanted.lock().unwrap() = Some(copy);
         if *d.on.lock().unwrap() != Some(copy) {
             d.reconnect.store(true, Ordering::SeqCst);
@@ -705,7 +708,8 @@ async fn main() -> anyhow::Result<()> {
         let at = Instant::now();
         let ask = async {
             let from = if copy == 0 { 1 } else { copy };
-            t.api(from, "POST", &path, &chef, Some(command("wait", &["6000".into()]))).await
+            t.api(from, "POST", &path, &chef, Some(command("wait", &["6000".into()])))
+                .await
         };
         let stop = async {
             eventually("the command runs", Duration::from_secs(10), async || {
@@ -718,12 +722,29 @@ async fn main() -> anyhow::Result<()> {
         let (r, s) = tokio::join!(ask, stop);
         s?;
         let (st, r) = r?;
-        ensure!(st == 200 && r["data"]["ok"] == true, "a running command, {why}: {st} {r}");
+        ensure!(
+            st == 200 && r["data"]["ok"] == true,
+            "a running command, {why}: {st} {r}"
+        );
         t.ask(&format!("gone {}", copy + 1)).await?;
-        println!("     told to stop during a 6 s command ({why}): answered, and gone {:?} after it started", at.elapsed());
-        ensure!(d.closed.lock().unwrap().first() == Some(&1012), "closed with {:?}", d.closed.lock().unwrap());
-        eventually("the device on the copy that stays", Duration::from_secs(10), on(1 - copy)).await?;
-        let (st, r) = t.api(1 - copy, "POST", &path, &chef, Some(command("wait", &["0".into()]))).await?;
+        println!(
+            "     told to stop during a 6 s command ({why}): answered, and gone {:?} after it started",
+            at.elapsed()
+        );
+        ensure!(
+            d.closed.lock().unwrap().first() == Some(&1012),
+            "closed with {:?}",
+            d.closed.lock().unwrap()
+        );
+        eventually(
+            "the device on the copy that stays",
+            Duration::from_secs(10),
+            on(1 - copy),
+        )
+        .await?;
+        let (st, r) = t
+            .api(1 - copy, "POST", &path, &chef, Some(command("wait", &["0".into()])))
+            .await?;
         ensure!(st == 200, "the copy that stays carries on: {st} {r}");
         t.ask(&format!("start {}", copy + 1)).await?;
         t.until_ready(copy).await?;

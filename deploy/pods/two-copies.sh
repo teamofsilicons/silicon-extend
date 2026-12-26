@@ -36,7 +36,7 @@ echo "image: $(docker image inspect -f '{{.Size}}' "$image" | awk '{printf "%.1f
 
 # One network for all of them: the stand-ins answer on 127.0.0.1, the only place production allows without HTTPS.
 docker run -d --name "$run-postgres" -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
-  "${POSTGRES_IMAGE:-postgres:17-alpine}" >/dev/null
+  "${POSTGRES_IMAGE:-postgres:18-alpine}" >/dev/null
 net=(--network "container:$run-postgres")
 docker run -d --name "$run-s3" "${net[@]}" -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=extend-uploads \
   adobe/s3mock >/dev/null

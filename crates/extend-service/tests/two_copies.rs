@@ -713,7 +713,7 @@ async fn frames_between_copies_are_sealed_and_kept_out_of_the_log_of_the_databas
     other.read_relay().await.unwrap();
     // In order, once, and gone from the table.
     assert!(
-        matches!(rx.try_recv(), Ok(Out::Frame(ServiceFrame::Credential { device_credential })) if device_credential == secret)
+        matches!(rx.try_recv(), Ok(Out::Frame(ServiceFrame::Credential { device_credential })) if device_credential.expose() == secret)
     );
     assert!(matches!(
         rx.try_recv(),

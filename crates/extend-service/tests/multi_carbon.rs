@@ -190,6 +190,7 @@ async fn each_viewer_sees_their_own_side() {
 async fn another_carbon_pairs_the_same_device() {
     let env = start_with(extend_service::config::Tuning {
         max_pairs_per_device: 3,
+        ..Default::default()
     })
     .await;
     let alice = login(&env, "c:alice").await;
