@@ -20,6 +20,10 @@ on:
         description: Build only the six CLI targets and their Silicon Apps archives; leave desktop releases unchanged
         type: boolean
         default: false
+      without_apple_chip:
+        description: Leave out the CLI for Macs with Apple chips, when GitHub has no such machine and it is built elsewhere
+        type: boolean
+        default: false
       windows_only:
         description: Only rebuild and verify Windows desktop packages
         type: boolean
@@ -51,6 +55,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       cli: ${{ steps.version.outputs.cli }}
+      targets: ${{ steps.targets.outputs.targets }}
+      packages: ${{ steps.targets.outputs.packages }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Check the tag against the CLI and workspace versions
@@ -76,22 +82,38 @@ jobs:
               out.write(f'cli={cli}\n')
           print(f'extend CLI {cli} (workspace {workspace})')
           PY
+      # discovery: `require` where the runner runs the binary natively; `auto` where it is cross-built
+      # (an ARM64 Windows binary on x64), and Silicon Apps' validation worker for that target runs the
+      # commands at upload.
+      - name: List the CLI targets
+        id: targets
+        env:
+          WITHOUT_APPLE_CHIP: ${{ inputs.without_apple_chip }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          targets = [
+              ('ubuntu-24.04', 'x86_64-unknown-linux-gnu', 'linux-x86_64', 'extend', 'require'),
+              ('ubuntu-24.04-arm', 'aarch64-unknown-linux-gnu', 'linux-aarch64', 'extend', 'require'),
+              ('windows-2025', 'x86_64-pc-windows-msvc', 'windows-x86_64', 'extend.exe', 'require'),
+              ('windows-2025', 'aarch64-pc-windows-msvc', 'windows-aarch64', 'extend.exe', 'auto'),
+              ('macos-15-intel', 'x86_64-apple-darwin', 'macos-x86_64', 'extend', 'require'),
+              ('macos-15', 'aarch64-apple-darwin', 'macos-aarch64', 'extend', 'require'),
+          ]
+          if os.environ['WITHOUT_APPLE_CHIP'] == 'true':
+              targets = [t for t in targets if t[2] != 'macos-aarch64']
+          keys = ('os', 'target', 'package', 'binary', 'discovery')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f'targets={json.dumps([dict(zip(keys, t)) for t in targets])}\n')
+              out.write(f'packages={" ".join(t[2] for t in targets)}\n')
+          PY
   binaries:
     name: Build extend for ${{ matrix.package }}
     needs: version
     strategy:
       fail-fast: false
       matrix:
-        # discovery: `require` where the runner runs the binary natively; `auto` where it is
-        # cross-built (an ARM64 Windows binary on x64, an Intel Mac binary on Apple silicon without
-        # Rosetta), and Silicon Apps' validation worker for that target runs the commands at upload.
-        include:
-          - {os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, package: linux-x86_64, binary: extend, discovery: require}
-          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, package: linux-aarch64, binary: extend, discovery: require}
-          - {os: windows-2025, target: x86_64-pc-windows-msvc, package: windows-x86_64, binary: extend.exe, discovery: require}
-          - {os: windows-2025, target: aarch64-pc-windows-msvc, package: windows-aarch64, binary: extend.exe, discovery: auto}
-          - {os: macos-15, target: x86_64-apple-darwin, package: macos-x86_64, binary: extend, discovery: auto}
-          - {os: macos-15, target: aarch64-apple-darwin, package: macos-aarch64, binary: extend, discovery: require}
+        include: ${{ fromJSON(needs.version.outputs.targets) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -132,9 +154,10 @@ jobs:
       - name: Validate and pack one archive per target
         env:
           VERSION: ${{ needs.version.outputs.cli }}
+          PACKAGES: ${{ needs.version.outputs.packages }}
         run: |
           set -euo pipefail
-          for target in linux-x86_64 linux-aarch64 windows-x86_64 windows-aarch64 macos-x86_64 macos-aarch64; do
+          for target in $PACKAGES; do
             binary=extend
             case "$target" in windows-*) binary=extend.exe ;; esac
             scripts/package-apps.sh "$VERSION" "$target" "release-binaries/$target/$binary"
