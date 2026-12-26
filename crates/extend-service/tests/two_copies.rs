@@ -772,3 +772,54 @@ async fn a_report_whose_mail_failed_is_mailed_by_the_timed_work() {
         .unwrap();
     assert_eq!(stored, 2, "the reports themselves stay");
 }
+
+/// A device that left a stopping copy was last seen then, however long that copy ran on for others.
+/// Only when a copy died without a goodbye does its own last sign of life count.
+#[tokio::test]
+async fn a_device_was_last_seen_when_it_left_and_not_when_its_copy_ended() {
+    let env = start().await;
+    let alice = login(&env, "c:alice").await;
+    for (said_goodbye, seen_ago) in [(true, 40.0), (false, 30.0)] {
+        let (device, _) = pair(&env, &alice, DeviceOs::Macos, "Mac", &[]).await;
+        let copy = Uuid::now_v7();
+        sqlx::query("UPDATE extend.devices SET last_seen_at = now() - interval '40 seconds' WHERE device_id = $1")
+            .bind(&device)
+            .execute(&env.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH gone AS (
+                 INSERT INTO extend_global.copies (copy_id, beat_at, stopping) VALUES ($1, now() - interval '30 seconds', $3))
+             INSERT INTO extend_global.connections (world, device_id, conn_id, copy_id, left_at)
+             VALUES ('extend', $2, nextval('extend_global.connection_ids'), $1, CASE WHEN $3 THEN now() - interval '40 seconds' END)",
+        )
+        .bind(copy)
+        .bind(&device)
+        .bind(said_goodbye)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+        eventually("the copy that is gone holds no connection", || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM extend_global.connections WHERE copy_id = $1")
+                .bind(copy)
+                .fetch_one(&env.pool)
+                .await
+                .unwrap()
+                == 0
+        })
+        .await;
+        let ago: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM (SELECT beat_at FROM extend_global.copies WHERE copy_id = $2) + interval '30 seconds' - last_seen_at)::float8
+               FROM extend.devices WHERE device_id = $1",
+        )
+        .bind(&device)
+        .bind(copy)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+        assert!(
+            (ago - seen_ago).abs() < 2.0,
+            "goodbye {said_goodbye}: last seen {ago} s before"
+        );
+    }
+}

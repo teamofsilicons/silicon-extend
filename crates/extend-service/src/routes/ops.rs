@@ -18,6 +18,9 @@ async fn postmark(state: &AppState, report: &ReportInput, id: Uuid, member: &str
         .postmark_token
         .as_deref()
         .ok_or("no Postmark token configured")?;
+    if state.cfg.report_recipients.is_empty() {
+        return Err("EXTEND_REPORT_RECIPIENTS names nobody".into());
+    }
     let body = serde_json::json!({
         "From": "bugs@teamofsilicons.com",
         "To": state.cfg.report_recipients.join(","),
@@ -149,8 +152,8 @@ pub async fn report(
             )
             .await?;
             let id = Uuid::now_v7();
-            let notification = if st.cfg.postmark_token.is_none() {
-                tracing::warn!(report_id = %id, "no Postmark token; report stored but not emailed");
+            let notification = if st.cfg.postmark_token.is_none() || st.cfg.report_recipients.is_empty() {
+                tracing::warn!(report_id = %id, "no Postmark token or nobody to mail; report stored but not emailed");
                 "simulated"
             } else {
                 match postmark(&st, &input, id, &shown).await {

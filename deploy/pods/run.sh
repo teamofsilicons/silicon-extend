@@ -5,7 +5,7 @@
 #
 # TEST is one of
 #   calls        every call of the API, in four cases: as meant, signed out, as somebody else, with wrong input
-#   restart      the only copy is stopped, and killed, in the middle of work: nothing is lost
+#   restart      a copy is stopped, and killed, in the middle of work, with no other one there: nothing is lost
 #   upgrade      a database made by 4.2.0 on Postgres 17: move, migrate, start, and the way back
 #   practice     made-up secrets on a full database: nothing is deleted, refreshed, sent or mailed
 #   two-copies   two copies at once
@@ -76,6 +76,7 @@ settings=(
   -e EXTEND_ACCOUNTS_WEBHOOK_SECRET=whsec_two_copies_0123456789
   -e EXTEND_DELEGATION_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
   -e EXTEND_POSTMARK_SERVER_TOKEN=pm_two_copies -e EXTEND_POSTMARK_URL=http://127.0.0.1:7000
+  -e EXTEND_REPORT_RECIPIENTS=reports@example.org
   -e EXTEND_TING_MODE=off
   -e SILICON_ACCOUNTS_BACKEND_URL=http://127.0.0.1:7000
   -e SILICON_BRIEFCASE_BACKEND_URL=http://127.0.0.1:7000
@@ -106,6 +107,11 @@ move() { # over (17 to 18) or back (18 to 17)
     rm /tmp/extend.sql"
 }
 
+gives_back() { # PORT TIME: the pairings get the time back since the old server stopped
+  docker exec -i -e PGPASSWORD=extend "$run-postgres" psql -X -h 127.0.0.1 -p "$1" -U extend -d extend \
+    -v "stopped=$2" -f - <deploy/pods/after-the-pause.sql
+}
+
 serves() { # NAME MORE…: the image in its box, until it ends by itself; what it said is in $ctl/said
   local name=$1
   shift
@@ -120,25 +126,28 @@ if [ "$test" = calls ]; then
     exit 1
   fi
   grep -qi certificate "$ctl/said" || { cat "$ctl/said"; exit 1; }
-  if serves early "$image" serve; then echo "it served a database that was not migrated"; exit 1; fi
+  if serves early -e EXTEND_REPORT_RECIPIENTS= "$image" serve; then echo "it served a database that was not migrated"; exit 1; fi
   grep -q 'extend-service migrate' "$ctl/said" || { cat "$ctl/said"; exit 1; }
   echo "PASS on a database without migrate it doesn't start, and says why"
+  [ "$(grep -c EXTEND_REPORT_RECIPIENTS "$ctl/said")" = 1 ] || { cat "$ctl/said"; exit 1; }
+  echo "PASS without anybody to send bug reports to it says so once, and goes on"
   migrate
   echo "PASS migrate on an empty database, connected as Amazon's databases want it; a wrong certificate is refused"
 elif [ "$test" != upgrade ]; then
   migrate
 fi
 
-# With one copy the next one starts after it ended, so it stops within 25 s: 20 for commands,
-# 5 for the timed work (deploy/pod.yaml).
-if [ "$test" = two-copies ]; then stop_limit=330; else stop_limit=20; fi
+# Every copy runs with the time to stop that the program has by itself. Only `restart` shortens it: it wants to see
+# commands cut off, and would wait 330 s for that.
+stop_limit=()
+if [ "$test" = restart ]; then stop_limit=(-e EXTEND_STOP_LIMIT_S=20); fi
 copy() { # NUMBER [MORE SETTINGS]: a new container every time, so nothing is kept
   local number=$1
   shift
   docker rm -f -v "$run-copy$number" >/dev/null 2>&1 || true
   rm -f "$ctl/old-$number"
   docker run -d --name "$run-copy$number" "${net[@]}" "${box[@]}" "${settings[@]}" "$@" \
-    -e "EXTEND_STOP_LIMIT_S=$stop_limit" -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
+    ${stop_limit[@]+"${stop_limit[@]}"} -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
 }
 # The server that ran before, under the names its settings had. It brings its own tables.
 old() {
@@ -196,6 +205,10 @@ while [ "$(docker inspect -f '{{.State.Running}}' "$run-test")" = true ]; do
       old) old "$number" ;;
       migrate) migrate ;;
       move) move "$number" ;;
+      pause)
+        if gives_back 5433 "$number"; then echo "it changed the old server's own database"; exit 1; fi
+        gives_back 5432 "$number"
+        ;;
       dead) docker wait "$run-copy$number" >/dev/null ;;
       practice) copy "$number" "${practice[@]}" ;;
       idle) docker stats --no-stream --format '     a copy with nothing to do: {{.MemUsage}}, {{.CPUPerc}} CPU' "$run-copy$number" ;;

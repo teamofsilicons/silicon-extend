@@ -28,14 +28,14 @@ env:
   SILICON_ORGANIZATIONS_BACKEND_URL: Where Organizations answers
   SILICON_TING_BACKEND_URL: Where Ting answers. Without it Extend sends no Tings
   EXTEND_TING_MODE: off turns Tings off
-  EXTEND_REPORT_RECIPIENTS: Who gets bug reports
+  EXTEND_REPORT_RECIPIENTS: Who gets bug reports, as a comma list. Private, so its value comes from the store. Without it reports are only saved
   EXTEND_CORS_ORIGINS: Pages that may call the API directly from a browser
   EXTEND_MAX_PAIRS_PER_DEVICE: How many Carbons may pair one device
   EXTEND_DEVICE_APP_MIN_VERSION: Oldest device app that may connect
   EXTEND_DEPRECATED_API_VERSIONS: API versions on their way out
   EXTEND_DATABASE_CONNECTIONS: Most database connections of one copy
   EXTEND_THREADS: Worker threads of one copy
-  EXTEND_STOP_LIMIT_S: How long a stopping copy waits for commands that still run. The image sets it to 20, for one copy
+  EXTEND_STOP_LIMIT_S: How long a stopping copy waits for commands that still run. 330 if it isn't set; stop_seconds must be longer
   EXTEND_LOG: What is logged
 secrets:
   - EXTEND_DATABASE_URL
@@ -75,11 +75,10 @@ practice_stand_ins:
   - EXTEND_POSTMARK_SERVER_TOKEN
 calls: [accounts, organizations, contacts, briefcase, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi, tmp: 16Mi }
-scale: { min: 1, max: 1, cpu_percent: 70 }
-update: stop_first              # one copy until the two copies test has passed: deploy/pods/README.md says what is missing
+scale: { min: 1, max: 6, cpu_percent: 70 }
 live_connections: true
 jobs: []
 data_today: rds
 max_request_mb: 1024            # a file a device sends
 max_request_seconds: 330        # a command runs up to 300 s; before it, it may wait for the one ahead of it
-stop_seconds: 30                # with one copy: up to 20 s for commands (EXTEND_STOP_LIMIT_S in the image), 5 for the timed work, 5 spare. With two: EXTEND_STOP_LIMIT_S 330 and 345 here
+stop_seconds: 345               # up to 330 s for commands that still run (EXTEND_STOP_LIMIT_S), 5 for the timed work, 10 spare. The other copies answer meanwhile

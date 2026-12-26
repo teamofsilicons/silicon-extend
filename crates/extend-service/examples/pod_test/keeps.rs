@@ -503,7 +503,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
     };
     t.ask(if gently { "gone 1" } else { "dead 1" }).await?;
     let gone = at.elapsed();
-    // Kubernetes ends it the hard way after 30 s (deploy/pod.yaml).
+    // 20 s for commands in this test (deploy/pods/run.sh), 5 for the timed work.
     ensure!(gone < Duration::from_secs(27), "it took {gone:?} to stop");
     let cut = t.s.counted.trashed.lock().unwrap().len() - deleted;
     if during == During::Command {
@@ -823,10 +823,58 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
     );
     passed("a second migrate changes nothing");
 
-    // This version on 4.2.0's data.
+    // The old server stopped a day ago, and Alice's pairing had an hour left then.
+    let stop = time::OffsetDateTime::now_utc() - time::Duration::days(1);
+    let left = "SELECT extract(epoch FROM last_activity_at + make_interval(days => pair_ttl_days) - now())::float8
+                  FROM extend.devices WHERE device_id = $1";
+    let used_at: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT last_activity_at FROM extend.devices WHERE device_id = $1")
+            .bind(&saved.device)
+            .fetch_one(&t.db())
+            .await?;
+    sqlx::query(
+        "UPDATE extend.devices SET last_activity_at = $2 + interval '1 hour' - make_interval(days => pair_ttl_days)
+          WHERE device_id = $1",
+    )
+    .bind(&saved.device)
+    .bind(stop)
+    .execute(&t.db())
+    .await?;
+    let before = everything(&t.db(), &BTreeMap::new()).await?;
+    let hours = async || -> anyhow::Result<f64> {
+        let s: f64 = sqlx::query_scalar(left).bind(&saved.device).fetch_one(&t.db()).await?;
+        Ok(s / 3600.0)
+    };
+    ensure!(hours().await? < -22.0, "the pairing had not run out");
+    t.ask(&format!("pause {}", stamp(stop))).await?;
+    let now = hours().await?;
+    ensure!((0.9..1.1).contains(&now), "the pairing has {now} hours left, not one");
+    let wrong: Vec<String> = changed(&before, &everything(&t.db(), &BTreeMap::new()).await?)
+        .into_iter()
+        .filter(|c| !c.starts_with("extend.devices "))
+        .collect();
+    ensure!(wrong.is_empty(), "giving the time back changed {wrong:?}");
+    passed("a pairing that ran out while Extend was away gets its time back; 4.2.0's own database is refused");
+
+    // This version on 4.2.0's data. Its first round of timed work ends the pairings that ran out.
     t.ask("start 1").await?;
     t.until_ready(0).await?;
     d.away.store(false, Ordering::SeqCst);
+    d.connected().await?;
+    timed_work_ran(&t.db()).await?;
+    let paired: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM extend.devices WHERE device_id = $1 AND removed_at IS NULL")
+            .bind(&saved.device)
+            .fetch_one(&t.db())
+            .await?;
+    ensure!(paired == 1, "the pairing ended although it got its time back");
+    passed("the server that starts then keeps that pairing");
+    // From here on it is compared with what 4.2.0 showed, its days left too.
+    sqlx::query("UPDATE extend.devices SET last_activity_at = $2 WHERE device_id = $1")
+        .bind(&saved.device)
+        .bind(used_at)
+        .execute(&t.db())
+        .await?;
     saved.still_there(t, &d).await?;
     used(t, &mut saved).await?;
     passed("this version on 4.2.0's data: everything is there, the device connects with its old key and works");

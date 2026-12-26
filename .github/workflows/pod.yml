@@ -103,17 +103,7 @@ jobs:
           bash deploy/pods/say.sh cargo test --locked -p extend-service --no-fail-fast
           --test accounts_webhook --test carried_online_freshness --test carried_reconnect_removal --test contracts
           --test core_gaps --test cross_app_stub --test devices_gaps --test e2e --test idempotency_concurrency
-          --test migration --test multi_carbon --test request_concurrency --test waking
-      # Not needed to go live: deploy/pod.yaml asks for one copy until these two pass.
-      - name: Two copies, the server's own test
-        if: env.OWN_TESTS == 'true' && !cancelled()
-        continue-on-error: true
-        run: bash deploy/pods/say.sh cargo test --locked -p extend-service --test two_copies
-      - name: Two copies of the image
-        if: env.OWN_TESTS == 'true' && !cancelled()
-        continue-on-error: true
-        env: {TEST_BIN: target/debug/examples/pod_test}
-        run: bash deploy/pods/say.sh bash deploy/pods/test.sh extend-pods-test two-copies
+          --test migration --test multi_carbon --test request_concurrency --test two_copies --test waking
       # The lists of runs show only the newest lines, so all reasons once more, in one place.
       - name: What failed
         if: ${{ !cancelled() }}
