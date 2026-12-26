@@ -88,7 +88,7 @@ pub struct Config {
     pub postmark_token: Option<String>,
     pub report_recipients: Vec<String>,
     pub device_app_min_version: String,
-    /// Reverse proxies whose `X-Forwarded-For` is believed (`EXTEND_TRUSTED_PROXY_CIDRS`). Empty:
+    /// Reverse proxies whose `X-Forwarded-For` is believed (`TRUSTED_PROXY_NETWORKS`). Empty:
     /// the TCP peer is the client.
     pub trusted_proxies: Vec<Cidr>,
     /// `EXTEND_CORS_ORIGINS`: browser origins allowed to call the API directly. Empty (the
@@ -172,6 +172,10 @@ pub const RENAMED_VARIABLES: &[(&str, &str)] = &[
     ("EXTEND_ORGANIZATIONS_URL", endpoints::ORGANIZATIONS_BACKEND_VAR),
     ("EXTEND_TING_URL", endpoints::TING_BACKEND_VAR),
 ];
+
+/// The networks of the proxies in front. The infrastructure of the pods sets the first for every
+/// app; the server Extend ran on before sets the second. Both count.
+const TRUSTED_PROXY_VARIABLES: [&str; 2] = ["TRUSTED_PROXY_NETWORKS", "EXTEND_TRUSTED_PROXY_CIDRS"];
 
 /// Checks an address: an absolute https URL, or http for this machine only (the local stack).
 /// Returns it without a trailing slash.
@@ -499,18 +503,19 @@ impl Config {
             .filter(|s| !s.is_empty())
             .collect(),
             device_app_min_version: var_or("EXTEND_DEVICE_APP_MIN_VERSION", "1.0.0"),
-            trusted_proxies: var("EXTEND_TRUSTED_PROXY_CIDRS")
-                .map(|raw| {
-                    raw.split(',')
+            trusted_proxies: {
+                let mut networks = Vec::new();
+                for name in TRUSTED_PROXY_VARIABLES {
+                    for c in var(name)
+                        .unwrap_or_default()
+                        .split(',')
                         .filter(|c| !c.trim().is_empty())
-                        .map(|c| {
-                            c.parse::<Cidr>()
-                                .map_err(|e| anyhow::anyhow!("EXTEND_TRUSTED_PROXY_CIDRS: {e}"))
-                        })
-                        .collect::<anyhow::Result<Vec<_>>>()
-                })
-                .transpose()?
-                .unwrap_or_default(),
+                    {
+                        networks.push(c.parse::<Cidr>().map_err(|e| anyhow::anyhow!("{name}: {e}"))?);
+                    }
+                }
+                networks
+            },
             cors_origins,
             tuning,
             obsolete: OBSOLETE_VARIABLES
@@ -912,6 +917,18 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(c.trusted_proxies.len(), 2);
+        let both = cfg(&[
+            dev[0],
+            dev[1],
+            ("TRUSTED_PROXY_NETWORKS", "10.20.0.0/16,fd00::/8"),
+            ("EXTEND_TRUSTED_PROXY_CIDRS", "10.0.0.5"),
+        ])
+        .unwrap();
+        assert_eq!(both.trusted_proxies.len(), 3);
+        let err = cfg(&[dev[0], dev[1], ("TRUSTED_PROXY_NETWORKS", "10.0.0.0/40")])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("TRUSTED_PROXY_NETWORKS"), "{err}");
         let err = cfg(&[dev[0], dev[1], ("EXTEND_TRUSTED_PROXY_CIDRS", "172.30.87.0/40")])
             .unwrap_err()
             .to_string();

@@ -10,7 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
-use extend_protocol::frames::{EnrollmentFrame, ServiceFrame};
+use extend_protocol::frames::ServiceFrame;
 use extend_protocol::model::{
     AccessGrant, ActivityEntry, AttachmentCreate, Delivery, DeviceSettingsPatch as DevicePatch, DeviceStopped,
     EndReason, InUseIndicator, MemberKind, PairingClaim, RequestCreate, RequestInfo, RequestRoute, RetryResult,

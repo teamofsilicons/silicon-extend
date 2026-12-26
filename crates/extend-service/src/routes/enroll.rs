@@ -381,7 +381,7 @@ async fn run_socket(state: Shared, id: Uuid, row: Row, socket: WebSocket) {
                 }
             }
             // This copy is stopping: the app connects again, to another one, and keeps its code.
-            _ = phases.wait_for(|p| *p != crate::hub::Phase::Running) => {
+            () = async { let _ = phases.wait_for(|p| *p != crate::hub::Phase::Running).await; } => {
                 let _ = sink.send(crate::routes::device_app::reconnect()).await;
                 break;
             }

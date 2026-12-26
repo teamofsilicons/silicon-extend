@@ -19,7 +19,7 @@
 //! and, about once a minute, `last_seen_at` for all its devices in one statement.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use extend_protocol::Capability;
