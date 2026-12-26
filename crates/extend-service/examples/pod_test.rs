@@ -536,6 +536,8 @@ async fn main() -> anyhow::Result<()> {
             ensure!(r.status().is_success(), "{c}{path}: {}", r.status());
         }
     }
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    t.ask("idle 1").await?;
     let lb = Balancer {
         ready: Arc::new([AtomicBool::new(true), AtomicBool::new(true)]),
         turn: Arc::default(),

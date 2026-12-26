@@ -115,6 +115,7 @@ while [ "$(docker inspect -f '{{.State.Running}}' "$run-test")" = true ]; do
     case "$what" in
       start) copy "$number" ;;
       practice) copy "$number" "${practice[@]}" ;;
+      idle) docker stats --no-stream --format '     a copy with nothing to do: {{.MemUsage}}, {{.CPUPerc}} CPU' "$run-copy$number" ;;
       peak)
         peak=/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' "$run-copy$number").scope/memory.peak
         if [ -r "$peak" ]; then echo "     copy $number used at most $(($(cat "$peak") / 1048576)) MiB of memory"; fi
@@ -134,9 +135,5 @@ wait
 code=$(docker inspect -f '{{.State.ExitCode}}' "$run-test")
 [ "$code" = 0 ] || exit "$code"
 
-# What a copy with nothing to do needs.
-copy 1
-sleep 20
-docker stats --no-stream --format 'idle: {{.MemUsage}}, {{.CPUPerc}} CPU' "$run-copy1"
 if docker logs "$run-copy1" 2>&1 | head -1 | grep -q '^{'; then echo "PASS logs are JSON"; else exit 1; fi
 echo "two copies: all passed"
