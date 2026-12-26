@@ -160,7 +160,13 @@ old() {
 }
 if [ "$test" = upgrade ] && [ -z "${OLD_BIN:-}" ]; then
   OLD_IMAGE=extend-pods-before
-  git archive 5a67f49 | docker build -q -t "$OLD_IMAGE" - >/dev/null
+  old_commit=5a67f49486984acca1c2ee164cb028b9508bfdea0
+  # The shared pull-request workflow checks out one commit, so obtain the pinned old server before archiving it.
+  if ! git cat-file -e "$old_commit^{commit}" 2>/dev/null; then
+    git fetch --no-tags --depth=1 origin "$old_commit"
+  fi
+  git cat-file -e "$old_commit^{commit}"
+  git archive "$old_commit" | docker build -q -t "$OLD_IMAGE" - >/dev/null
 fi
 # What deploy/pod.yaml calls practice_stand_ins, in the form deploy/pods/README.md gives. Tings are on here, as the worst case.
 practice=(-e EXTEND_APP_SECRET=sa_app_practice -e EXTEND_DELEGATION_ENCRYPTION_KEY=UFJBQ1RJQ0VQUkFDVElDRVBSQUNUSUNFUFJBQ1RJQ0U
