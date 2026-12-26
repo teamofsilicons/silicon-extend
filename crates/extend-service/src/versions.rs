@@ -300,7 +300,6 @@ impl Registry {
 
     /// [`Registry::start`] with an injected clock (tests move time forward with it).
     pub async fn start_with_clock(pool: PgPool, policy: Policy, clock: Clock) -> anyhow::Result<Arc<Self>> {
-        migrate(&pool).await.context("creating extend_global.api_versions")?;
         let registry = Arc::new(Self {
             policy,
             pool,

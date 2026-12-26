@@ -113,7 +113,7 @@ impl WakeRow {
 pub async fn host_of(state: &AppState, world: &World, d: &DeviceRow) -> Option<HostDevice> {
     let host = d.host_device_id.as_deref()?;
     let h = domain::load_device(state, world, host).await.ok()??;
-    let online = domain::is_online(state, world, &h).await;
+    let online = domain::is_online(state, world, &h);
     Some(HostDevice::new(h.device_id.parse().ok()?, h.name.clone(), online))
 }
 

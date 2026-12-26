@@ -20,7 +20,6 @@ use extend_protocol::model::{
 };
 use extend_protocol::{Capability, ErrorCode, MAX_ARTIFACT_BYTES, ids};
 use futures::{SinkExt as _, StreamExt as _};
-use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use super::enroll::version_at_least;
@@ -28,7 +27,7 @@ use super::{no_content, ok};
 use crate::db::World;
 use crate::domain::{self, DeviceRow, Viewer};
 use crate::error::{AppError, AppResult};
-use crate::hub::AttachedState;
+use crate::hub::{AttachedState, Out, Phase};
 use crate::state::{AppState, DeviceAuth, Shared};
 
 async fn this_device(state: &AppState, auth: &DeviceAuth) -> AppResult<DeviceRow> {
@@ -288,7 +287,7 @@ pub async fn upload(
     auth: DeviceAuth,
     Path(upload_id): Path<Uuid>,
     headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> AppResult<Response> {
     let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let digest = h("x-content-sha256")
@@ -299,48 +298,90 @@ pub async fn upload(
             AppError::invalid("X-File-Name is required: a plain file name up to 255 characters, no slashes.")
         })?;
     let content_type = h("content-type").unwrap_or_else(|| "application/octet-stream".into());
-    if body.len() as u64 > MAX_ARTIFACT_BYTES {
+    if h("content-length")
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| n > MAX_ARTIFACT_BYTES)
+    {
         return Err(AppError::new(ErrorCode::PayloadTooLarge, "Files are limited to 1 GiB."));
     }
-    let actual = ids::hex_lower(&Sha256::digest(&body));
-    if actual != digest.to_ascii_lowercase() {
+    let unknown = || {
+        AppError::new(
+            ErrorCode::FileNotFound,
+            "That upload id is unknown, already used, expired, or belongs to another device.",
+        )
+    };
+    // Before a gigabyte passes through for nothing.
+    let wanted: bool = sqlx::query_scalar(sql!(
+        "SELECT EXISTS (SELECT 1 FROM {} WHERE upload_id = $1 AND device_id = $2 AND NOT received AND expires_at > now())",
+        auth.world.t("uploads")
+    ))
+    .bind(upload_id)
+    .bind(&auth.device_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !wanted {
+        return Err(unknown());
+    }
+    let got = state.uploads.receive(upload_id, body, MAX_ARTIFACT_BYTES).await?;
+    if got.sha256 != digest.to_ascii_lowercase() {
+        state.uploads.remove(&got.object).await;
         return Err(AppError::invalid(format!(
-            "X-Content-SHA256 {digest} does not match the bytes received ({actual})."
+            "X-Content-SHA256 {digest} does not match the bytes received ({}).",
+            got.sha256
         )));
     }
+    // Claimed only now that all of it is there, and together with where it is.
     let claimed = sqlx::query(sql!(
-        "UPDATE {} SET received = true, name = $3, content_type = $4, size_bytes = $5
-         WHERE upload_id = $1 AND device_id = $2 AND NOT received AND expires_at > now()",
+        "WITH claimed AS (
+             UPDATE {} SET received = true, name = $3, content_type = $4, size_bytes = $5
+              WHERE upload_id = $1 AND device_id = $2 AND NOT received AND expires_at > now() RETURNING upload_id)
+         INSERT INTO extend_global.upload_objects (upload_id, object, sha256, size_bytes)
+         SELECT upload_id, $6, $7, $5 FROM claimed",
         auth.world.t("uploads")
     ))
     .bind(upload_id)
     .bind(&auth.device_id)
     .bind(&name)
     .bind(&content_type)
-    .bind(body.len() as i64)
+    .bind(i64::try_from(got.size).map_err(AppError::internal)?)
+    .bind(&got.object)
+    .bind(&got.sha256)
     .execute(&state.pool)
-    .await?;
-    if claimed.rows_affected() == 0 {
-        return Err(AppError::new(
-            ErrorCode::FileNotFound,
-            "That upload id is unknown, already used, expired, or belongs to another device.",
-        ));
+    .await;
+    match claimed {
+        Ok(r) if r.rows_affected() == 1 => Ok(axum::http::StatusCode::CREATED.into_response()),
+        other => {
+            state.uploads.remove(&got.object).await;
+            other?;
+            Err(unknown())
+        }
     }
-    let dir = state.cfg.data_dir.join("uploads");
-    tokio::fs::create_dir_all(&dir).await.map_err(AppError::internal)?;
-    tokio::fs::write(dir.join(upload_id.to_string()), &body)
-        .await
-        .map_err(AppError::internal)?;
-    Ok(axum::http::StatusCode::CREATED.into_response())
 }
 
 pub async fn socket(State(state): State<Shared>, auth: DeviceAuth, ws: WebSocketUpgrade) -> AppResult<Response> {
+    // The app tries again, and reaches a copy that stays.
+    if state.hub.phase() != Phase::Running {
+        return Err(AppError::new(
+            ErrorCode::ServiceUnavailable,
+            "This copy of Extend is stopping. Connect again.",
+        ));
+    }
     this_device(&state, &auth).await?;
     let DeviceAuth { world, device_id } = auth;
     Ok(ws
         .max_message_size(16 << 20)
         .on_upgrade(move |socket| run(state, world, device_id, socket))
         .into_response())
+}
+
+/// "Service restart": every app, 1.0 too, reconnects after a moment and stays paired.
+const RECONNECT: u16 = 1012;
+
+pub(super) fn reconnect() -> Message {
+    Message::Close(Some(CloseFrame {
+        code: RECONNECT,
+        reason: "reconnect".into(),
+    }))
 }
 
 fn text(frame: &ServiceFrame) -> Message {
@@ -397,8 +438,15 @@ async fn greet(state: &AppState, world: &World, device_id: &str) -> Vec<ServiceF
 
 async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) {
     let key = (world.schema.clone(), device_id.clone());
-    let (conn_id, mut rx, replaced_live) = state.hub.register(key.clone()).await;
     let (mut sink, mut stream) = socket.split();
+    let (conn_id, mut rx, replaced_live) = match state.hub.register(key.clone()).await {
+        Ok(registered) => registered,
+        Err(e) => {
+            tracing::warn!(device_id, error = %e, "recording a device's connection failed; it connects again");
+            let _ = sink.send(reconnect()).await;
+            return;
+        }
+    };
     let _ = sqlx::query(sql!(
         "UPDATE {} SET last_seen_at = now() WHERE device_id = $1",
         world.t("devices")
@@ -430,7 +478,6 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
     }
     let mut ping = tokio::time::interval(Duration::from_secs(extend_protocol::HEARTBEAT_S));
     let mut last_heard = Instant::now();
-    let mut last_seen_write = Instant::now();
     let mut nonce = 0u64;
     // The digest of the last credential this connection was given, for `credential_saved`.
     let mut given: Option<String> = None;
@@ -440,17 +487,41 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
             reason: reason.into(),
         }))
     };
+    let mut phases = state.hub.phases();
     loop {
+        // Told to stop: this device moves to another copy now, or once its command is answered.
+        let stopping = *phases.borrow_and_update() != Phase::Running;
+        if stopping && !state.hub.busy(&key) {
+            let _ = sink.send(reconnect()).await;
+            break;
+        }
         tokio::select! {
+            _ = phases.changed() => {}
+            // A command that was given up (its caller left, its time ran out) ends the wait too.
+            () = tokio::time::sleep(Duration::from_millis(500)), if stopping => {}
             out = rx.recv() => {
-                let Some(frame) = out else {
+                let Some(out) = out else {
                     break;
                 };
-                match frame {
-                    ServiceFrame::Superseded => {
+                let frame = match out {
+                    Out::Superseded { log } => {
                         let _ = sink.send(text(&ServiceFrame::Superseded)).await;
                         let _ = sink.send(close_with(close::SUPERSEDED, "superseded")).await;
+                        if log {
+                            connection_replaced(&state, &world, &device_id).await;
+                        }
                         break;
+                    }
+                    Out::Reconnect => {
+                        let _ = sink.send(reconnect()).await;
+                        break;
+                    }
+                    Out::Frame(frame) => frame,
+                };
+                match frame {
+                    ServiceFrame::Command(ref c) => {
+                        state.hub.writing(c.id);
+                        if sink.send(text(&frame)).await.is_err() { break }
                     }
                     ServiceFrame::Unpaired { .. } => {
                         let _ = sink.send(text(&frame)).await;
@@ -467,11 +538,8 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
             }
             msg = stream.next() => {
                 let Some(Ok(msg)) = msg else { break };
+                // Being online costs no write here: the hub records it for all devices together.
                 last_heard = Instant::now();
-                if last_seen_write.elapsed() > Duration::from_secs(10) {
-                    last_seen_write = Instant::now();
-                    let _ = sqlx::query(sql!("UPDATE {} SET last_seen_at = now() WHERE device_id = $1", world.t("devices"))).bind(&device_id).execute(&state.pool).await;
-                }
                 match msg {
                     Message::Text(t) => {
                         match serde_json::from_str::<DeviceFrame>(&t) {
@@ -499,12 +567,15 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
             }
         }
     }
+    let carried = state.hub.attached_online(&key, conn_id);
     if state.hub.unregister(&key, conn_id).await {
+        // What it carried was last heard of now, too.
         let _ = sqlx::query(sql!(
-            "UPDATE {} SET last_seen_at = now() WHERE device_id = $1",
+            "UPDATE {} SET last_seen_at = now() WHERE device_id = $1 OR (device_id = ANY($2) AND host_device_id = $1)",
             world.t("devices")
         ))
         .bind(&device_id)
+        .bind(&carried)
         .execute(&state.pool)
         .await;
     }
@@ -515,35 +586,33 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
 /// socket of the same device is connected (and so already reported it), and a connection that
 /// took over a live one is logged on the pair.
 async fn connected(state: &AppState, world: &World, device_id: &str, replaced_live: bool) {
+    let _ = sqlx::query(sql!(
+        "UPDATE {i} i SET awake = NULL FROM {d} d
+          WHERE d.device_id = $1 AND i.instance_id = d.instance_id AND i.awake IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM {d} o
+                              JOIN extend_global.connections c ON c.world = $2 AND c.device_id = o.device_id AND c.left_at IS NULL
+                              JOIN extend_global.copies p ON p.copy_id = c.copy_id AND p.beat_at > now() - make_interval(secs => $3)
+                             WHERE o.instance_id = d.instance_id AND o.removed_at IS NULL AND o.device_id <> $1 AND o.host_device_id IS NULL)",
+        i = world.t("device_instances"),
+        d = world.t("devices")
+    ))
+    .bind(device_id)
+    .bind(&world.schema)
+    .bind(f64::from(crate::hub::COPY_GONE_S))
+    .execute(&state.pool)
+    .await;
+    if replaced_live {
+        connection_replaced(state, world, device_id).await;
+    }
+}
+
+/// Logs on the pair that a new connection took over a live one: a copied credential, or a second
+/// copy of the app.
+async fn connection_replaced(state: &AppState, world: &World, device_id: &str) {
     let Ok(Some(d)) = domain::load_device(state, world, device_id).await else {
         return;
     };
-    let siblings: Vec<(String,)> = sqlx::query_as(sql!(
-        "SELECT device_id FROM {} WHERE instance_id = $1 AND removed_at IS NULL AND device_id <> $2 AND host_device_id IS NULL",
-        world.t("devices")
-    ))
-    .bind(d.instance_id)
-    .bind(device_id)
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
-    let mut sibling_connected = false;
-    for (s,) in &siblings {
-        if state.hub.is_connected(&(world.schema.clone(), s.clone())).await {
-            sibling_connected = true;
-            break;
-        }
-    }
-    if !sibling_connected {
-        let _ = sqlx::query(sql!(
-            "UPDATE {} SET awake = NULL WHERE instance_id = $1",
-            world.t("device_instances")
-        ))
-        .bind(d.instance_id)
-        .execute(&state.pool)
-        .await;
-    }
-    if replaced_live {
+    {
         tracing::warn!(world = %world.schema, device_id, "a new connection took over a pair's live connection");
         domain::log(
             state,
@@ -577,7 +646,7 @@ fn state_of(setup: &Setup) -> &'static str {
 /// The connection a frame came on.
 struct Conn<'a> {
     key: &'a (String, String),
-    conn_id: Uuid,
+    conn_id: i64,
     /// The digest of the last credential sent on it.
     given: Option<&'a str>,
 }
@@ -595,8 +664,14 @@ async fn handle(
             if !version_at_least(&h.app_version, &state.cfg.device_app_min_version) {
                 return Err(close::UPGRADE_REQUIRED);
             }
-            let Ok(Some(d)) = domain::load_device(state, world, device_id).await else {
-                return Err(close::UNAUTHORIZED);
+            let d = match domain::load_device(state, world, device_id).await {
+                Ok(Some(d)) => d,
+                Ok(None) => return Err(close::UNAUTHORIZED),
+                // Not knowing is not "unpaired": the app connects again.
+                Err(e) => {
+                    tracing::warn!(device_id, error = %e, "reading a device at its hello failed; it connects again");
+                    return Err(RECONNECT);
+                }
             };
             state.hub.set_features(conn.key, conn.conn_id, h.features.clone()).await;
             // The OS was fixed at pairing; a hello can't turn a phone into a TV, except the phone/TV
@@ -675,7 +750,7 @@ async fn handle(
             }
         }
         DeviceFrame::Attached(a) => attached(state, world, device_id, conn, a).await,
-        DeviceFrame::Pong { .. } => state.hub.pong(conn.key, conn.conn_id).await,
+        DeviceFrame::Pong { .. } => state.hub.pong(conn.key, conn.conn_id),
         DeviceFrame::Awake {
             awake,
             sleep_state,

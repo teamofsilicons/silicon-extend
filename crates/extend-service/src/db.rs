@@ -28,9 +28,43 @@ impl World {
     }
 }
 
+/// Connections per copy unless `EXTEND_DATABASE_CONNECTIONS` says otherwise. One of them listens to
+/// the other copies.
+pub const CONNECTIONS: u32 = 5;
+
 pub async fn connect(url: &str) -> anyhow::Result<PgPool> {
-    let pool = PgPoolOptions::new().max_connections(32).connect(url).await?;
+    connect_with(url, CONNECTIONS).await
+}
+
+pub async fn connect_with(url: &str, connections: u32) -> anyhow::Result<PgPool> {
+    let pool = PgPoolOptions::new().max_connections(connections).connect(url).await?;
     Ok(pool)
+}
+
+/// Whether `extend-service migrate` brought this database as far as this version needs. `serve`
+/// changes no tables, so it says so instead of failing at the first request.
+pub async fn check_migrated(pool: &PgPool) -> anyhow::Result<()> {
+    let tables: bool = sqlx::query_scalar(
+        "SELECT to_regclass('extend_global.schema_versions') IS NOT NULL AND to_regclass('extend_global.upload_objects') IS NOT NULL
+            AND to_regclass('extend_global.api_versions') IS NOT NULL",
+    )
+    .fetch_one(pool)
+    .await?;
+    let version: Option<i32> = if tables {
+        sqlx::query_scalar("SELECT version FROM extend_global.schema_versions WHERE schema_name = 'extend'")
+            .fetch_optional(pool)
+            .await?
+    } else {
+        None
+    };
+    // A newer database is fine: migrations only add things.
+    anyhow::ensure!(
+        version.is_some_and(|v| v >= WORLD_VERSION),
+        "The database is not ready for this version of Extend (schema extend is at {}, this version needs {WORLD_VERSION}). \
+         Run `extend-service migrate` once, then start the service again.",
+        version.map_or("none".to_owned(), |v| v.to_string())
+    );
+    Ok(())
 }
 
 const GLOBAL: &[&str] = &[
@@ -126,6 +160,80 @@ CREATE INDEX IF NOT EXISTS test_secret_bindings_env ON extend_global.test_secret
 ALTER TABLE extend_global.enrollments ADD COLUMN IF NOT EXISTS instance_id uuid;       -- NULL: a first pairing
 ALTER TABLE extend_global.enrollments ADD COLUMN IF NOT EXISTS from_device_id text;    -- the pair whose credential started it
 CREATE INDEX IF NOT EXISTS enrollments_instance ON extend_global.enrollments (instance_id) WHERE instance_id IS NOT NULL;
+"#,
+    // What the running copies share about live connections (src/hub.rs). UNLOGGED: it describes
+    // sockets of running processes, so it is worth nothing after a crash, and what devices are
+    // told never reaches a backup. Only added; no earlier version reads or writes these tables.
+    r#"
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.copies (
+    copy_id uuid PRIMARY KEY,
+    beat_at timestamptz NOT NULL DEFAULT now(),
+    stopping boolean NOT NULL DEFAULT false
+);
+-- A logged sequence: a connection's number stays unique and growing across a database crash.
+CREATE SEQUENCE IF NOT EXISTS extend_global.connection_ids;
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.connections (
+    world text NOT NULL,
+    device_id text NOT NULL,
+    conn_id bigint NOT NULL UNIQUE,
+    copy_id uuid NOT NULL,
+    features text[] NOT NULL DEFAULT '{}',
+    -- Carried devices this connection reported online, and those its predecessor had.
+    attached text[] NOT NULL DEFAULT '{}',
+    expected text[] NOT NULL DEFAULT '{}',
+    connected_at timestamptz NOT NULL DEFAULT now(),
+    -- Set when the copy holding it stopped: the app is on its way to another one.
+    left_at timestamptz,
+    PRIMARY KEY (world, device_id)
+);
+CREATE INDEX IF NOT EXISTS connections_copy ON extend_global.connections (copy_id);
+-- Frames and answers on their way from one copy to another, sealed, deleted when read.
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.relay (
+    frame_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    to_copy uuid NOT NULL,
+    sealed bytea NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relay_to ON extend_global.relay (to_copy, frame_id);
+-- Which copy waits for a command's answer, for a device that answers on a new connection.
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.waits (
+    command_id uuid PRIMARY KEY,
+    copy_id uuid NOT NULL,
+    world text NOT NULL,
+    device_id text NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS waits_expiry ON extend_global.waits (expires_at);
+-- The commands of a session queue here, one ticket each.
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.turns (
+    ticket bigint PRIMARY KEY,
+    session text NOT NULL,
+    copy_id uuid NOT NULL
+);
+CREATE INDEX IF NOT EXISTS turns_session ON extend_global.turns (session, ticket);
+-- Work only one copy does at a time.
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.leases (
+    name text PRIMARY KEY,
+    copy_id uuid NOT NULL,
+    token uuid NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+-- Sliding-window counters for rate limits.
+CREATE UNLOGGED TABLE IF NOT EXISTS extend_global.limits (
+    key text PRIMARY KEY,
+    hits timestamptz[] NOT NULL,
+    mark uuid NOT NULL,
+    forget_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS limits_expiry ON extend_global.limits (forget_at);
+-- Files a device uploaded that are not stored in Briefcase yet: where their bytes are.
+CREATE TABLE IF NOT EXISTS extend_global.upload_objects (
+    upload_id uuid PRIMARY KEY,
+    object text NOT NULL,
+    sha256 text NOT NULL,
+    size_bytes bigint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
 "#,
 ];
 
@@ -538,7 +646,8 @@ pub const WORLD_VERSION: i32 = 12;
 /// Brings the global schema up to date, then the `extend` schema ([`ensure_world`]).
 pub async fn migrate_global(pool: &PgPool) -> anyhow::Result<()> {
     migrate_global_schema(pool).await?;
-    ensure_world(pool, &World::production()).await
+    ensure_world(pool, &World::production()).await?;
+    crate::versions::migrate(pool).await
 }
 
 /// The global schema alone (`extend_global`): tests that build an older `extend` schema start here.

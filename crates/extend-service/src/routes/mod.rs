@@ -47,6 +47,8 @@ use crate::versions::Registry;
 /// The exact hint every retired `/api/v1` account route gives.
 pub const UPDATE_HINT: &str = "silicon-apps update extend";
 
+const MAX_BODY_BYTES: usize = 16 << 20;
+
 /// Every route, behind the version layer. Each API major is mounted under its own `/api/v{n}`
 /// prefix (see crate::versions).
 pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
@@ -163,9 +165,9 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
             versions.clone(),
             crate::versions::layer,
         ))
-        .layer(axum::extract::DefaultBodyLimit::max(
-            extend_protocol::MAX_ARTIFACT_BYTES as usize + 1024,
-        ));
+        // The largest body besides a device's file, which is counted as it passes through: a
+        // command with 8 MiB of attachments in base64.
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES));
 
     let app = Router::new()
         .route(
@@ -177,6 +179,8 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 )
             }),
         )
+        .route("/healthz", get(system::live))
+        .route("/readyz", get(system::ready))
         .route("/live", get(system::live))
         .route("/ready", get(system::ready))
         .route("/api/version", get(system::negotiate))

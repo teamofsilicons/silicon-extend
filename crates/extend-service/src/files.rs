@@ -22,10 +22,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use extend_protocol::ErrorCode;
+use futures::StreamExt as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use crate::accounts::Principal;
@@ -51,12 +52,49 @@ pub struct Recipient<'a> {
     pub id: &'a str,
 }
 
+/// A new file's bytes: at hand, or passing through (its size and hash known from its arrival).
+pub enum Content {
+    Bytes(Vec<u8>),
+    Stream {
+        stream: crate::uploads::ByteStream,
+        size: u64,
+        sha256: String,
+    },
+}
+
+impl From<Vec<u8>> for Content {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+impl Content {
+    fn size(&self) -> u64 {
+        match self {
+            Self::Bytes(b) => b.len() as u64,
+            Self::Stream { size, .. } => *size,
+        }
+    }
+    fn sha256(&self) -> String {
+        match self {
+            Self::Bytes(b) => format!("{:x}", Sha256::digest(b)),
+            Self::Stream { sha256, .. } => sha256.clone(),
+        }
+    }
+    fn body(self) -> reqwest::Body {
+        match self {
+            Self::Bytes(b) => b.into(),
+            Self::Stream { stream, .. } => reqwest::Body::wrap_stream(stream),
+        }
+    }
+}
+
 pub struct NewFile<'a> {
     /// Stable device-issued upload identity, retained across provider retries.
     pub operation_id: Uuid,
     pub name: &'a str,
     pub content_type: &'a str,
-    pub bytes: Vec<u8>,
+    pub bytes: Content,
     pub owner_carbon: Option<Recipient<'a>>,
 }
 
@@ -331,7 +369,7 @@ impl FileStore for BriefcaseFiles {
         let who = silicon.public_id();
         let proof = self.proofs.for_user(silicon, BRIEFCASE, BRIEFCASE_WRITE_SCOPES).await?;
         let name = operation_name(file.name, file.operation_id);
-        let size = file.bytes.len();
+        let size = file.bytes.size();
         let reservation = self
             .call_json(
                 &proof,
@@ -342,7 +380,7 @@ impl FileStore for BriefcaseFiles {
                     "name": name,
                     "content_type": file.content_type,
                     "size": size,
-                    "sha256": format!("{:x}", Sha256::digest(&file.bytes)),
+                    "sha256": file.bytes.sha256(),
                 }),
                 &format!("reserve the upload of {}", file.name),
                 who,
@@ -368,7 +406,7 @@ impl FileStore for BriefcaseFiles {
                 .header("x-org-id", silicon.uuid())
                 .header("content-type", "application/octet-stream")
                 .header("content-length", size)
-                .body(file.bytes)
+                .body(file.bytes.body())
                 .send()
                 .await;
             state = match sent {
@@ -532,9 +570,19 @@ impl LocalFiles {
 impl FileStore for LocalFiles {
     async fn store(&self, _silicon: &Principal, file: NewFile<'_>) -> AppResult<Stored> {
         let file_id = Uuid::now_v7();
-        tokio::fs::write(self.dir.join(file_id.to_string()), &file.bytes)
-            .await
-            .map_err(AppError::internal)?;
+        let path = self.dir.join(file_id.to_string());
+        match file.bytes {
+            Content::Bytes(b) => tokio::fs::write(path, b).await.map_err(AppError::internal)?,
+            Content::Stream { mut stream, .. } => {
+                let mut out = tokio::fs::File::create(path).await.map_err(AppError::internal)?;
+                while let Some(chunk) = stream.next().await {
+                    out.write_all(&chunk.map_err(AppError::internal)?)
+                        .await
+                        .map_err(AppError::internal)?;
+                }
+                out.flush().await.map_err(AppError::internal)?;
+            }
+        }
         tokio::fs::write(self.dir.join(format!("{file_id}.type")), file.content_type)
             .await
             .map_err(AppError::internal)?;

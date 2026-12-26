@@ -15,11 +15,17 @@ use crate::error::{AppError, AppResult};
 use crate::state::Shared;
 use crate::versions::{Lifecycle, Registry, path_major};
 
+/// `/healthz` (and `/live`): the process runs. Asks nobody.
 pub async fn live() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+/// `/readyz` (and `/ready`): this copy can take requests: its database answers, and it isn't
+/// stopping. Never asks Silicon Accounts: a problem there must not take every copy out.
 pub async fn ready(State(state): State<Shared>) -> Response {
+    if state.hub.phase() != crate::hub::Phase::Running {
+        return (StatusCode::SERVICE_UNAVAILABLE, "stopping").into_response();
+    }
     match sqlx::query("SELECT 1 FROM extend_global.schema_versions LIMIT 1")
         .execute(&state.pool)
         .await

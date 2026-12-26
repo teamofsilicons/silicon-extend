@@ -11,13 +11,17 @@
 //!
 //! Every effect is idempotent, so a retried delivery is harmless.
 
+use std::time::Duration;
+
+use extend_protocol::ErrorCode;
 use extend_protocol::model::{EndReason, MemberKind, WakeEndReason};
 use silicon_accounts_client::{WebhookEvent, WebhookPayload};
 use time::OffsetDateTime;
 
 use crate::db::World;
 use crate::domain::{self, GrantEnd, RevokeScope};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use crate::lease::Lease;
 use crate::state::AppState;
 
 /// The account an event is about.
@@ -36,27 +40,38 @@ fn account_of(event: &WebhookEvent) -> Option<&str> {
 pub async fn receive(state: &AppState, event: &WebhookEvent) -> AppResult<()> {
     let world = World::production();
     let account = account_of(event).map(str::to_owned);
-    let mut tx = state.pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 7342020))")
-        .bind(format!(
-            "extend-accounts-event:{}",
-            account.as_deref().unwrap_or(&event.event_id)
-        ))
-        .execute(&mut *tx)
-        .await?;
+    // One event per account at a time, on any copy, without holding a database connection while
+    // it is applied.
+    let name = format!("accounts-event {}", account.as_deref().unwrap_or(&event.event_id));
+    let Some(turn) = Lease::take(&state.pool, state.hub.copy_id, &name, Duration::from_secs(35)).await? else {
+        return Err(AppError::new(
+            ErrorCode::ServiceUnavailable,
+            "Another event of this account is still being applied; send this one again.",
+        ));
+    };
+    let done = receive_in_turn(state, &world, event, account.as_deref()).await;
+    turn.release().await;
+    done
+}
+
+async fn receive_in_turn(
+    state: &AppState,
+    world: &World,
+    event: &WebhookEvent,
+    account: Option<&str>,
+) -> AppResult<()> {
     let seen: bool = sqlx::query_scalar(sql!(
         "SELECT EXISTS (SELECT 1 FROM {} WHERE event_id = $1)",
         world.t("accounts_events")
     ))
     .bind(&event.event_id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&state.pool)
     .await?;
     if seen {
         tracing::info!(event_id = %event.event_id, "Silicon Accounts event already applied; acknowledged");
-        tx.commit().await?;
         return Ok(());
     }
-    let mut identities: Vec<&str> = account.as_deref().into_iter().collect();
+    let mut identities: Vec<&str> = account.into_iter().collect();
     match &event.payload {
         WebhookPayload::AccountUpdated(d) => {
             if let Some(a) = &d.account {
@@ -79,10 +94,10 @@ pub async fn receive(state: &AppState, event: &WebhookEvent) -> AppResult<()> {
     let retired: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM extend.accounts_uuid128_map WHERE old_uuid=ANY($1))")
             .bind(identities)
-            .fetch_one(&mut *tx)
+            .fetch_one(&state.pool)
             .await?;
     if !retired {
-        apply(state, &world, event).await?;
+        apply(state, world, event).await?;
     }
 
     sqlx::query(sql!(
@@ -91,11 +106,10 @@ pub async fn receive(state: &AppState, event: &WebhookEvent) -> AppResult<()> {
     ))
     .bind(&event.event_id)
     .bind(&event.event_type)
-    .bind(if retired { None } else { account.as_deref() })
+    .bind(if retired { None } else { account })
     .bind(event.occurred_at)
-    .execute(&mut *tx)
+    .execute(&state.pool)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

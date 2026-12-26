@@ -3,7 +3,7 @@
 //! claims at every sign-in, from Silicon Accounts lookups (rate limited below the 600 a minute
 //! Accounts allows each app), and kept current by webhooks. Also the custodian circle helpers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ use extend_protocol::ErrorCode;
 use extend_protocol::model::{Member, MemberKind};
 use silicon_accounts_client::AccountSummary;
 use time::OffsetDateTime;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 
 use super::Principal;
 use super::api::AccountsApi;
@@ -81,7 +81,6 @@ pub struct Directory {
     api: Arc<dyn AccountsApi>,
     table: String,
     memory: RwLock<HashMap<String, (Instant, AccountRow)>>,
-    lookups: Mutex<VecDeque<Instant>>,
 }
 
 impl Directory {
@@ -91,7 +90,6 @@ impl Directory {
             api,
             table: World::production().t("accounts"),
             memory: RwLock::default(),
-            lookups: Mutex::default(),
         }
     }
 
@@ -107,17 +105,37 @@ impl Directory {
         self.memory.write().await.remove(uuid);
     }
 
-    /// One lookup's turn under [`LOOKUPS_PER_MINUTE`]; `false` when the minute's budget is spent.
+    /// Forgets everything held in memory (other copies' changes may have been missed).
+    pub async fn forget_all(&self) {
+        self.memory.write().await.clear();
+    }
+
+    /// An account changed (`None`: several did): every copy reads it again.
+    async fn changed(&self, uuid: Option<&str>) {
+        match uuid {
+            Some(uuid) => self.forget(uuid).await,
+            None => self.forget_all().await,
+        }
+        crate::hub::announce_account(&self.pool, uuid.unwrap_or("all")).await;
+    }
+
+    /// One lookup's turn under [`LOOKUPS_PER_MINUTE`], which all copies share; `false` when the
+    /// minute's budget is spent.
     async fn lookup_turn(&self) -> bool {
-        let mut q = self.lookups.lock().await;
-        while q.front().is_some_and(|t| t.elapsed() >= Duration::from_secs(60)) {
-            q.pop_front();
+        match crate::state::count_event(
+            &self.pool,
+            "account-lookups",
+            LOOKUPS_PER_MINUTE,
+            Duration::from_secs(60),
+        )
+        .await
+        {
+            Ok(turn) => turn.is_ok(),
+            Err(e) => {
+                tracing::warn!(error = %e, "counting account lookups failed; not looking up now");
+                false
+            }
         }
-        if q.len() >= LOOKUPS_PER_MINUTE {
-            return false;
-        }
-        q.push_back(Instant::now());
-        true
     }
 
     /// The cached row (memory, then the database). Never asks Silicon Accounts.
@@ -127,6 +145,11 @@ impl Directory {
         {
             return Ok(Some(row.clone()));
         }
+        self.fresh(uuid).await
+    }
+
+    /// The row as it is in the database now, for deciding who may do what.
+    async fn fresh(&self, uuid: &str) -> AppResult<Option<AccountRow>> {
         let row: Option<AccountRow> = sqlx::query_as(sql!("SELECT {COLUMNS} FROM {} WHERE uuid = $1", self.table))
             .bind(uuid)
             .fetch_optional(&self.pool)
@@ -161,8 +184,17 @@ impl Directory {
     /// Records what a sign-in says (kind and current id) and makes sure a Silicon's custodian is
     /// known (looked up once, then kept current by webhooks and every [`PROFILE_MAX_AGE`]).
     pub async fn on_sign_in(&self, p: &Principal) -> AppResult<AccountRow> {
-        let retired: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM extend.accounts_uuid128_map WHERE old_uuid=$1)")
+        // Never from memory: a sign-out any copy was told of counts here from that moment on.
+        let cached: Option<AccountRow> = sqlx::query_as(sql!(
+            "SELECT {COLUMNS} FROM {} WHERE uuid = $1
+                AND NOT EXISTS (SELECT 1 FROM extend.accounts_uuid128_map WHERE old_uuid = $1)",
+            self.table
+        ))
+        .bind(&p.uuid)
+        .fetch_optional(&self.pool)
+        .await?;
+        let retired = cached.is_none()
+            && sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM extend.accounts_uuid128_map WHERE old_uuid=$1)")
                 .bind(&p.uuid)
                 .fetch_one(&self.pool)
                 .await?;
@@ -172,7 +204,6 @@ impl Directory {
                 "This account identity was migrated. Sign in to Extend again.",
             ));
         }
-        let cached = self.get(&p.uuid).await?;
         // A token's `id` claim is what the id was when it was issued: newer than what Extend has
         // only if the token was issued after an event or lookup last set the id.
         let newer_claim = |r: &AccountRow| {
@@ -344,7 +375,7 @@ impl Directory {
 
     /// A Silicon's custodian (uuid), as Extend knows it.
     pub async fn custodian_of(&self, silicon: &str) -> Option<String> {
-        self.get(silicon).await.ok().flatten().and_then(|r| r.custodian_uuid)
+        self.fresh(silicon).await.ok().flatten().and_then(|r| r.custodian_uuid)
     }
 
     /// Whether `carbon` is the custodian of `silicon`.
@@ -408,7 +439,7 @@ impl Directory {
         .bind(new_id)
         .execute(&self.pool)
         .await?;
-        self.memory.write().await.clear();
+        self.changed(None).await;
         Ok(())
     }
 
@@ -446,13 +477,13 @@ impl Directory {
         .execute(&self.pool)
         .await?
         .rows_affected();
-        self.forget(&a.uuid).await;
+        self.changed(Some(&a.uuid)).await;
         Ok(applied > 0)
     }
 
     /// `silicon.custodian_changed`: returns the previous custodian.
     pub async fn set_custodian(&self, silicon: &str, to: Option<(&str, &str)>) -> AppResult<Option<String>> {
-        let before = self.get(silicon).await?.and_then(|r| r.custodian_uuid);
+        let before = self.fresh(silicon).await?.and_then(|r| r.custodian_uuid);
         sqlx::query(sql!(
             "INSERT INTO {t} (uuid, kind, custodian_uuid, custodian_id) VALUES ($1, 'silicon', $2, $3)
              ON CONFLICT (uuid) DO UPDATE SET custodian_uuid = EXCLUDED.custodian_uuid,
@@ -464,7 +495,7 @@ impl Directory {
         .bind(to.map(|t| t.1).filter(|i| !i.is_empty()))
         .execute(&self.pool)
         .await?;
-        self.forget(silicon).await;
+        self.changed(Some(silicon)).await;
         Ok(before)
     }
 
@@ -480,7 +511,7 @@ impl Directory {
         .bind(at)
         .execute(&self.pool)
         .await?;
-        self.forget(uuid).await;
+        self.changed(Some(uuid)).await;
         Ok(())
     }
 
@@ -497,7 +528,7 @@ impl Directory {
         .bind(at)
         .execute(&self.pool)
         .await?;
-        self.forget(uuid).await;
+        self.changed(Some(uuid)).await;
         Ok(())
     }
 }

@@ -208,8 +208,16 @@ pub async fn visible_ids(state: &AppState, p: &Principal) -> AppResult<(Vec<Stri
     let managed = rows.iter().filter(|(_, m)| *m).map(|(id, _)| id.clone()).collect();
     Ok((rows.into_iter().map(|(id, _)| id).collect(), managed))
 }
+/// The caller's Organizations context when `d` belongs to an organization. Asked for before a
+/// transaction starts: no database connection waits for another service's answer.
+pub async fn context_for(state: &AppState, p: &Principal, d: &DeviceRow) -> AppResult<Option<Context>> {
+    match d.organization_id() {
+        Some(_) => context(state, p).await.map(Some),
+        None => Ok(None),
+    }
+}
 pub async fn usable_locked(
-    state: &AppState,
+    ctx: Option<&Context>,
     p: &Principal,
     id: &str,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -218,7 +226,7 @@ pub async fn usable_locked(
         .bind(id).bind(p.uuid()).fetch_optional(&mut **tx).await?;
     match row {
         Some((owner, teams, _)) if owner.starts_with(PREFIX) => {
-            Ok(context(state, p).await?.access(&owner, &teams).is_some())
+            Ok(ctx.is_some_and(|c| c.access(&owner, &teams).is_some()))
         }
         Some((_, _, direct)) => Ok(p.is_silicon() && direct),
         None => Ok(false),

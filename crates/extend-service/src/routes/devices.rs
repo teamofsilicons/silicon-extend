@@ -267,6 +267,9 @@ pub async fn claim(
     let p = auth.p.clone();
     let st = state.clone();
     idempotent(&state, &auth.world, auth.p.uuid(), "pairings", &headers, &hash, || async move {
+        // Counted before the code is looked at, so guesses sent at the same moment, to any of the
+        // running copies, share one limit. A right code is taken back.
+        st.rate_limit(limit_key.clone(), PAIR_FAILURES, PAIR_WINDOW, "wrong pairing codes").await?;
         let mut tx = st.pool.begin().await?;
         let found: Option<(Uuid, String, Option<String>, Option<String>, String, Option<String>, Option<Uuid>)> = sqlx::query_as(
             "SELECT enrollment_id, os, os_version, model, app_version, agent_device_version, instance_id FROM extend_global.enrollments
@@ -276,8 +279,6 @@ pub async fn claim(
         .fetch_optional(&mut *tx)
         .await?;
         let Some((enrollment_id, os, os_version, model, app_version, engine_version, instance)) = found else {
-            drop(tx);
-            st.rate_limit(limit_key.clone(), PAIR_FAILURES + 1, PAIR_WINDOW, "wrong pairing codes").await?;
             return Err(AppError::new(ErrorCode::PairingCodeInvalid, "That pairing code is wrong, expired, or already used.")
                 .hint("Codes change every 5 minutes. Enter the one the device shows now."));
         };
@@ -294,18 +295,24 @@ pub async fn claim(
             .bind(instance)
             .fetch_all(&mut *tx)
             .await?;
-            if let Some(mine) = pairs.iter().find(|d| d.owner_id == owner_key) {
-                return Err(already_paired(&mine.name, &mine.device_id));
-            }
-            if pairs.len() as i64 >= st.cfg.tuning.max_pairs_per_device {
-                return Err(max_pairs_error(pairs.len() as i64));
+            let refused = if let Some(mine) = pairs.iter().find(|d| d.owner_id == owner_key) {
+                Some(already_paired(&mine.name, &mine.device_id))
+            } else if pairs.len() as i64 >= st.cfg.tuning.max_pairs_per_device {
+                Some(max_pairs_error(pairs.len() as i64))
+            } else {
+                None
+            };
+            if let Some(e) = refused {
+                drop(tx);
+                st.rate_take_back(&limit_key).await;
+                return Err(e);
             }
             if let Some(sibling) = pairs.into_iter().next() {
                 joined = Some((instance, sibling));
             }
         }
         let credential = ids::new_secret(ids::DEVICE_CREDENTIAL_PREFIX);
-        let device_id = insert_device(
+        let inserted = insert_device(
             &mut tx,
             &world,
             NewPair {
@@ -323,7 +330,15 @@ pub async fn claim(
                 first_pair: joined.is_none(),
             },
         )
-        .await?;
+        .await;
+        let device_id = match inserted {
+            Ok(id) => id,
+            Err(e) => {
+                drop(tx);
+                st.rate_take_back(&limit_key).await;
+                return Err(e);
+            }
+        };
         // A new pair of a device already paired is ready at once: the app writes the same state
         // into every pair through each pair's hello, and until then it is the sibling's.
         match &joined {
@@ -370,12 +385,7 @@ pub async fn claim(
             .ok_or_else(|| AppError::internal("device vanished while pairing"))?;
         tx.commit().await?;
         st.rate_reset(&limit_key).await;
-        st.hub
-            .send_enrollment(
-                enrollment_id,
-                EnrollmentFrame::Paired { device_id: device_id.parse().map_err(AppError::internal)?, device_credential: credential, environment: None },
-            )
-            .await;
+        st.hub.enrollment_changed(enrollment_id).await;
         let shown: Vec<String> = silicons.iter().map(AccountRow::shown_id).collect();
         let mut details = serde_json::json!({"name": name, "access": shown});
         if joined.is_some() {
@@ -497,7 +507,7 @@ pub async fn list(State(state): State<Shared>, auth: Auth, Query(q): Query<ListQ
         sql.push_str(&format!(" AND d.os = '{}'", os.as_str()));
     }
     let after = q.cursor.as_deref().map(decode_cursor).transpose()?;
-    // Online is known only to this process (live sockets), not to SQL, so the filter is applied
+    // This copy knows its own connections better than the row it reads, so the filter is applied
     // while reading: keep reading in device-id order until the page has `lim` matches plus one
     // more (which says another page exists) or the devices run out.
     let batch = if q.online.is_some() {
@@ -1048,7 +1058,7 @@ pub async fn setup_retry(
         );
     }
     let route = d.route(&auth.world);
-    let online = domain::is_online(&state, &auth.world, &d).await;
+    let online = domain::is_online(&state, &auth.world, &d);
     let connected = state.hub.is_connected(&route).await;
     // A carried device's retry goes to its computer, which only needs to be connected.
     if !connected || (d.host_device_id.is_none() && !online) {
@@ -1722,9 +1732,13 @@ pub async fn request_send(
             let to_holder = holder_pair == d.device_id && (d.organization_id().is_some() || directory.same_circle(p.uuid(), &holder).await);
             let fold_key = serde_json::to_string(&(&device_id, p.uuid(), &session, &reason)).map_err(AppError::internal)?;
             let app_id = st.notifier.app_id().to_owned();
+            // Asked before the transaction: looking an id up may ask Silicon Accounts.
+            let ctx = crate::organizations::context_for(&st, &p, &d).await?;
+            let holder_id = directory.public_id(&holder).await;
+            let carbon_id = directory.public_id(&holder_carbon).await;
             let mut tx = begin_request_fold(&st, &fold_key).await?;
             domain::lock_instances(&mut tx, &world, &[d.instance_id]).await?;
-            if !crate::organizations::usable_locked(&st,&p,&device_id,&mut tx).await? {
+            if !crate::organizations::usable_locked(ctx.as_ref(), &p, &device_id, &mut tx).await? {
                 return Err(AppError::new(
                     ErrorCode::NoAccess,
                     format!("{} has no access to {} any more.", p.public_id(), d.name),
@@ -1751,7 +1765,6 @@ pub async fn request_send(
             }
             let id = Uuid::now_v7();
             let (to, session_col, routed_to, routed_to_id, body) = if to_holder {
-                let holder_id = directory.public_id(&holder).await;
                 let ting = DeviceRequestTing {
                     request_id: id,
                     device_id: &device_id,
@@ -1771,7 +1784,6 @@ pub async fn request_send(
                 let their = domain::load_device_in(&mut *tx, &world, &holder_pair)
                     .await?
                     .ok_or_else(|| domain::device_not_found(&holder_pair))?;
-                let carbon_id = directory.public_id(&holder_carbon).await;
                 let link = format!(
                     "{}/devices/{}",
                     st.cfg.website_url.trim_end_matches('/'),
@@ -1847,7 +1859,7 @@ pub async fn request_send(
             .await?;
             // On the requester's pair, as the requester sees it (never the holder's session when it
             // is another side's); on the recipient's pair, as they see it.
-            let shown_to = if to_holder { directory.public_id(&holder).await } else { to.clone() };
+            let shown_to = if to_holder { holder_id.clone() } else { to.clone() };
             domain::log(
                 &st,
                 &world,

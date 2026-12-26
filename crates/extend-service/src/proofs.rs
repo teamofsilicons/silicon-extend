@@ -28,6 +28,7 @@ use crate::accounts::Principal;
 use crate::accounts::api::AccountsApi;
 use crate::db::World;
 use crate::error::{AppError, AppResult};
+use crate::lease::Lease;
 
 pub const BRIEFCASE: &str = "briefcase";
 /// What Extend does in a Silicon's Briefcase for the files its commands make: store them, share
@@ -72,6 +73,19 @@ impl GrantKey {
         bytes.map(Self).ok_or_else(|| {
             anyhow::anyhow!("EXTEND_DELEGATION_ENCRYPTION_KEY must be 32 bytes encoded as unpadded base64url")
         })
+    }
+
+    /// A key of its own for another purpose, made from this one.
+    pub fn derive(&self, purpose: &str) -> Self {
+        Self::derived_from(&self.0, purpose)
+    }
+
+    pub fn derived_from(secret: &[u8], purpose: &str) -> Self {
+        use hmac::Mac as _;
+        let mut mac =
+            <hmac::Hmac<sha2::Sha256> as hmac::Mac>::new_from_slice(secret).expect("HMAC takes any key length");
+        mac.update(purpose.as_bytes());
+        Self(mac.finalize().into_bytes().into())
     }
 
     pub fn seal(&self, aad: &str, plain: &[u8]) -> AppResult<Vec<u8>> {
@@ -136,7 +150,10 @@ pub struct ProofStore {
     key: Option<GrantKey>,
     api: Arc<dyn AccountsApi>,
     table: String,
+    /// App proofs, and account proofs when no key is set. Account proofs with a key live in the
+    /// database, where every copy finds the refresh token the last one left.
     held: Mutex<HashMap<Key, Held>>,
+    copy: uuid::Uuid,
     flights: std::sync::Mutex<HashMap<Key, Arc<Mutex<()>>>>,
 }
 
@@ -170,6 +187,7 @@ impl ProofStore {
             api,
             table: World::production().t("proof_grants"),
             held: Mutex::default(),
+            copy: uuid::Uuid::new_v4(),
             flights: std::sync::Mutex::default(),
         }
     }
@@ -181,8 +199,8 @@ impl ProofStore {
     }
 
     async fn save(&self, k: &Key, h: &Held, refresh_expires: Option<OffsetDateTime>) -> AppResult<()> {
-        self.held.lock().await.insert(k.clone(), h.clone());
         let (Some(key), Some(refresh)) = (&self.key, &h.refresh) else {
+            self.held.lock().await.insert(k.clone(), h.clone());
             return Ok(());
         };
         let refresh_cipher = key.seal(&aad(k), refresh.as_bytes())?;
@@ -208,12 +226,11 @@ impl ProofStore {
         Ok(())
     }
 
-    /// The held proof for `k`: from memory, else unsealed from the database.
+    /// The held proof for `k`: unsealed from the database, else from memory.
     async fn load(&self, k: &Key) -> AppResult<Option<Held>> {
-        if let Some(h) = self.held.lock().await.get(k) {
-            return Ok(Some(h.clone()));
-        }
-        let Some(key) = &self.key else { return Ok(None) };
+        let Some(key) = &self.key else {
+            return Ok(self.held.lock().await.get(k).cloned());
+        };
         let row: Option<(String, Vec<u8>, OffsetDateTime, Option<Vec<u8>>)> = sqlx::query_as(sql!(
             "SELECT proof_id, token_cipher, token_expires_at, refresh_cipher FROM {}
              WHERE account_uuid = $1 AND receiving_app = $2 AND scopes = $3",
@@ -225,7 +242,7 @@ impl ProofStore {
         .fetch_optional(&self.pool)
         .await?;
         let Some((proof_id, token, expires_at, refresh)) = row else {
-            return Ok(None);
+            return Ok(self.held.lock().await.get(k).cloned());
         };
         let text = |b: Vec<u8>| String::from_utf8(b).map_err(|_| crypto_error());
         let h = Held {
@@ -234,7 +251,6 @@ impl ProofStore {
             expires_at,
             refresh: refresh.map(|r| key.open(&aad(k), &r).and_then(text)).transpose()?,
         };
-        self.held.lock().await.insert(k.clone(), h.clone());
         Ok(Some(h))
     }
 
@@ -251,7 +267,28 @@ impl ProofStore {
         .await;
     }
 
-    /// Refreshes a held proof (the caller holds the key's flight lock).
+    /// Refreshes a held proof (the caller holds the key's flight lock). One copy at a time: a
+    /// refresh token works once, and whoever comes second uses what the first one got.
+    async fn refresh_once(&self, k: &Key, h: &Held) -> AppResult<Option<Held>> {
+        if self.key.is_none() {
+            return self.refresh(k, h).await;
+        }
+        let name = format!("proof {}", aad(k));
+        let Some(lease) = Lease::take(&self.pool, self.copy, &name, std::time::Duration::from_secs(35)).await? else {
+            return Err(AppError::unavailable(
+                "Silicon Accounts",
+                "a proof is still being refreshed",
+            ));
+        };
+        let fresh = match self.load(k).await {
+            Ok(Some(now)) if now.usable() => Ok(Some(now)),
+            Ok(Some(now)) => self.refresh(k, &now).await,
+            other => other,
+        };
+        lease.release().await;
+        fresh
+    }
+
     async fn refresh(&self, k: &Key, h: &Held) -> AppResult<Option<Held>> {
         let Some(refresh) = &h.refresh else { return Ok(None) };
         match self.api.refresh_proof(refresh).await {
@@ -283,7 +320,7 @@ impl ProofStore {
             if h.usable() {
                 return Ok(h.token);
             }
-            if let Some(fresh) = self.refresh(&k, &h).await? {
+            if let Some(fresh) = self.refresh_once(&k, &h).await? {
                 return Ok(fresh.token);
             }
         }
@@ -312,7 +349,7 @@ impl ProofStore {
         if h.usable() {
             return Ok(Some(h.token));
         }
-        Ok(self.refresh(&k, &h).await?.map(|h| h.token))
+        Ok(self.refresh_once(&k, &h).await?.map(|h| h.token))
     }
 
     /// An App verification proof token for `app` (Extend as itself), kept in memory.
@@ -335,6 +372,11 @@ impl ProofStore {
         let h = held_of(&issued);
         self.held.lock().await.insert(k, h.clone());
         Ok(h.token)
+    }
+
+    /// Another copy ended what was held for `account`.
+    pub async fn forget_account(&self, account: &str) {
+        self.held.lock().await.retain(|k, _| k.0 != account);
     }
 
     /// Revokes and forgets every proof Extend holds for `account` (its sign-in at Extend ended).
@@ -365,6 +407,7 @@ impl ProofStore {
             .bind(account)
             .execute(&self.pool)
             .await;
+        crate::hub::announce_account(&self.pool, account).await;
     }
 }
 

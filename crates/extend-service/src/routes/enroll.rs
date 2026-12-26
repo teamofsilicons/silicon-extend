@@ -294,28 +294,67 @@ fn text(frame: &EnrollmentFrame) -> Message {
     Message::Text(serde_json::to_string(frame).unwrap_or_default().into())
 }
 
-async fn run_socket(state: Shared, id: Uuid, row: Row, socket: WebSocket) {
-    let (mut sink, mut stream) = socket.split();
-    if let Some(EnrollmentState::Paired {
+/// Hands a claimed enrollment's credential to its app, once, and forgets the enrollment.
+async fn hand_over(state: &AppState, id: Uuid, row: &Row, sink: &mut (impl futures::Sink<Message> + Unpin)) -> bool {
+    let Some(EnrollmentState::Paired {
         device_id,
         device_credential,
         environment,
-    }) = paired_state(&row)
-    {
-        let _ = sink
-            .send(text(&EnrollmentFrame::Paired {
-                device_id,
-                device_credential,
-                environment,
-            }))
-            .await;
-        forget(&state, id).await;
-        let _ = sink.close().await;
+    }) = paired_state(row)
+    else {
+        return false;
+    };
+    let sent = sink
+        .send(text(&EnrollmentFrame::Paired {
+            device_id,
+            device_credential,
+            environment,
+        }))
+        .await
+        .is_ok();
+    if sent {
+        forget(state, id).await;
+    }
+    let _ = sink.close().await;
+    true
+}
+
+async fn current(state: &AppState, id: Uuid) -> Option<Row> {
+    sqlx::query_as::<_, Row>(
+        "SELECT pairing_code, code_expires_at, paired_device_id, paired_credential, paired_environment
+           FROM extend_global.enrollments WHERE enrollment_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Until a code runs out, with a little room so the database agrees that it did.
+fn until(expires: OffsetDateTime) -> tokio::time::Instant {
+    let left = (expires - OffsetDateTime::now_utc()).max(time::Duration::ZERO);
+    tokio::time::Instant::now() + left.unsigned_abs() + Duration::from_millis(100)
+}
+
+/// How often a waiting pairing screen is recorded as still there.
+const SEEN_EVERY: Duration = Duration::from_secs(60);
+
+async fn run_socket(state: Shared, id: Uuid, row: Row, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    if hand_over(&state, id, &row, &mut sink).await {
         return;
     }
-    let mut rx = state.hub.register_enrollment(id).await;
-    let current = rotate_if_due(&state, id).await.ok().flatten();
-    let (code, expires) = current
+    let mut changed = state.hub.register_enrollment(id);
+    // It may have been claimed, on any copy, just before this copy started listening for that.
+    if let Some(now) = current(&state, id).await
+        && hand_over(&state, id, &now, &mut sink).await
+    {
+        state.hub.unregister_enrollment(id);
+        return;
+    }
+    let renewed = rotate_if_due(&state, id).await.ok().flatten();
+    let (code, mut expires) = renewed
         .map(|(c, e, _)| (c, e))
         .unwrap_or((row.pairing_code, row.code_expires_at));
     if sink
@@ -326,28 +365,50 @@ async fn run_socket(state: Shared, id: Uuid, row: Row, socket: WebSocket) {
         .await
         .is_err()
     {
-        state.hub.unregister_enrollment(id).await;
+        state.hub.unregister_enrollment(id);
         return;
     }
     let mut ping = tokio::time::interval(Duration::from_secs(extend_protocol::HEARTBEAT_S));
     let mut nonce = 0u64;
+    let mut seen = std::time::Instant::now();
+    let mut phases = state.hub.phases();
     loop {
         tokio::select! {
-            frame = rx.recv() => {
-                let Some(frame) = frame else { break };
-                let done = matches!(frame, EnrollmentFrame::Paired { .. });
-                if sink.send(text(&frame)).await.is_err() { break; }
-                if done {
-                    forget(&state, id).await;
-                    let _ = sink.close().await;
+            told = changed.recv() => {
+                if told.is_none() { break }
+                if let Some(now) = current(&state, id).await && hand_over(&state, id, &now, &mut sink).await {
                     break;
+                }
+            }
+            // This copy is stopping: the app connects again, to another one, and keeps its code.
+            _ = phases.wait_for(|p| *p != crate::hub::Phase::Running) => {
+                let _ = sink.send(crate::routes::device_app::reconnect()).await;
+                break;
+            }
+            // The code ran out: this connection's copy renews it.
+            () = tokio::time::sleep_until(until(expires)) => {
+                match rotate_if_due(&state, id).await {
+                    Ok(Some((code, at, _))) => {
+                        expires = at;
+                        let frame = EnrollmentFrame::Code { pairing_code: code, code_expires_at: at };
+                        if sink.send(text(&frame)).await.is_err() { break; }
+                    }
+                    // Discarded, or paired a moment ago.
+                    Ok(None) => expires = OffsetDateTime::now_utc() + time::Duration::seconds(PAIRING_CODE_TTL_S),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "renewing a pairing code failed");
+                        expires = OffsetDateTime::now_utc() + time::Duration::seconds(2);
+                    }
                 }
             }
             msg = stream.next() => {
                 match msg {
                     Some(Ok(Message::Text(_) | Message::Pong(_))) => {
-                        let _ = sqlx::query("UPDATE extend_global.enrollments SET last_seen_at = now() WHERE enrollment_id = $1")
-                            .bind(id).execute(&state.pool).await;
+                        if seen.elapsed() >= SEEN_EVERY {
+                            seen = std::time::Instant::now();
+                            let _ = sqlx::query("UPDATE extend_global.enrollments SET last_seen_at = now() WHERE enrollment_id = $1")
+                                .bind(id).execute(&state.pool).await;
+                        }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}
@@ -359,7 +420,7 @@ async fn run_socket(state: Shared, id: Uuid, row: Row, socket: WebSocket) {
             }
         }
     }
-    state.hub.unregister_enrollment(id).await;
+    state.hub.unregister_enrollment(id);
 }
 
 #[cfg(test)]
