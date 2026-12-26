@@ -26,7 +26,7 @@ use futures::StreamExt as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::AsyncWriteExt as _;
 use uuid::Uuid;
 
 use crate::accounts::Principal;
@@ -89,6 +89,14 @@ impl Content {
     }
 }
 
+/// A stored file being read: its bytes pass through piece by piece.
+pub struct Opened {
+    pub stream: crate::uploads::ByteStream,
+    pub content_type: String,
+    /// How many bytes come, when the store says so.
+    pub size: Option<u64>,
+}
+
 pub struct NewFile<'a> {
     /// Stable device-issued upload identity, retained across provider retries.
     pub operation_id: Uuid,
@@ -106,13 +114,22 @@ pub trait FileStore: Send + Sync {
     /// Deletes a file whose self-destruct time has passed, as the Silicon that made it
     /// (`creator`, a uuid), with the proof Extend keeps for it.
     async fn destroy(&self, creator: &str, file_id: Uuid) -> AppResult<()>;
-    /// A file's bytes and media type, read as `reader` (the Silicon that made it, the Carbon it was
-    /// shared with, or the Silicon's custodian), whose sign-in is live.
-    async fn read(&self, reader: &Principal, file_id: Uuid) -> AppResult<(Vec<u8>, String)> {
-        self.read_bounded(reader, file_id, usize::MAX).await
+    /// A file, read as `reader` (the Silicon that made it, the Carbon it was shared with, or the
+    /// Silicon's custodian), whose sign-in is live. Files reach 1 GiB: never read one whole.
+    async fn open(&self, reader: &Principal, file_id: Uuid) -> AppResult<Opened>;
+    /// A small file, whole. Refuses oversized responses while reading, before allocating their entire contents.
+    async fn read_bounded(&self, reader: &Principal, file_id: Uuid, max_bytes: usize) -> AppResult<(Vec<u8>, String)> {
+        let mut file = self.open(reader, file_id).await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = file.stream.next().await {
+            let chunk = chunk.map_err(|e| AppError::unavailable("Briefcase", format!("reading a file: {e}")))?;
+            if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+                return Err(too_large(max_bytes));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((bytes, file.content_type))
     }
-    /// Refuses oversized responses while reading, before allocating their entire contents.
-    async fn read_bounded(&self, reader: &Principal, file_id: Uuid, max_bytes: usize) -> AppResult<(Vec<u8>, String)>;
     /// Local files only: the bytes behind `/dev/files/{id}`.
     async fn read_local(&self, _file_id: Uuid) -> Option<(Vec<u8>, String)> {
         None
@@ -206,6 +223,9 @@ pub fn trash_operation_id(file_id: Uuid) -> Uuid {
 
 // ───────────────────────────── Briefcase ─────────────────────────────
 
+/// A download goes on as long as the reader takes it, and a slow one takes long.
+const DOWNLOAD_WITHIN: std::time::Duration = std::time::Duration::from_secs(3600);
+
 pub struct BriefcaseFiles {
     http: reqwest::Client,
     /// Briefcase's backend (`SILICON_BRIEFCASE_BACKEND_URL`).
@@ -242,11 +262,28 @@ impl BriefcaseFiles {
         doing: &str,
         member: &str,
     ) -> AppResult<reqwest::Response> {
-        let resp = self
+        self.call_within(None, proof, path, body, doing, member).await
+    }
+
+    /// `within`: how long the whole answer may take, instead of the client's 120 s.
+    async fn call_within(
+        &self,
+        within: Option<std::time::Duration>,
+        proof: &str,
+        path: &str,
+        body: &Value,
+        doing: &str,
+        member: &str,
+    ) -> AppResult<reqwest::Response> {
+        let mut request = self
             .http
             .post(format!("{}/api/v1/obo/{path}", self.api_url))
             .header("authorization", format!("Proof {proof}"))
-            .json(body)
+            .json(body);
+        if let Some(within) = within {
+            request = request.timeout(within);
+        }
+        let resp = request
             .send()
             .await
             .map_err(|e| AppError::unavailable("Briefcase", format!("{doing}: {e}")))?;
@@ -517,10 +554,11 @@ impl FileStore for BriefcaseFiles {
         }
     }
 
-    async fn read_bounded(&self, reader: &Principal, file_id: Uuid, max_bytes: usize) -> AppResult<(Vec<u8>, String)> {
+    async fn open(&self, reader: &Principal, file_id: Uuid) -> AppResult<Opened> {
         let proof = self.proofs.for_user(reader, BRIEFCASE, BRIEFCASE_READ_SCOPES).await?;
-        let mut response = self
-            .call(
+        let response = self
+            .call_within(
+                Some(DOWNLOAD_WITHIN),
                 &proof,
                 "files/read",
                 &json!({"entry_id": file_id, "range": null, "download": false}),
@@ -534,18 +572,14 @@ impl FileStore for BriefcaseFiles {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_owned();
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| AppError::unavailable("Briefcase", format!("reading a file: {e}")))?
-        {
-            if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-                return Err(too_large(max_bytes));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok((bytes, content_type))
+        Ok(Opened {
+            size: response.content_length(),
+            content_type,
+            stream: response
+                .bytes_stream()
+                .map(|c| c.map_err(std::io::Error::other))
+                .boxed(),
+        })
     }
 }
 
@@ -600,25 +634,19 @@ impl FileStore for LocalFiles {
         Ok(())
     }
 
-    async fn read_bounded(&self, _reader: &Principal, file_id: Uuid, max_bytes: usize) -> AppResult<(Vec<u8>, String)> {
+    async fn open(&self, _reader: &Principal, file_id: Uuid) -> AppResult<Opened> {
         let file = tokio::fs::File::open(self.dir.join(file_id.to_string()))
             .await
             .map_err(|_| not_found())?;
-        if file.metadata().await.map_err(AppError::internal)?.len() > max_bytes as u64 {
-            return Err(too_large(max_bytes));
-        }
-        let mut bytes = Vec::new();
-        file.take((max_bytes as u64).saturating_add(1))
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(AppError::internal)?;
-        if bytes.len() > max_bytes {
-            return Err(too_large(max_bytes));
-        }
-        let ct = tokio::fs::read_to_string(self.dir.join(format!("{file_id}.type")))
+        let size = file.metadata().await.map_err(AppError::internal)?.len();
+        let content_type = tokio::fs::read_to_string(self.dir.join(format!("{file_id}.type")))
             .await
             .unwrap_or_else(|_| "application/octet-stream".into());
-        Ok((bytes, ct))
+        Ok(Opened {
+            stream: crate::uploads::read_file(file),
+            content_type,
+            size: Some(size),
+        })
     }
 
     async fn read_local(&self, file_id: Uuid) -> Option<(Vec<u8>, String)> {

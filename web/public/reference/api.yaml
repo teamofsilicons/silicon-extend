@@ -2237,7 +2237,7 @@ paths:
 
         One byte range is honoured: `Range: bytes=F-L`, `bytes=F-` or `bytes=-N` answers 206; a range that starts past
         the end answers 416. Several ranges, other units, malformed ranges, or L before F are ignored and the whole file
-        is served. The service holds the whole file in memory while it answers (files are at most 1 GiB).
+        is served. The bytes pass through as they come from Briefcase (files are at most 1 GiB).
 
         Refusals: `404 file_not_found` for a file that is unknown, not visible to the caller, or already
         self-destructed. Briefcase's own refusals keep their codes (`403 no_access`, `404 file_not_found`,
