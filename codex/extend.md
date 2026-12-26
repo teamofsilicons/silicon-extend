@@ -1,4 +1,4 @@
-Next: push the session snapshot fix and read the bounded upgrade result.
+Next: push the session-lifecycle and old-shutdown fixes, then read the complete pod summaries.
 
 # Extend pod work
 
@@ -20,3 +20,7 @@ Next: push the session snapshot fix and read the bounded upgrade result.
 - Run `51912839893` named the first real failure. Restart lost no data, but the comparison treated the naturally advancing `pair_expires_at` as data loss. The snapshot allowlist now ignores that timestamp like the other moving fields.
 
 - Run `51916159657` showed the session row was still present, but its `command_count` had advanced from 2 to 32 during restart work. The snapshot allowlist now treats that counter as moving data, preserving the session identity and all durable content checks.
+
+- Run `51919717959` confirmed the session row persisted while its lifecycle changed during the restart rounds. Session-only moving fields now include state, end metadata, command timestamps, command count, and takeover data.
+- The same run confirmed the old 4.2.0 binary was the `dead 1` hang. Its server listens for Ctrl-C, so the harness now sends SIGINT only to that old copy and keeps SIGTERM for current images. Current-copy markers are cleared on every start.
+- Saket's Mac was unreachable for the follow-up compile check. GitHub remains the build proof.

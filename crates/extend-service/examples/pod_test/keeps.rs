@@ -180,17 +180,33 @@ const MOVES: &[&str] = &[
     "last_activity_at",
     "last_used_at",
     "pair_expires_at",
-    "command_count",
     "version",
     "next_cursor",
+];
+
+/// A session can end or receive commands while the restart rounds are in progress. Its identity
+/// and row must remain, while these lifecycle fields are expected to move.
+const SESSION_MOVES: &[&str] = &[
+    "state",
+    "last_command_at",
+    "idle_ends_at",
+    "ended_at",
+    "end_reason",
+    "command_count",
+    "takeover",
 ];
 
 /// Whether everything in `before` is still in `now`, which may have more. The first difference.
 fn missing(at: &str, before: &Value, now: &Value) -> Option<String> {
     match (before, now) {
         (Value::Object(b), Value::Object(n)) => {
+            let moves = if b.contains_key("session_id") {
+                SESSION_MOVES
+            } else {
+                MOVES
+            };
             b.iter()
-                .filter(|(k, _)| !MOVES.contains(&k.as_str()))
+                .filter(|(k, _)| !MOVES.contains(&k.as_str()) && !moves.contains(&k.as_str()))
                 .find_map(|(k, v)| match n.get(k) {
                     Some(now) => missing(&format!("{at}.{k}"), v, now),
                     None if v.is_null() => None,

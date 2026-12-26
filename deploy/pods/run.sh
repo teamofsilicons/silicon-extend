@@ -136,6 +136,7 @@ copy() { # NUMBER [MORE SETTINGS]: a new container every time, so nothing is kep
   local number=$1
   shift
   docker rm -f -v "$run-copy$number" >/dev/null 2>&1 || true
+  rm -f "$ctl/old-$number"
   docker run -d --name "$run-copy$number" "${net[@]}" "${box[@]}" "${settings[@]}" "$@" \
     -e "EXTEND_STOP_LIMIT_S=$stop_limit" -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
 }
@@ -154,6 +155,8 @@ old() {
     -e EXTEND_BRIEFCASE_URL=http://127.0.0.1:7000 -e EXTEND_BRIEFCASE_WEB_URL=http://127.0.0.1:7000 \
     -e EXTEND_CONTACTS_URL=http://127.0.0.1:7000 -e EXTEND_ORGANIZATIONS_URL=http://127.0.0.1:7000 \
     "${program[@]}" serve >/dev/null
+  # 4.2.0 listened for Ctrl-C, while the current pod handles SIGTERM.
+  : >"$ctl/old-$number"
 }
 if [ "$test" = upgrade ] && [ -z "${OLD_BIN:-}" ]; then
   OLD_IMAGE=extend-pods-before
@@ -194,7 +197,11 @@ while [ "$(docker inspect -f '{{.State.Running}}' "$run-test")" = true ]; do
         peak=/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' "$run-copy$number").scope/memory.peak
         if [ -r "$peak" ]; then echo "     copy $number used at most $(($(cat "$peak") / 1048576)) MiB of memory"; fi
         ;;
-      term) docker kill -s TERM "$run-copy$number" >/dev/null ;;
+      term)
+        signal=TERM
+        if [ -e "$ctl/old-$number" ]; then signal=INT; fi
+        docker kill -s "$signal" "$run-copy$number" >/dev/null
+        ;;
       kill) docker kill -s KILL "$run-copy$number" >/dev/null ;;
       gone)
         code=$(docker wait "$run-copy$number")
