@@ -1,62 +1,92 @@
 name: Pod
-# The proof that the service runs as several copies. It publishes nothing and holds no secret.
+# The backend as it goes live: builds the image once and runs all backend tests against it
+# (deploy/pods/test.sh). It publishes nothing and holds no secret.
 on:
   push:
-    branches: [next/pods]
+    branches: [main, next/pods]
+  # No paths: filter here or above. A required check that never starts blocks a pull request forever;
+  # the job always starts, and ends after its first steps when nothing of the backend changed.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 concurrency:
-  group: pod-${{ github.ref }}
+  group: pod-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   pod:
-    name: Two copies
+    name: Pod
+    # The pull request of next/pods itself: the push to that branch already runs this.
+    if: github.event_name != 'pull_request' || github.head_ref != 'next/pods'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env: {POSTGRES_USER: extend, POSTGRES_PASSWORD: extend, POSTGRES_DB: extend}
-        ports: ['5440:5432']
-        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
-      s3:
-        image: adobe/s3mock
-        env: {COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: extend-test}
-        ports: ['9090:9090']
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
-      EXTEND_TEST_ADMIN_URL: postgres://extend:extend@127.0.0.1:5440/postgres
-      EXTEND_TEST_S3_ENDPOINT: http://127.0.0.1:9090
-      AWS_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
+      # Only the branch where the pod is made runs the server's own tests here; elsewhere ci.yml does.
+      OWN_TESTS: ${{ github.ref == 'refs/heads/next/pods' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+        with: {fetch-depth: 0, filter: 'blob:none'}
+      - name: Did the backend change?
+        id: backend
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          changed=yes
+          if [ "$OWN_TESTS" != true ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BEFORE...HEAD" -- crates Cargo.toml Cargo.lock rust-toolchain.toml Dockerfile \
+              .dockerignore deploy/pods deploy/pod.yaml web/public/reference/api.yaml .github/workflows/pod.yml ':!*.md')
+            if [ -z "$files" ]; then changed=no; fi
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.backend.outputs.changed == 'yes'
+        uses: Swatinem/rust-cache@v2
         with: {cache-on-failure: true}
       # Beside the tests, which mostly wait. Waited for below.
-      - run: (docker build -t extend-pods-test . >image.log 2>&1; echo $? >image.done) &
-      - run: cargo fmt --all -- --check
-      # Every step runs even when one before it failed: one run shows everything there is to fix.
-      - if: '!cancelled()'
+      - if: steps.backend.outputs.changed == 'yes'
+        run: |
+          (docker build -t extend-pods-test . >"$RUNNER_TEMP/image.log" 2>&1; echo $? >"$RUNNER_TEMP/image.done") >/dev/null 2>&1 &
+
+      # Every one of these runs even when one before it failed: one run shows everything there is to fix.
+      - if: env.OWN_TESTS == 'true' && !cancelled()
+        run: cargo fmt --all -- --check
+      - if: env.OWN_TESTS == 'true' && !cancelled()
         run: cargo clippy --locked -p extend-service --all-targets -- -D warnings
-      - if: '!cancelled()'
+      - name: Postgres and S3 for the server's own tests
+        if: env.OWN_TESTS == 'true' && !cancelled()
+        run: |
+          docker run -d --name tests-postgres -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
+            -p 127.0.0.1:5440:5432 postgres:18-alpine -c max_connections=300
+          docker run -d --name tests-s3 -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=extend-test \
+            -p 127.0.0.1:9095:9090 adobe/s3mock
+          timeout 90 sh -c 'until docker exec tests-postgres pg_isready -q -h 127.0.0.1 && curl -s -o /dev/null http://127.0.0.1:9095/; do sleep 1; done'
+          {
+            echo EXTEND_TEST_ADMIN_URL=postgres://extend:extend@127.0.0.1:5440/postgres
+            echo EXTEND_TEST_S3_ENDPOINT=http://127.0.0.1:9095
+            echo AWS_REGION=us-east-1
+            echo AWS_ACCESS_KEY_ID=test
+            echo AWS_SECRET_ACCESS_KEY=test
+          } >>"$GITHUB_ENV"
+      - if: env.OWN_TESTS == 'true' && !cancelled()
         run: cargo test --locked -p extend-service --lib
-      - if: '!cancelled()'
+      - if: env.OWN_TESTS == 'true' && !cancelled()
         run: cargo test --locked -p extend-service --test two_copies
       # What the change touched: starting, relaying, pairing, webhooks, limits, files, migrations.
-      - if: '!cancelled()'
+      - if: env.OWN_TESTS == 'true' && !cancelled()
         run: >-
           cargo test --locked -p extend-service --no-fail-fast
           --test accounts_webhook --test carried_online_freshness --test carried_reconnect_removal --test contracts
           --test core_gaps --test cross_app_stub --test devices_gaps --test e2e --test idempotency_concurrency
           --test migration --test multi_carbon --test request_concurrency --test waking
-      - if: '!cancelled()'
+
+      - name: The image
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
         run: |
           cargo build --locked -p extend-service --example pod_test
-          until [ -f image.done ]; do sleep 1; done
-          tail -30 image.log
-          exit "$(cat image.done)"
-      - if: '!cancelled()'
+          until [ -f "$RUNNER_TEMP/image.done" ]; do sleep 1; done
+          tail -30 "$RUNNER_TEMP/image.log"
+          exit "$(cat "$RUNNER_TEMP/image.done")"
+      - name: All backend tests against it
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
         run: TEST_BIN=target/debug/examples/pod_test bash deploy/pods/test.sh extend-pods-test
