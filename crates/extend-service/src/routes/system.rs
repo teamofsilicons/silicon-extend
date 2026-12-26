@@ -12,7 +12,7 @@ use extend_protocol::{API_VERSION_HEADER, ErrorCode, SUPPORTED_VERSIONS_HEADER};
 
 use super::ok;
 use crate::error::{AppError, AppResult};
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 use crate::versions::{Lifecycle, Registry, path_major};
 
 /// `/healthz` (and `/live`): the process runs. Asks nobody.
@@ -23,16 +23,22 @@ pub async fn live() -> StatusCode {
 /// `/readyz` (and `/ready`): this copy can take requests: its database answers, and it isn't
 /// stopping. Never asks Silicon Accounts: a problem there must not take every copy out.
 pub async fn ready(State(state): State<Shared>) -> Response {
-    if state.hub.phase() != crate::hub::Phase::Running {
-        return (StatusCode::SERVICE_UNAVAILABLE, "stopping").into_response();
+    match not_ready(&state).await {
+        None => StatusCode::NO_CONTENT.into_response(),
+        Some(why) => (StatusCode::SERVICE_UNAVAILABLE, why).into_response(),
     }
-    match sqlx::query("SELECT 1 FROM extend_global.schema_versions LIMIT 1")
+}
+
+/// Why this copy can't take requests; `None` when it can.
+pub async fn not_ready(state: &AppState) -> Option<String> {
+    if state.hub.phase() != crate::hub::Phase::Running {
+        return Some("stopping".into());
+    }
+    sqlx::query("SELECT 1 FROM extend_global.schema_versions LIMIT 1")
         .execute(&state.pool)
         .await
-    {
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, format!("database unavailable: {e}")).into_response(),
-    }
+        .err()
+        .map(|e| format!("database unavailable: {e}"))
 }
 
 pub async fn negotiate(Extension(versions): Extension<Arc<Registry>>, headers: HeaderMap) -> AppResult<Response> {

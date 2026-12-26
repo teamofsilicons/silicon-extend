@@ -1,8 +1,12 @@
-//! The other half of `deploy/pods/two-copies.sh`: stand-ins for Silicon Accounts and Briefcase,
-//! and a client and a device that check two running copies of the finished image.
+//! The other half of `deploy/pods/run.sh`: stand-ins for the services Extend calls, and a client
+//! and a device that check the finished image. `TEST` says which test runs: `calls` (every call of
+//! the API), `restart` (nothing is lost), `upgrade` (from 4.2.0, and back) or `two-copies`.
 //!
-//! Copies answer at `COPY1` and `COPY2`. To have a copy stopped, killed or started, it writes a line
-//! like `term 1` to `$CTL/ask`, which the script does and removes.
+//! Copies answer at `COPY1` and `COPY2`, the same one when only one runs. To have a copy stopped,
+//! killed or started, it writes a line like `term 1` to `$CTL/ask`, which the script does and removes.
+
+mod calls;
+mod keeps;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -51,6 +55,8 @@ struct StandIns {
     counted: Counted,
     /// Reserved uploads: name, size, sha256 as announced; and what arrived.
     files: Mutex<HashMap<Uuid, (String, u64, String, bool)>>,
+    /// Silicon Contacts: what was saved, by the account's uuid.
+    contacts: Mutex<std::collections::BTreeMap<String, Value>>,
 }
 
 fn stamp(t: time::OffsetDateTime) -> String {
@@ -59,8 +65,9 @@ fn stamp(t: time::OffsetDateTime) -> String {
 }
 
 fn account(a: &extend_service::accounts::local::LocalAccount) -> Value {
+    let custodian = a.custodian.as_ref().map(|uuid| json!({"uuid": uuid}));
     json!({"uuid": a.uuid, "id": a.id, "kind": if a.id.starts_with("si:") { "silicon" } else { "carbon" },
-           "display_name": a.id, "pfp_url": "", "status": "active"})
+           "display_name": a.id, "pfp_url": "", "status": "active", "custodian": custodian})
 }
 
 type Stand = State<Arc<StandIns>>;
@@ -89,6 +96,8 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
                 found(s.accounts.account(&LocalAccounts::uuid_for(&id)))
             }),
         )
+        .route("/v1/oauth/revoke", post(|| async { Json(json!({})) }))
+        .route("/v1/proofs/revoke", post(|| async { Json(json!({})) }))
         .route("/v1/proofs/user-verification", post(issue))
         .route("/v1/proofs/app-verification", post(issue))
         .route("/v1/proofs/refresh", post(refresh))
@@ -106,6 +115,19 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             "/.well-known/jwks.json",
             get(|State(s): Stand| async move { Json(serde_json::to_value(s.accounts.jwks_value()).unwrap_or_default()) }),
         )
+        .route("/v1/integrations/extend/me", get(organizations))
+        .route("/v1/me", get(|| async { Json(json!({})) }))
+        .route("/v1/contacts", get(contacts).post(save_contact))
+        .route(
+            "/v1/contacts/{uuid}",
+            get(|State(s): Stand, Path(uuid): Path<String>| async move {
+                match s.contacts.lock().unwrap().get(&uuid) {
+                    Some(c) => Json(c.clone()).into_response(),
+                    None => axum::http::StatusCode::NOT_FOUND.into_response(),
+                }
+            }),
+        )
+        .route("/v1/photos/{id}", get(|| async { &b"\x89PNG\r\n\x1a\nphoto"[..] }))
         .route(
             "/v1/tings",
             post(|State(s): Stand| async move {
@@ -182,6 +204,51 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             post(|| async { Json(json!({"invitation_id": "inv_1"})) }),
         )
         .with_state(s)
+}
+
+/// Alice manages the organization "studio"; nobody else is in one.
+async fn organizations(State(s): Stand, headers: axum::http::HeaderMap) -> Response {
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let who = s
+        .accounts
+        .introspect(token)
+        .await
+        .ok()
+        .filter(|i| i.active)
+        .and_then(|i| i.sub);
+    let Some(uuid) = who else {
+        return axum::http::StatusCode::UNAUTHORIZED.into_response();
+    };
+    let manages = uuid == LocalAccounts::uuid_for("c:alice");
+    let (orgs, targets) = if manages {
+        (
+            json!([{"org_id": "studio", "name": "Studio", "capabilities": {"owner": true, "admin": true}}]),
+            json!([{"org_id": "studio", "id": "studio/design", "type": "team", "name": "Design"}]),
+        )
+    } else {
+        (json!([]), json!([]))
+    };
+    Json(json!({"account_uuid": uuid, "organizations": orgs, "groups": [], "share_targets": targets})).into_response()
+}
+
+async fn contacts(State(s): Stand) -> Json<Value> {
+    let all: Vec<Value> = s.contacts.lock().unwrap().values().cloned().collect();
+    Json(json!({"total": all.len(), "items": all}))
+}
+
+async fn save_contact(State(s): Stand, Json(b): Json<Value>) -> Response {
+    let uuid = b["id"].as_str().unwrap_or("").to_owned();
+    let Some(a) = s.accounts.account(&uuid) else {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    };
+    let contact =
+        json!({"account": account(&a), "name": b["name"], "trust": b["trust"], "blocked": false, "photo_id": null});
+    s.contacts.lock().unwrap().insert(uuid, contact.clone());
+    Json(contact).into_response()
 }
 
 fn found(a: Option<extend_service::accounts::local::LocalAccount>) -> Response {
@@ -294,11 +361,32 @@ impl Test {
     async fn ready(&self, copy: usize) -> bool {
         let r = self
             .http
-            .get(format!("{}/readyz", self.copies[copy]))
+            // The name 4.2.0 knows too.
+            .get(format!("{}/ready", self.copies[copy]))
             .timeout(Duration::from_secs(2))
             .send()
             .await;
         r.is_ok_and(|r| r.status().is_success())
+    }
+
+    /// An event from Silicon Accounts about `who`, signed with `secret`; the answer's status.
+    async fn webhook(&self, copy: usize, secret: &str, who: &str) -> anyhow::Result<u16> {
+        let body = json!({"event_id": Uuid::now_v7(), "type": "membership.access_removed", "occurred_at": stamp(time::OffsetDateTime::now_utc()),
+            "app_id": "extend", "data": {"uuid": LocalAccounts::uuid_for(who), "id": who}}).to_string();
+        let ts = time::OffsetDateTime::now_utc().unix_timestamp();
+        let sent = self
+            .http
+            .post(format!("{}/webhooks/accounts", self.copies[copy]))
+            .header("content-type", "application/json")
+            .header("x-accounts-timestamp", ts.to_string())
+            .header(
+                "x-accounts-signature",
+                silicon_accounts_client::sign_webhook(secret, ts, body.as_bytes()),
+            )
+            .body(body)
+            .send()
+            .await?;
+        Ok(sent.status().as_u16())
     }
 
     async fn until_ready(&self, copy: usize) -> anyhow::Result<()> {
@@ -342,6 +430,12 @@ struct Balancer {
 }
 
 impl Balancer {
+    fn both() -> Self {
+        Self {
+            ready: Arc::new([AtomicBool::new(true), AtomicBool::new(true)]),
+            turn: Arc::default(),
+        }
+    }
     fn pick(&self) -> usize {
         for _ in 0..2 {
             let i = self.turn.fetch_add(1, Ordering::Relaxed) % 2;
@@ -374,12 +468,43 @@ struct Device {
     /// The copy it connects to; `None`: whichever the balancer picks.
     wanted: Mutex<Option<usize>>,
     reconnect: AtomicBool,
+    /// Switched off: it stays away once its connection ended.
+    away: AtomicBool,
+    setup: Mutex<Value>,
+}
+
+impl Device {
+    fn new(wanted: Option<usize>) -> Arc<Self> {
+        Arc::new(Self {
+            ran: Mutex::default(),
+            running: AtomicUsize::new(0),
+            most: AtomicUsize::new(0),
+            on: Mutex::default(),
+            closed: Mutex::default(),
+            bad: Mutex::default(),
+            connections: AtomicUsize::new(0),
+            wanted: Mutex::new(wanted),
+            reconnect: AtomicBool::new(false),
+            away: AtomicBool::new(false),
+            setup: Mutex::new(json!({"state": "complete", "steps": []})),
+        })
+    }
+
+    async fn connected(&self) -> anyhow::Result<()> {
+        eventually("the device connects", Duration::from_secs(20), async || {
+            self.on.lock().unwrap().is_some()
+        })
+        .await
+    }
 }
 
 async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: String, http: reqwest::Client) {
     let (out, mut outbox) = mpsc::unbounded_channel::<Value>();
     let auth = format!("Extend-Device {credential}");
     loop {
+        while d.away.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         let copy = d.wanted.lock().unwrap().unwrap_or_else(|| lb.pick());
         let url = format!("{}/api/v1/device/connect", copies[copy].replacen("http", "ws", 1));
         let mut req = url.into_client_request().expect("a url");
@@ -389,7 +514,7 @@ async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: S
             d.connections.fetch_add(1, Ordering::SeqCst);
             let os = extend_protocol::DeviceOs::Macos;
             let hello = json!({"type": "hello", "app_version": "1.2.0", "os": "macos", "os_version": "15", "model": "Test",
-                "capabilities": os.full_capabilities(), "missing": [], "setup": {"state": "complete", "steps": []}, "features": ["setup_retry"]});
+                "capabilities": os.full_capabilities(), "missing": [], "setup": *d.setup.lock().unwrap(), "features": ["setup_retry"]});
             let _ = ws.send(Message::Text(hello.to_string().into())).await;
             loop {
                 tokio::select! {
@@ -511,8 +636,16 @@ async fn main() -> anyhow::Result<()> {
         accounts: LocalAccounts::new(ISSUER, "extend"),
         counted: Counted::default(),
         files: Mutex::default(),
+        contacts: Mutex::default(),
     });
-    for (who, custodian) in [("c:alice", None), ("c:bob", None), ("si:chef", Some("c:alice"))] {
+    for (who, custodian) in [
+        ("c:alice", None),
+        ("c:bob", None),
+        ("c:dave", None),
+        ("si:chef", Some("c:alice")),
+        ("si:sous", Some("c:alice")),
+        ("si:stray", Some("c:bob")),
+    ] {
         s.accounts.ensure(who, custodian).map_err(|e| anyhow::anyhow!("{e}"))?;
     }
     let listener = tokio::net::TcpListener::bind(var("STAND_INS")?).await?;
@@ -525,6 +658,18 @@ async fn main() -> anyhow::Result<()> {
         db: sqlx::PgPool::connect(&var("EXTEND_DATABASE_URL")?).await?,
         ctl: var("CTL")?.into(),
     });
+    match var("TEST")?.as_str() {
+        "calls" => calls::run(&t).await,
+        "restart" => keeps::restart(&t).await,
+        "upgrade" => keeps::upgrade(&t).await,
+        "two-copies" => two_copies(t).await,
+        other => anyhow::bail!("there is no test {other:?}"),
+    }
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     // The copies ask the stand-ins for the signing keys when they start.
     t.ask("start 1").await?;
     t.ask("start 2").await?;
@@ -538,10 +683,7 @@ async fn main() -> anyhow::Result<()> {
     }
     tokio::time::sleep(Duration::from_secs(15)).await;
     t.ask("idle 1").await?;
-    let lb = Balancer {
-        ready: Arc::new([AtomicBool::new(true), AtomicBool::new(true)]),
-        turn: Arc::default(),
-    };
+    let lb = Balancer::both();
     let (alice, bob, chef) = (t.token("c:alice")?, t.token("c:bob")?, t.token("si:chef")?);
 
     // 1. What one copy saves, the other reads at once.
@@ -583,22 +725,8 @@ async fn main() -> anyhow::Result<()> {
         ensure!(st == 200, "{st} {me}");
     }
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    let body = json!({"event_id": Uuid::now_v7(), "type": "membership.access_removed", "occurred_at": stamp(time::OffsetDateTime::now_utc()),
-        "app_id": "extend", "data": {"uuid": LocalAccounts::uuid_for("c:bob"), "id": "c:bob"}}).to_string();
-    let ts = time::OffsetDateTime::now_utc().unix_timestamp();
-    let sent = t
-        .http
-        .post(format!("{}/webhooks/accounts", t.copies[0]))
-        .header("content-type", "application/json")
-        .header("x-accounts-timestamp", ts.to_string())
-        .header(
-            "x-accounts-signature",
-            silicon_accounts_client::sign_webhook(WEBHOOK_SECRET, ts, body.as_bytes()),
-        )
-        .body(body)
-        .send()
-        .await?;
-    ensure!(sent.status().as_u16() == 204, "the webhook: {}", sent.status());
+    let told = t.webhook(0, WEBHOOK_SECRET, "c:bob").await?;
+    ensure!(told == 204, "the webhook: {told}");
     let (st, _) = t.api(1, "GET", "/api/v2/me", &bob, None).await?;
     ensure!(
         st == 401,
@@ -607,17 +735,7 @@ async fn main() -> anyhow::Result<()> {
     passed("1b: a sign-out told to copy 1 counts at copy 2 at once");
 
     // 2. A message for a connection on copy 1 arrives when copy 2 sends it.
-    let d = Arc::new(Device {
-        ran: Mutex::default(),
-        running: AtomicUsize::new(0),
-        most: AtomicUsize::new(0),
-        on: Mutex::default(),
-        closed: Mutex::default(),
-        bad: Mutex::default(),
-        connections: AtomicUsize::new(0),
-        wanted: Mutex::new(Some(0)),
-        reconnect: AtomicBool::new(false),
-    });
+    let d = Device::new(Some(0));
     tokio::spawn(device(
         d.clone(),
         t.copies.clone(),

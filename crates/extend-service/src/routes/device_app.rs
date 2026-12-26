@@ -31,9 +31,14 @@ use crate::hub::{AttachedState, Out, Phase};
 use crate::state::{AppState, DeviceAuth, Shared};
 
 async fn this_device(state: &AppState, auth: &DeviceAuth) -> AppResult<DeviceRow> {
-    domain::load_device(state, &auth.world, &auth.device_id)
-        .await?
-        .ok_or_else(|| AppError::new(ErrorCode::Unauthorized, "This device is no longer paired."))
+    if let Some(d) = domain::load_device(state, &auth.world, &auth.device_id).await? {
+        return Ok(d);
+    }
+    crate::state::data_is_there(state).await?;
+    Err(AppError::new(
+        ErrorCode::Unauthorized,
+        "This device is no longer paired.",
+    ))
 }
 
 /// The Carbon who owns a pair, as the actor of what the device itself does on that pair.
@@ -658,6 +663,8 @@ async fn handle(
             }
             let d = match domain::load_device(state, world, device_id).await {
                 Ok(Some(d)) => d,
+                // Without any device in the database it is the data that is missing, not the pairing.
+                Ok(None) if crate::state::data_is_there(state).await.is_err() => return Err(RECONNECT),
                 Ok(None) => return Err(close::UNAUTHORIZED),
                 // Not knowing is not "unpaired": the app connects again.
                 Err(e) => {

@@ -34,7 +34,7 @@ env:
   EXTEND_DEPRECATED_API_VERSIONS: API versions on their way out
   EXTEND_DATABASE_CONNECTIONS: Most database connections of one copy
   EXTEND_THREADS: Worker threads of one copy
-  EXTEND_STOP_LIMIT_S: How long a stopping copy waits for commands that still run
+  EXTEND_STOP_LIMIT_S: How long a stopping copy waits for commands that still run. The image sets it to 25, for one copy
   EXTEND_LOG: What is logged
 secrets:
   - EXTEND_DATABASE_URL
@@ -74,10 +74,11 @@ practice_stand_ins:
   - EXTEND_POSTMARK_SERVER_TOKEN
 calls: [accounts, organizations, contacts, briefcase, ting]
 size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi, tmp: 16Mi }
-scale: { min: 1, max: 6, cpu_percent: 70 }
+scale: { min: 1, max: 1, cpu_percent: 70 }
+update: stop_first              # one copy until the two copies test has passed: deploy/pods/README.md says what is missing
 live_connections: true
 jobs: []
 data_today: rds
 max_request_mb: 1024            # a file a device sends
 max_request_seconds: 330        # a command runs up to 300 s; before it, it may wait for the one ahead of it
-stop_seconds: 330
+stop_seconds: 30                # with one copy; the image sets EXTEND_STOP_LIMIT_S to 25. With two: 330 for both

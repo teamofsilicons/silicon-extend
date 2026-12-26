@@ -28,7 +28,7 @@ mod webhook;
 
 use std::sync::Arc;
 
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -167,7 +167,8 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         ))
         // The largest body besides a device's file, which is counted as it passes through: a
         // command with 8 MiB of attachments in base64.
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES));
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), keep_pairings));
 
     let app = Router::new()
         .route(
@@ -217,6 +218,33 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 .max_age(std::time::Duration::from_secs(600)),
         )
         .with_state(state)
+}
+
+/// Installed apps forget their pairing for good after one 401, 403 or 404 to a device call. A copy
+/// that isn't ready (`/readyz`: stopping, or without its database) can't know, so it never gives one.
+async fn keep_pairings(State(state): State<Shared>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let device =
+        path == "/api/v1/device" || path.starts_with("/api/v1/device/") || path.starts_with("/api/v1/enrollments/");
+    let answer = next.run(req).await;
+    if !device || !matches!(answer.status().as_u16(), 401 | 403 | 404) {
+        return answer;
+    }
+    match system::not_ready(&state).await {
+        None => answer,
+        Some(why) => {
+            tracing::warn!(
+                why,
+                status = answer.status().as_u16(),
+                "a device was not told this: this copy isn't ready"
+            );
+            AppError::new(
+                ErrorCode::ServiceUnavailable,
+                "This copy of Extend can't answer right now. Try again in a moment; the device stays paired.",
+            )
+            .into_response()
+        }
+    }
 }
 
 /// Every `/api/v1` route that isn't the device wire: it belonged to the Silicon IAM sign-in, which

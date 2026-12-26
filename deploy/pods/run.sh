@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
-# The two copies test: the finished image, twice, with a read-only disk, on one Postgres and one S3.
+# One backend test against the finished image: with a read-only disk, on its own Postgres and S3.
 #
-#   deploy/pods/two-copies.sh IMAGE
+#   deploy/pods/run.sh IMAGE TEST
+#
+# TEST is one of
+#   calls        every call of the API, in four cases: as meant, signed out, as somebody else, with wrong input
+#   restart      the only copy is stopped, and killed, in the middle of work: nothing is lost
+#   upgrade      a database made by 4.2.0: migrate, start, and back to 4.2.0
+#   two-copies   two copies at once
 #
 # TEST_BIN  the built `pod_test` example, for this machine's own Linux. Unset: it is built in a container.
+# OLD_BIN   the 4.2.0 server, built the same way (for upgrade). Unset: its image is built from the repository's history.
 # Everything it starts is called extend-pods-<number>-…, and is removed at the end, also after a failure.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 run=extend-pods-$$
-image=${1:?Which image? Usage: deploy/pods/two-copies.sh IMAGE}
+image=${1:?Which image? Usage: deploy/pods/run.sh IMAGE TEST}
+test=${2:?Which test? calls, restart, upgrade or two-copies}
+echo "=== $test"
 ctl=$(mktemp -d "${TMPDIR:-/tmp}/$run.XXXX")
 chmod 777 "$ctl"
 
@@ -17,8 +26,9 @@ clean() {
   local code=$?
   if [ "$code" != 0 ]; then
     for c in 1 2; do
+      docker inspect "$run-copy$c" >/dev/null 2>&1 || continue
       echo "--- the last lines of copy $c"
-      docker logs --tail 40 "$run-copy$c" 2>&1 || true
+      docker logs --tail 60 "$run-copy$c" 2>&1 || true
     done
   fi
   docker ps -aq --filter "name=^$run-" | xargs docker rm -f -v >/dev/null 2>&1 || true
@@ -43,7 +53,8 @@ openssl x509 -req -in "$ctl/tls/server.csr" -CA "$ctl/tls/rds.pem" -CAkey "$ctl/
 chmod 644 "$ctl"/tls/*
 
 # One network for all of them: the stand-ins answer on 127.0.0.1, the only place production allows without HTTPS.
-docker run -d --name "$run-postgres" -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
+# Nothing here reaches Postmark, not even with a wrong token.
+docker run -d --name "$run-postgres" --add-host api.postmarkapp.com:127.0.0.1 -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend -e POSTGRES_DB=extend \
   -v "$ctl/tls:/tls:ro" --entrypoint sh "${POSTGRES_IMAGE:-postgres:18-alpine}" -c '
     install -o postgres -g postgres -m 600 /tls/server.key /etc/server.key
     install -o postgres -g postgres -m 644 /tls/server.pem /etc/server.pem
@@ -68,35 +79,74 @@ settings=(
   -e SILICON_ACCOUNTS_BACKEND_URL=http://127.0.0.1:7000
   -e SILICON_BRIEFCASE_BACKEND_URL=http://127.0.0.1:7000
   -e SILICON_BRIEFCASE_URL=http://127.0.0.1:7000
+  -e SILICON_CONTACTS_BACKEND_URL=http://127.0.0.1:7000
+  -e SILICON_ORGANIZATIONS_BACKEND_URL=http://127.0.0.1:7000
   -e EXTEND_UPLOADS_BUCKET=extend-uploads -e EXTEND_S3_ENDPOINT=http://127.0.0.1:9090
   -e AWS_REGION=us-east-1 -e AWS_ACCESS_KEY_ID=test -e AWS_SECRET_ACCESS_KEY=test
 )
 # As a pod is run: nothing writable but a small /tmp, no rights, little memory.
 box=(--read-only --tmpfs /tmp:size=16m --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1)
 
-if docker run --rm --name "$run-wrong" "${net[@]}" "${box[@]}" -v "$ctl/tls/other.pem:/other.pem:ro" "${settings[@]}" \
-  -e "EXTEND_DATABASE_URL=postgres://extend:extend@localhost:5432/extend?sslmode=verify-full&sslrootcert=/other.pem" \
-  "$image" migrate >"$ctl/wrong" 2>&1; then
-  echo "it connected to a database with the wrong certificate"
-  exit 1
-fi
-grep -qi certificate "$ctl/wrong" || { cat "$ctl/wrong"; exit 1; }
-docker run --rm --name "$run-migrate" "${net[@]}" "${box[@]}" "${settings[@]}" "$image" migrate
-echo "PASS 0: it connects to the database with verify-full and Amazon's way of naming the certificate, and refuses a wrong one"
+serves() { # NAME MORE…: the image in its box, until it ends by itself; what it said is in $ctl/said
+  local name=$1
+  shift
+  timeout 60 docker run --rm --name "$run-$name" "${net[@]}" "${box[@]}" "${settings[@]}" "$@" >"$ctl/said" 2>&1
+}
+migrate() { serves migrate "$image" migrate || { cat "$ctl/said"; exit 1; }; }
 
+if [ "$test" = calls ]; then
+  if serves wrong -v "$ctl/tls/other.pem:/other.pem:ro" \
+    -e "EXTEND_DATABASE_URL=postgres://extend:extend@localhost:5432/extend?sslmode=verify-full&sslrootcert=/other.pem" "$image" migrate; then
+    echo "it connected to a database with the wrong certificate"
+    exit 1
+  fi
+  grep -qi certificate "$ctl/said" || { cat "$ctl/said"; exit 1; }
+  if serves early "$image" serve; then echo "it served a database that was not migrated"; exit 1; fi
+  grep -q 'extend-service migrate' "$ctl/said" || { cat "$ctl/said"; exit 1; }
+  echo "PASS on a database without migrate it doesn't start, and says why"
+  migrate
+  echo "PASS migrate on an empty database, connected as Amazon's databases want it; a wrong certificate is refused"
+elif [ "$test" != upgrade ]; then
+  migrate
+fi
+
+# With one copy the next one starts after it ended, so it stops within 25 s (deploy/pod.yaml).
+if [ "$test" = two-copies ]; then stop_limit=330; else stop_limit=25; fi
 copy() { # NUMBER [MORE SETTINGS]: a new container every time, so nothing is kept
   local number=$1
   shift
   docker rm -f -v "$run-copy$number" >/dev/null 2>&1 || true
   docker run -d --name "$run-copy$number" "${net[@]}" "${box[@]}" "${settings[@]}" "$@" \
-    -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
+    -e "EXTEND_STOP_LIMIT_S=$stop_limit" -e "EXTEND_BIND=127.0.0.1:808$number" "$image" serve >/dev/null
 }
+# The server that ran before, under the names its settings had. It brings its own tables.
+old() {
+  local number=$1
+  docker rm -f -v "$run-copy$number" >/dev/null 2>&1 || true
+  local program=("${OLD_IMAGE:-}")
+  if [ -n "${OLD_BIN:-}" ]; then
+    program=(-v "$(realpath "$OLD_BIN"):/old:ro" -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+      --entrypoint /old ubuntu:24.04)
+  fi
+  docker run -d --name "$run-copy$number" "${net[@]}" "${settings[@]}" \
+    -e EXTEND_ENVIRONMENT=production -e "EXTEND_BIND=127.0.0.1:808$number" -e EXTEND_LOG_FORMAT=json -e EXTEND_DATA_DIR=/tmp/data \
+    -e EXTEND_PUBLIC_URL=https://backend.extend.teamofsilicons.com -e ACCOUNTS_URL=https://accounts.example.org -e ACCOUNTS_API_URL=http://127.0.0.1:7000 \
+    -e EXTEND_BRIEFCASE_URL=http://127.0.0.1:7000 -e EXTEND_BRIEFCASE_WEB_URL=http://127.0.0.1:7000 \
+    -e EXTEND_CONTACTS_URL=http://127.0.0.1:7000 -e EXTEND_ORGANIZATIONS_URL=http://127.0.0.1:7000 \
+    "${program[@]}" serve >/dev/null
+}
+if [ "$test" = upgrade ] && [ -z "${OLD_BIN:-}" ]; then
+  OLD_IMAGE=extend-pods-before
+  git archive 5a67f49 | docker build -q -t "$OLD_IMAGE" - >/dev/null
+fi
 # What deploy/pod.yaml calls practice_stand_ins, in the form deploy/pods/README.md gives. Tings are on here, as the worst case.
 practice=(-e EXTEND_APP_SECRET=sa_app_practice -e EXTEND_DELEGATION_ENCRYPTION_KEY=UFJBQ1RJQ0VQUkFDVElDRVBSQUNUSUNFUFJBQ1RJQ0U
   -e EXTEND_ACCOUNTS_WEBHOOK_SECRET=whsec_practice -e EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET=whsec_practice
   -e EXTEND_POSTMARK_SERVER_TOKEN=practice -e EXTEND_TING_MODE=ting -e SILICON_TING_BACKEND_URL=http://127.0.0.1:7000)
 
-test_env=(-e COPY1=http://127.0.0.1:8081 -e COPY2=http://127.0.0.1:8082 -e STAND_INS=127.0.0.1:7000 -e CTL=/ctl
+second=8081
+if [ "$test" = two-copies ]; then second=8082; fi
+test_env=(-e "TEST=$test" -e COPY1=http://127.0.0.1:8081 -e "COPY2=http://127.0.0.1:$second" -e STAND_INS=127.0.0.1:7000 -e CTL=/ctl
   -e EXTEND_DATABASE_URL=postgres://extend:extend@127.0.0.1:5432/extend)
 if [ -n "${TEST_BIN:-}" ]; then
   docker run -d --name "$run-test" "${net[@]}" -v "$ctl:/ctl" -v "$(realpath "$TEST_BIN"):/pod_test:ro" \
@@ -114,6 +164,9 @@ while [ "$(docker inspect -f '{{.State.Running}}' "$run-test")" = true ]; do
     read -r what number <"$ctl/ask"
     case "$what" in
       start) copy "$number" ;;
+      old) old "$number" ;;
+      migrate) migrate ;;
+      dead) docker wait "$run-copy$number" >/dev/null ;;
       practice) copy "$number" "${practice[@]}" ;;
       idle) docker stats --no-stream --format '     a copy with nothing to do: {{.MemUsage}}, {{.CPUPerc}} CPU' "$run-copy$number" ;;
       peak)
@@ -135,5 +188,6 @@ wait
 code=$(docker inspect -f '{{.State.ExitCode}}' "$run-test")
 [ "$code" = 0 ] || exit "$code"
 
-if docker logs "$run-copy1" 2>&1 | head -1 | grep -q '^{'; then echo "PASS logs are JSON"; else exit 1; fi
-echo "two copies: all passed"
+docker logs "$run-copy1" >"$ctl/said" 2>&1
+if head -1 "$ctl/said" | grep -q '^{'; then echo "PASS logs are JSON"; else echo "the logs are not JSON"; exit 1; fi
+echo "$test: all passed"

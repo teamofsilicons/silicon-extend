@@ -9,8 +9,10 @@ FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=build /out/server /server
 COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt /usr/share/doc/silicon-extend/
 # Production unless someone explicitly asks otherwise: it refuses the local stand-ins and needs its secrets.
+# It stops within 25 s because it runs as one copy, and the next one waits for it (deploy/pods/README.md).
 ENV EXTEND_ENVIRONMENT=production \
     EXTEND_BIND=0.0.0.0:8080 \
-    EXTEND_LOG_FORMAT=json
+    EXTEND_LOG_FORMAT=json \
+    EXTEND_STOP_LIMIT_S=25
 EXPOSE 8080
 ENTRYPOINT ["/server"]

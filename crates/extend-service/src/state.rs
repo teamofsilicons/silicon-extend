@@ -264,7 +264,29 @@ impl FromRequestParts<Shared> for DeviceAuth {
     }
 }
 
-/// Finds the pair a device credential belongs to.
+/// Asked before a device is told that it isn't paired. Installed apps then forget their pairing for
+/// good, and a device that has a key was paired here: with no device at all in the database, removed
+/// ones included, it is the data that is missing, not the pairing.
+pub async fn data_is_there(state: &AppState) -> AppResult<()> {
+    let any: bool = sqlx::query_scalar(sql!(
+        "SELECT EXISTS (SELECT 1 FROM {})",
+        World::production().t("devices")
+    ))
+    .fetch_one(&state.pool)
+    .await?;
+    if any {
+        return Ok(());
+    }
+    tracing::error!("a paired device asks, and the database has no device at all: its data is missing");
+    Err(AppError::new(
+        ErrorCode::ServiceUnavailable,
+        "Extend can't check this device's pairing right now: its data isn't there yet. The device stays paired.",
+    )
+    .hint("Nothing to do: the Extend app connects again by itself."))
+}
+
+/// Finds the pair a device credential belongs to; `None` when it isn't paired. When that can't be
+/// known (see [`data_is_there`]), it is an error.
 pub async fn device_by_credential(state: &AppState, cred: &str) -> AppResult<Option<String>> {
     let digest = ids::secret_digest(cred);
     let world = World::production();
@@ -277,6 +299,7 @@ pub async fn device_by_credential(state: &AppState, cred: &str) -> AppResult<Opt
     .fetch_optional(&state.pool)
     .await?;
     let Some((id, current)) = found else {
+        data_is_there(state).await?;
         return Ok(None);
     };
     if !current {
