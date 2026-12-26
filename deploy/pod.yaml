@@ -1,6 +1,7 @@
 name: extend
 group: app
 host: backend.extend.teamofsilicons.com
+also_hosts: [api.extend.teamofsilicons.com]   # app 1.2.0 and the CLI 4.x call this name
 serve: ["/server", "serve"]
 migrate: ["/server", "migrate"]
 port: 8080

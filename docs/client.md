@@ -36,6 +36,8 @@ let tokens = sign_in.wait_for_device(&code, |progress| eprintln!("{progress:?}")
 let account = tokens.account.as_ref().unwrap();        // uuid (key on it), id, kind, custodian
 ```
 
+With `silicon-extend-client` 4.1.1 or older, sign in at `https://accounts.teamofsilicons.com` instead.
+
 - `wait_for_device` polls every `interval` seconds, adds 5 after each `slow_down`, retries network
   failures, and stops when the code is approved, denied (`device_denied`) or expired after 10 minutes
   (`device_expired`).
