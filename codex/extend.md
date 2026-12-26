@@ -1,4 +1,4 @@
-Next: push the session-lifecycle and old-shutdown fixes, then read the complete pod summaries.
+Next: push the snapshot fix for file metadata, then read the fresh restart, API, migrate and upgrade summaries.
 
 # Extend pod work
 
@@ -24,3 +24,4 @@ Next: push the session-lifecycle and old-shutdown fixes, then read the complete 
 - Run `51919717959` confirmed the session row persisted while its lifecycle changed during the restart rounds. Session-only moving fields now include state, end metadata, command timestamps, command count, and takeover data.
 - The same run confirmed the old 4.2.0 binary was the `dead 1` hang. Its server listens for Ctrl-C, so the harness now sends SIGINT only to that old copy and keeps SIGTERM for current images. Current-copy markers are cleared on every start.
 - Saket's Mac was unreachable for the follow-up compile check. GitHub remains the build proof.
+- Run `51922573705` proved the file survived restart with the same id, command, timestamp and size. Its only difference was `name`: the snapshot held the device name `Mac 45`, while the restarted API correctly returned `shot.png`. The server records the device-produced filename before returning the command result. The test's recursive device-name update had overwritten file metadata because files also carry `device_id`; it now skips objects with `file_id` and has a regression check. No shutdown or durability change was made.

@@ -638,11 +638,11 @@ pub async fn practice_copy(t: &Arc<Test>) -> anyhow::Result<()> {
     super::practice(t, &saved.device).await
 }
 
-/// The device's name changed: wherever it is shown.
+/// The device's name changed: wherever a device is shown, but not a file's own name.
 fn rename(v: &mut Value, device: &str, name: &str) {
     match v {
         Value::Object(o) => {
-            if o.get("device_id").is_some_and(|d| d == device) {
+            if o.get("file_id").is_none() && o.get("device_id").is_some_and(|d| d == device) {
                 for key in ["name", "device_name"] {
                     if let Some(n) = o.get_mut(key) {
                         *n = json!(name);
@@ -655,6 +655,24 @@ fn rename(v: &mut Value, device: &str, name: &str) {
         }
         Value::Array(a) => a.iter_mut().for_each(|v| rename(v, device, name)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renaming_a_device_does_not_change_file_metadata() {
+        let mut value = serde_json::json!({
+            "items": [
+                {"device_id": "d", "name": "old"},
+                {"device_id": "d", "file_id": "f", "name": "shot.png"}
+            ]
+        });
+        rename(&mut value, "d", "new");
+        assert_eq!(value["items"][0]["name"], "new");
+        assert_eq!(value["items"][1]["name"], "shot.png");
     }
 }
 
