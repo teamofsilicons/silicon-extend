@@ -440,7 +440,8 @@ impl Notifier for TingNotifier {
 /// recipient, or as unreachable.
 #[derive(Default)]
 pub struct LocalNotifier {
-    /// Every Ting accepted: `{"type", "for", "key", "data"}`.
+    /// Every first Ting accepted: `{"type", "for", "key", "data"}`. Keys are
+    /// idempotent like the real Ting service, so a concurrent retry does not add a notification.
     pub sent: tokio::sync::Mutex<Vec<Value>>,
     /// Recipients enrolled (uuids), once each.
     pub registered: tokio::sync::Mutex<Vec<String>>,
@@ -516,8 +517,15 @@ impl Notifier for LocalNotifier {
                 body,
             ));
         }
+        let mut sent = self.sent.lock().await;
+        if body
+            .get("key")
+            .is_some_and(|key| sent.iter().any(|old| old.get("key") == Some(key)))
+        {
+            return Ok(());
+        }
         tracing::info!(to = recipient, ty, "local Ting: sent");
-        self.sent.lock().await.push(json!({
+        sent.push(json!({
             "type": ty,
             "for": recipient,
             "key": body.get("key"),
@@ -565,6 +573,21 @@ impl Notifier for LocalNotifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn local_notifier_accepts_one_notification_per_key() {
+        let notifier = LocalNotifier::default();
+        let body = json!({
+            "type": "extend.deviceWakeRequested",
+            "for": "carbon-uuid",
+            "key": "wake:test:1",
+            "data": {}
+        });
+        let (first, second) = tokio::join!(notifier.send_frozen(&body), notifier.send_frozen(&body));
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(notifier.sent.lock().await.len(), 1);
+    }
 
     #[test]
     fn refusals_say_what_why_and_what_to_do() {
