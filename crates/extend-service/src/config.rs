@@ -120,6 +120,9 @@ pub struct Tuning {
     /// The timed work looks this often even when nothing is known to be due. Not a setting: tests
     /// that change the database behind the server's back shorten it.
     pub look_every: std::time::Duration,
+    /// How often Silicon Accounts is asked which accounts are gone, in case its event never arrived
+    /// (`crate::lifecycle::catch_up`). Not a setting: tests shorten it.
+    pub ask_accounts_every: std::time::Duration,
 }
 
 impl Default for Tuning {
@@ -131,6 +134,7 @@ impl Default for Tuning {
             uploads_bucket: None,
             s3_endpoint: None,
             look_every: std::time::Duration::from_secs(30),
+            ask_accounts_every: std::time::Duration::from_secs(3600),
         }
     }
 }
@@ -466,6 +470,7 @@ impl Config {
                 .map(|v| checked_url("EXTEND_S3_ENDPOINT", &v))
                 .transpose()?,
             look_every: Tuning::default().look_every,
+            ask_accounts_every: Tuning::default().ask_accounts_every,
         };
         if production && tuning.uploads_bucket.is_none() && var("EXTEND_DATA_DIR").is_none() {
             bail!(

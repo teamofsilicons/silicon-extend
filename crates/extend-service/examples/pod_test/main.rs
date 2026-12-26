@@ -104,6 +104,10 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
                 found(s.accounts.account(&LocalAccounts::uuid_for(&id)))
             }),
         )
+        .route(
+            "/v1/apps/extend/users",
+            get(|| async { Json(json!({"items": [], "next_cursor": null})) }),
+        )
         .route("/v1/oauth/revoke", post(|| async { Json(json!({})) }))
         .route("/v1/proofs/revoke", post(|| async { Json(json!({})) }))
         .route("/v1/proofs/user-verification", post(issue))

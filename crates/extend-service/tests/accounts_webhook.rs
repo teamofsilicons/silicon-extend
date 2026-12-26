@@ -350,6 +350,99 @@ async fn removing_extends_access_ends_what_a_carbon_runs_and_keeps_their_devices
     assert_eq!(access["data"]["items"][0]["silicon_id"], "si:sous", "{access}");
 }
 
+/// A server that asks Silicon Accounts every 2 s which accounts are gone, instead of every hour.
+async fn start_asking_often() -> Env {
+    start_with(extend_service::config::Tuning {
+        ask_accounts_every: std::time::Duration::from_secs(2),
+        ..Default::default()
+    })
+    .await
+}
+
+async fn removed_reason(env: &Env, device: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT removed_reason FROM extend.devices WHERE device_id = $1")
+        .bind(device)
+        .fetch_one(&env.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_deletion_whose_event_never_arrived_ends_the_pairs_within_the_hour() {
+    let env = start_asking_often().await;
+    let alice = login(&env, "c:alice").await;
+    let bob = login(&env, "c:bob").await;
+    let chef = login(&env, "si:chef").await;
+    let (hers, cred) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:chef"]).await;
+    let app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
+    let (his, cred) = pair(&env, &bob, DeviceOs::Android, "Tab", &[]).await;
+    let other = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
+    let (s, sess) = session(&env, &chef, &hers).await;
+    assert_eq!(s, 201, "{sess}");
+
+    // Accounts doesn't answer: nobody is disconnected.
+    let accounts = env.accounts();
+    accounts.silent.store(true, std::sync::atomic::Ordering::Relaxed);
+    accounts.update(&uuid("c:alice"), |a| a.status = "deleted".into());
+    // A look at her profile says so already. That alone ends nothing.
+    sqlx::query("UPDATE extend.accounts SET status = 'deleted' WHERE uuid = $1")
+        .bind(uuid("c:alice"))
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_eq!(removed_reason(&env, &hers).await, None);
+    assert!(app.of("unpaired").is_empty());
+
+    // It answers again: her pair ends as with the event, and nobody else's.
+    accounts.silent.store(false, std::sync::atomic::Ordering::Relaxed);
+    app.wait("unpaired", |_| true).await;
+    eventually("her account is gone", || async {
+        cached(&env, "c:alice").await == (String::new(), None)
+    })
+    .await;
+    assert_eq!(removed_reason(&env, &hers).await.as_deref(), Some("device_removed"));
+    let (_, sessions) = api(&env, "GET", "/api/v2/sessions", &chef, None).await;
+    let item = sessions["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session_id"] == sess["data"]["session_id"])
+        .unwrap();
+    assert_eq!(item["state"], "ended", "{item}");
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(removed_reason(&env, &his).await, None);
+    assert!(other.of("unpaired").is_empty());
+    let (_, tab) = api(&env, "GET", &format!("/api/v2/devices/{his}"), &bob, None).await;
+    assert_eq!(tab["data"]["online"], true, "{tab}");
+}
+
+#[tokio::test]
+async fn a_removed_access_whose_event_never_arrived_counts_once_and_keeps_the_devices() {
+    let env = start_asking_often().await;
+    let alice = login(&env, "c:alice").await;
+    let sous = login(&env, "si:sous").await;
+    let (d, cred) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:sous"]).await;
+    let app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
+    let (_, sess) = session(&env, &sous, &d).await;
+    let first = format!("/api/v2/sessions/{}", sess["data"]["session_id"].as_str().unwrap());
+    env.accounts()
+        .update(&uuid("c:alice"), |a| a.status = "access_removed".into());
+    eventually("the session on her device ended", || async {
+        api(&env, "GET", &first, &sous, None).await.1["data"]["end_reason"] == "access_removed"
+    })
+    .await;
+    // As with the event, her device and grants stay. What starts later is not ended again.
+    let (s, sess) = session(&env, &sous, &d).await;
+    assert_eq!(s, 201, "{sess}");
+    let second = format!("/api/v2/sessions/{}", sess["data"]["session_id"].as_str().unwrap());
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    let (_, running) = api(&env, "GET", &second, &sous, None).await;
+    assert_ne!(running["data"]["state"], "ended", "{running}");
+    assert_eq!(removed_reason(&env, &d).await, None);
+    assert!(app.of("unpaired").is_empty());
+}
+
 #[tokio::test]
 async fn retired_webhook_subjects_and_nested_custodians_cannot_return() {
     let env = start().await;
