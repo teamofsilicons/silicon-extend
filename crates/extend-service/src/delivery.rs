@@ -2,7 +2,7 @@
 //! (`ting_types`), and whether each account's enrolment reaches them (`ting_enrolments`).
 //!
 //! Extend sends every Ting as itself (an App verification proof, see crate::ting). When Ting is
-//! off (`EXTEND_TING_URL` unset), an attempt sends nothing and says so ([`crate::ting::OFF`]); the
+//! off (`SILICON_TING_BACKEND_URL` unset), an attempt sends nothing and says so ([`crate::ting::OFF`]); the
 //! request or wake request stays visible on the website, in the CLI and on the device.
 
 use serde_json::Value;

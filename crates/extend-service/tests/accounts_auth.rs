@@ -46,6 +46,28 @@ async fn an_access_token_from_silicon_accounts_says_who_is_calling() {
     assert!(p.issued_at.is_some());
 }
 
+/// The CLI asks every Accounts that isn't the default who issues its tokens, the stand-in too.
+#[tokio::test]
+async fn the_local_stand_in_names_its_issuer() {
+    let env = start().await;
+    let d: Value = reqwest::get(format!("{}/dev/accounts/.well-known/openid-configuration", env.base))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let issuer = format!("{}/dev/accounts", env.base);
+    assert_eq!(d["issuer"], issuer);
+    assert_eq!(d["token_endpoint"], format!("{issuer}/v1/oauth/token"));
+    let keys: Value = reqwest::get(d["jwks_uri"].as_str().unwrap())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!keys["keys"].as_array().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn tokens_that_are_not_for_extend_now_are_refused() {
     let env = start().await;

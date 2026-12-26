@@ -21,6 +21,9 @@ use extend_service::proofs::{BRIEFCASE, BRIEFCASE_WRITE_SCOPES, TING, TING_SEND_
 use serde_json::{Value, json};
 
 const SECRET: &str = "sa_app_extend_stub_secret";
+/// The stub's `iss`: a name, on purpose not the address it answers at. Extend is given the address
+/// only and reads this from the discovery document.
+const ISSUER: &str = "https://accounts.example.org";
 
 #[derive(Default)]
 struct Stub {
@@ -102,6 +105,13 @@ fn record(s: &mut Stub, path: &str, h: &HeaderMap, body: Value) {
 
 fn stub_router(stub: Shared) -> Router {
     Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get(|| async {
+                Json(json!({"issuer": ISSUER, "authorization_endpoint": format!("{ISSUER}/authorize"),
+                    "token_endpoint": format!("{ISSUER}/v1/oauth/token"), "jwks_uri": format!("{ISSUER}/.well-known/jwks.json")}))
+            }),
+        )
         .route(
             "/.well-known/jwks.json",
             get(|State(s): State<Shared>| async move {
@@ -252,7 +262,8 @@ fn jwk(signer: &LocalAccounts, kid: &str) -> Value {
 async fn setup() -> (common::Env, Shared, LocalAccounts, String) {
     let stub: Shared = Arc::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let backend = format!("http://{}", listener.local_addr().unwrap());
+    let issuer = ISSUER.to_owned();
     let signer = LocalAccounts::new(&issuer, "extend");
     let ada = signer.ensure("c:ada", None).unwrap();
     let scout = signer.ensure("si:scout", Some("c:ada")).unwrap();
@@ -272,13 +283,12 @@ async fn setup() -> (common::Env, Shared, LocalAccounts, String) {
     }
     let app = stub_router(stub.clone());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let i2 = issuer.clone();
     let env = common::start_config(move |c| {
         c.accounts = AccountsMode::Sdk {
             app_secret: SECRET.into(),
         };
-        c.accounts_url = i2.clone();
-        c.accounts_api_url = i2;
+        c.accounts_issuer = None;
+        c.accounts_backend_url = backend;
         c.ting = TingMode::Local;
         c.tuning = Tuning::default();
     })
@@ -314,6 +324,25 @@ async fn tokens_verify_with_published_keys_and_a_rotated_key_is_fetched_once() {
     let (s, e) = common::api(&env, "GET", "/api/v2/me", &unknown, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("unauthorized")), "{e}");
     assert_eq!(stub.lock().unwrap().jwks_fetches, fetches + 1);
+}
+
+#[tokio::test]
+async fn another_accounts_needs_only_its_backend_address() {
+    let (env, _stub, signer, _) = setup().await;
+    assert_eq!(env.state.cfg.accounts_issuer.as_deref(), Some(ISSUER));
+    let ada = signer.ensure("c:ada", None).unwrap();
+    let backend = env.state.cfg.accounts_backend_url.clone();
+    assert_ne!(backend, ISSUER);
+    // The issuer the Accounts named is the only `iss` accepted: not its address, not the default Accounts.
+    for (iss, status) in [
+        (ISSUER, 200),
+        (backend.as_str(), 401),
+        ("https://accounts.teamofsilicons.com", 401),
+    ] {
+        let token = signer.mint_with(&ada, 1800, "extend", iss, "k1");
+        let (s, v) = common::api(&env, "GET", "/api/v2/me", &token, None).await;
+        assert_eq!(s, status, "{iss}: {v}");
+    }
 }
 
 #[tokio::test]

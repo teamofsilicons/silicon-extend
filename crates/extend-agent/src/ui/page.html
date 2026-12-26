@@ -809,7 +809,7 @@
         <div class="code waiting" id="code" aria-live="polite">······</div>
         <p class="fine" id="code-expiry"></p>
         <ol class="how">
-          <li><span class="num">01</span><span>Go to <b class="selectable">extend.teamofsilicons.com</b>.</span></li>
+          <li><span class="num">01</span><span>Go to <b class="selectable" id="website"></b>.</span></li>
           <li><span class="num">02</span><span>Choose <b>Add a device › <span id="kind"></span></b>.</span></li>
           <li><span class="num">03</span><span>Enter this code. You don't sign in here.</span></li>
         </ol>
@@ -1532,6 +1532,7 @@
     if (!d || pairing) { openConfirm(false); openShare(false); }
     show('superseded', phase === 'superseded');
     show('upgrade', phase === 'upgrade_required');
+    $('website').textContent = s.website || 'the Extend website';
     $('download-host').textContent = s.download_host || s.download_url || '';
     $('download-error').textContent = s.download_error || '';
     show('download-error', !!s.download_error);

@@ -82,8 +82,8 @@ report('Artifacts:', work)
 def cli(who, *command, expect_json=True, stdin=None):
     home = work / ('cli-' + who)
     home.mkdir(exist_ok=True)
-    env = dict(os.environ, SILICON_HOME=str(home), EXTEND_API_URL=args.service_url,
-               ACCOUNTS_URL=args.service_url + '/dev/accounts')
+    env = dict(os.environ, SILICON_HOME=str(home), SILICON_EXTEND_BACKEND_URL=args.service_url,
+               SILICON_ACCOUNTS_BACKEND_URL=args.service_url + '/dev/accounts')
     cmd = [str(ROOT / 'target/debug/extend'), '--timeout', '90000', *command]
     if expect_json:
         cmd.append('--json')
@@ -129,7 +129,7 @@ try:
     signin('chef', 'si:chef', 'c:alice')
     subprocess.run([
         'docker', 'run', '-d', '--rm', '--init', '--name', container,
-        '-e', 'EXTEND_API_URL=' + args.container_service_url,
+        '-e', 'EXTEND_E2E_SERVICE=' + args.container_service_url,
         '-v', str(package) + ':/tmp/extend-package.deb:ro',
         '-v', str(HARNESS) + ':/harness:ro',
         '-v', str(work) + ':/tmp/out', args.image,

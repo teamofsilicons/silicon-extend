@@ -7,7 +7,7 @@
 //! for Extend, signed by the stand-in, verified like a real one.
 //!
 //! The CLI signs in to the stand-in the way it signs in to Silicon Accounts, with
-//! `ACCOUNTS_URL={service}/dev/accounts`: `POST /dev/accounts/slt` (same body) mints a short-lived
+//! `SILICON_ACCOUNTS_BACKEND_URL={service}/dev/accounts`: `POST /dev/accounts/slt` (same body) mints a short-lived
 //! token, as `silicon-accounts login --app extend -q` does, and `extend login --slt-stdin` exchanges
 //! it at `POST /dev/accounts/v1/oauth/token`, which also rotates refresh tokens; `POST
 //! /dev/accounts/v1/oauth/revoke` ends a sign-in. Those two answer in Silicon Accounts' OAuth
@@ -71,6 +71,21 @@ pub async fn token(State(state): State<Shared>, Body(input): Body<TokenRequest>)
 pub async fn jwks(State(state): State<Shared>) -> AppResult<Response> {
     let accounts = local(&state)?;
     Ok(Json(accounts.jwks_value()).into_response())
+}
+
+/// The stand-in names itself as Silicon Accounts does: the CLI reads the issuer from here. It has no
+/// sign-in page: `authorization_endpoint` is there because the document must have one.
+pub async fn openid_configuration(State(state): State<Shared>) -> AppResult<Response> {
+    local(&state)?;
+    let base = &state.accounts.issuer;
+    Ok(Json(serde_json::json!({
+        "issuer": base,
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/v1/oauth/token"),
+        "revocation_endpoint": format!("{base}/v1/oauth/revoke"),
+        "jwks_uri": format!("{base}/.well-known/jwks.json"),
+    }))
+    .into_response())
 }
 
 #[derive(Deserialize)]

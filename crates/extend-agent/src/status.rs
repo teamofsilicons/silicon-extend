@@ -375,8 +375,10 @@ pub fn render_text(s: &AgentStatus) -> String {
     }
     if let Some(p) = &s.pairing {
         out.push(format!(
-            "Enter {} at extend.teamofsilicons.com to pair. It changes at {}.",
-            p.code, p.expires_at
+            "Enter {} at {} to pair. It changes at {}.",
+            p.code,
+            extend_protocol::endpoints::website_name(),
+            p.expires_at
         ));
     }
     for p in &s.pairs {

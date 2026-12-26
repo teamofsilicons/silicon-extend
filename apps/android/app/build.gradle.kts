@@ -8,10 +8,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// The service URL a fresh install talks to. Override for local work with
+// The backend a debug build talks to instead of the default in config/Endpoints.kt, for local work:
 // `./gradlew assembleDebug -PextendServiceUrl=http://10.0.2.2:8480`.
-val productionServiceUrl = "https://api.extend.teamofsilicons.com"
-val debugServiceUrl = (project.findProperty("extendServiceUrl") as String?) ?: productionServiceUrl
+val debugServiceUrl = (project.findProperty("extendServiceUrl") as String?).orEmpty()
 
 // The release key lives outside the repository. EXTEND_ANDROID_SIGNING_PROPERTIES names a
 // properties file with storeFile, storePassword, keyAlias and keyPassword; without it the release
@@ -51,7 +50,7 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "DEFAULT_SERVICE_URL", "\"$debugServiceUrl\"")
+            buildConfigField("String", "SERVICE_URL_OVERRIDE", "\"$debugServiceUrl\"")
             // Debug builds accept `service_url` / `force_tv` intent extras so tests can point the
             // app at a local service without touching the UI. Release builds ignore them: an
             // exported intent that could move a paired device to another service would let any
@@ -60,7 +59,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            buildConfigField("String", "DEFAULT_SERVICE_URL", "\"$productionServiceUrl\"")
+            buildConfigField("String", "SERVICE_URL_OVERRIDE", "\"\"")
             buildConfigField("boolean", "ALLOW_TEST_OVERRIDES", "false")
             signingConfig = if (releaseSigning != null) signingConfigs.getByName("release") else null
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

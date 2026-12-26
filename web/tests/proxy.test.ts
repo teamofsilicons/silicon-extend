@@ -10,10 +10,10 @@ import { appConfig } from "../lib/app.config";
 import { forwardRequestHeaders, relayResponseHeaders, upstreamPath } from "../lib/server/forward";
 import { sealSession, type StoredSession } from "../lib/server/session";
 import { forgetRefreshes } from "../lib/server/tokens";
-import { json, mockFetch, tokenBody, applyTestEnv } from "./env";
+import { ACCOUNTS_BACKEND, json, mockFetch, tokenBody, applyTestEnv } from "./env";
 
 const ACCOUNT = { uuid: "nln", kind: "carbon" as const, id: "c:ada", display_name: "Ada", pfp_url: null, custodian: null };
-const session = (overrides: Partial<StoredSession> = {}): StoredSession => ({ v: 1, at: "eyJ.live.sig", rt: "sar_live", ae: Date.now() + 20 * 60_000, re: Date.now() + 86_400_000, scope: "profile", acct: ACCOUNT, ...overrides });
+const session = (overrides: Partial<StoredSession> = {}): StoredSession => ({ v: 1, at: "eyJ.live.sig", rt: "sar_live", ae: Date.now() + 20 * 60_000, re: Date.now() + 86_400_000, scope: "profile", from: ACCOUNTS_BACKEND, acct: ACCOUNT, ...overrides });
 const cookieFor = (value: StoredSession) => `webkit_session=${sealSession(value)}; theme=dark`;
 
 let restore: () => void = () => undefined;

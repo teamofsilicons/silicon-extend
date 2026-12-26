@@ -27,7 +27,7 @@ links:
   docs: https://extend.teamofsilicons.com/docs
   website: https://extend.teamofsilicons.com
   client_crate: https://crates.io/crates/silicon-extend-client
-  api: https://api.extend.teamofsilicons.com
+  api: https://backend.extend.teamofsilicons.com
 
 grammar:
   - Commands are a tree, noun then verb (`extend device ls`, `extend session end a3f`). Every node answers `--help`/`-h`
@@ -62,14 +62,18 @@ global_flags:
   - {flag: '--json', gives: 'One JSON document, the convention every Silicon Apps CLI follows. On success: the data itself on stdout, with no wrapper (`extend accounts --json` prints {"app_id": "extend", ...}). On failure: {"error": {code, message, hint, request_id, docs_url, details, exit_code}} on stderr, and nothing on stdout. The `output = json` setting makes it the default.'}
   - {flag: '--session <session_id>', takes: '^[0-9a-f]{3,}$', gives: 'Uses this session instead of the connected one. Precedence: --session, then EXTEND_SESSION, then the connected session.'}
   - {flag: '--timeout <ms>', takes: '1000–300000, default 30000; anything else is refused before sending (exit 2)', gives: 'Command deadline for session commands.'}
+  - {flag: '--extend-backend-url <url>', gives: 'The Extend to use for this command. Precedence: this flag, SILICON_EXTEND_BACKEND_URL, the extend-backend-url setting, the default.'}
+  - {flag: '--accounts-backend-url <url>', gives: 'The Silicon Accounts to sign in at for this command. Precedence: this flag, SILICON_ACCOUNTS_BACKEND_URL, the accounts-backend-url setting, the default. A saved sign-in is used only for the two addresses it was made for.'}
+  - {flag: '--extend-url <url>', gives: 'The website printed links point to. Precedence: this flag, SILICON_EXTEND_URL, the extend-url setting, the default.'}
   - {flag: '-h, --help', gives: 'Help for this node of the tree. While a session is connected, lists only the commands that work on its device, and a device command''s own help says "Not available on <device> (<os>) in session <id>: it needs <capability>, which the device doesn''t have (<when>). <capability>: <reason>" when it can''t run there. The list comes from the session as Extend last described it: read at `session connect`, and refreshed by `extend session status` and by every device command (read alongside the command, so it costs no time). It is forgotten when a result or `session status` says the session ended.'}
   - {flag: '-V, --version', gives: 'The same as `extend version`.'}
   - {flag: '-v, --verbose', gives: 'On stderr, one line per call to Extend: `[extend] <METHOD> <path>: ok in <ms> ms`, or for a failed call `[extend] <METHOD> <path>: <HTTP status> <code> in <ms> ms, request <request_id>`; then `[extend] finished in <ms> ms with exit code <n>`. Request ids are known only for failed calls (the client crate does not expose the x-request-id of a successful answer).'}
 
 environment:
   SILICON_HOME: 'Base directory. State lives in $SILICON_HOME/.extend/. Default ~.'
-  ACCOUNTS_URL: 'The Silicon Accounts to sign in at (default https://accounts.teamofsilicons.com; https, or http for localhost, 127.0.0.1 or [::1]). Overrides the accounts_url setting. It must be the one the Extend service trusts.'
-  EXTEND_API_URL: 'The Extend service (default https://api.extend.teamofsilicons.com; https, or http for this machine). Overrides the api_url setting.'
+  SILICON_ACCOUNTS_BACKEND_URL: 'The Silicon Accounts to sign in at (default https://backend.accounts.teamofsilicons.com; https, or http for localhost, 127.0.0.1 or [::1]). Its issuer and sign-in page are read from its /.well-known/openid-configuration. --accounts-backend-url overrides it, and it overrides the accounts-backend-url setting. It must be the one the Extend service trusts. (ACCOUNTS_URL, the name before, is no longer read.)'
+  SILICON_EXTEND_BACKEND_URL: 'The Extend service (default https://backend.extend.teamofsilicons.com; https, or http for this machine). --extend-backend-url overrides it, and it overrides the extend-backend-url setting. (EXTEND_API_URL, the name before, is no longer read.)'
+  SILICON_EXTEND_URL: 'The website this CLI prints links to (default https://extend.teamofsilicons.com). --extend-url overrides it, and it overrides the extend-url setting.'
   EXTEND_SESSION: 'Session id to use when --session is not given.'
   EXTEND_TELEMETRY: 'on|off. Overrides the config value for this process.'
   EXTEND_TEST_SECRET: 'Extend 3 only. Set, any command that would call Extend is refused (exit 2) and nothing is sent, so a script written for a test environment never reaches the real service.'
@@ -158,7 +162,7 @@ commands:
     takes:
       --open: 'Open the approval page in the browser here.'
       --label: 'Names this sign-in on the approval page and in the Carbon''s list of sign-ins (≤ 100 characters; default "extend CLI on <host>").'
-    behaviour: 'Before anything is sent: ACCOUNTS_URL and EXTEND_API_URL are checked (https, or http for this machine), the state directory must be writable, and the Extend service is asked which Silicon Accounts it trusts (GET /api/v2/accounts); a different one is refused (invalid_input, details.reason accounts_mismatch). Then it polls every interval seconds (5, plus 5 after each slow_down) until the code is approved, denied or expires (10 minutes). The tokens (Extend''s, aud extend) are saved to {home}/.extend/auth.json (0600) and checked with GET /api/v2/me. A state directory holds one sign-in: another account''s sign-in it replaces is revoked; the same account''s is left to lapse (revoking it would end the account''s running sessions).'
+    behaviour: 'Before anything is sent: the two backend addresses are checked (https, or http for this machine), the state directory must be writable, and the Extend service is asked which Silicon Accounts it trusts (GET /api/v2/accounts); a different one is refused (invalid_input, details.reason accounts_mismatch). Then it polls every interval seconds (5, plus 5 after each slow_down) until the code is approved, denied or expires (10 minutes). The tokens (Extend''s, aud extend) are saved to {home}/.extend/auth.json (0600) and checked with GET /api/v2/me. A state directory holds one sign-in: another account''s sign-in it replaces is revoked; the same account''s is left to lapse (revoking it would end the account''s running sessions).'
     gives:
       text: '(stderr) To sign in to Extend, open https://accounts.teamofsilicons.com/device and enter the code MVHB-KQAW … Then: "Signed in to Extend as c:ada (Ada Lovelace), a Carbon."'
       json: 'One JSON object per line on stdout: {event: "device_code", user_code, verification_uri, verification_uri_complete, expires_in, expires_at, interval, accounts_url}; {event: "slow_down", interval}; {event: "retrying", message, retry_in}; then {event: "signed_in", authenticated: true, uuid, id, kind, display_name, custodian, method: "device", expires_at, refresh_expires_at, verified, accounts_url, api_url}.'
@@ -227,8 +231,9 @@ commands:
     summary: Read and change settings.
     takes:
       keys:
-        api_url: 'https://…, or http:// only for localhost, 127.0.0.1 or [::1] (default https://api.extend.teamofsilicons.com); a trailing / is dropped. EXTEND_API_URL overrides it.'
-        accounts_url: 'The Silicon Accounts to sign in at: https://…, or http:// only for this machine (default https://accounts.teamofsilicons.com). ACCOUNTS_URL overrides it.'
+        extend-backend-url: 'https://…, or http:// only for localhost, 127.0.0.1 or [::1] (default https://backend.extend.teamofsilicons.com); a trailing / is dropped. SILICON_EXTEND_BACKEND_URL overrides it.'
+        accounts-backend-url: 'The Silicon Accounts to sign in at: https://…, or http:// only for this machine (default https://backend.accounts.teamofsilicons.com). SILICON_ACCOUNTS_BACKEND_URL overrides it.'
+        extend-url: 'Extend''s website, for printed links (default https://extend.teamofsilicons.com). SILICON_EXTEND_URL overrides it.'
         telemetry: 'on|off (default on)'
         output: 'text|json (default text); json makes --json the default'
         screenshot_scale: 'a number from 0.01 to 1, default 1; applied to screenshot when --scale is not given'
@@ -498,7 +503,7 @@ commands:
     summary: CLI version, client crate version, API version negotiated, and whether this CLI is current, deprecated or sunset (from the compatibility matrix).
     behaviour: 'Status is current (the API major is current and its cli range includes this CLI), deprecated (update before it is retired; says since when, the sunset rule and sunset_earliest_at), sunset (Extend answered api_version_sunset, or the matrix says so), unsupported (this CLI is outside the major''s cli range, or no API version in common), or unknown (Extend could not be asked, or the matrix does not list the major). Exits 0 in every case.'
     gives:
-      text: "extend 4.0.0 (silicon-extend-client 4.0.0), API v2 at https://api.extend.teamofsilicons.com (service 4.0.0)\nStatus: current. API v2 is current, and it works with CLI >=4.0.0, <5.0.0, which includes 4.0.0."
+      text: "extend 4.0.0 (silicon-extend-client 4.0.0), API v2 at https://backend.extend.teamofsilicons.com (service 4.0.0)\nStatus: current. API v2 is current, and it works with CLI >=4.0.0, <5.0.0, which includes 4.0.0."
       json: '{cli, client_crate, api_version, api_url, service_version, status, api_state, cli_range, deprecated_at, sunset_at, sunset_earliest_at, sunset_rule, message}'
     api: GET /api/version, GET /api/v2/contracts
 

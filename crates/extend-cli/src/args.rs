@@ -16,6 +16,10 @@ pub struct Globals {
     pub help: bool,
     pub version: bool,
     pub verbose: bool,
+    /// Addresses for this one command, over the environment, the settings and the defaults.
+    pub extend_backend_url: Option<String>,
+    pub accounts_backend_url: Option<String>,
+    pub extend_url: Option<String>,
     /// A global flag Extend 4 removed (`--team`, `--test`), refused with what to do instead.
     pub retired: Option<&'static str>,
 }
@@ -25,6 +29,9 @@ pub const GLOBAL_FLAG_NAMES: &[&str] = &[
     "--json",
     "--session <session_id>",
     "--timeout <ms>",
+    "--extend-backend-url <url>",
+    "--accounts-backend-url <url>",
+    "--extend-url <url>",
     "-h/--help",
     "-V/--version",
     "-v/--verbose",
@@ -373,6 +380,21 @@ pub fn parse_globals(argv: Vec<String>) -> Result<(Globals, Vec<String>), Global
             "-V" | "--version" => g.version = true,
             "-v" | "--verbose" => g.verbose = true,
             "--session" => g.session = Some(value!("--session")),
+            _ if matches!(
+                flag_name,
+                "--extend-backend-url" | "--accounts-backend-url" | "--extend-url"
+            ) =>
+            {
+                let v = match a.split_once('=') {
+                    Some((_, v)) => v.to_owned(),
+                    None => value!(flag_name),
+                };
+                match flag_name {
+                    "--extend-backend-url" => g.extend_backend_url = Some(v),
+                    "--accounts-backend-url" => g.accounts_backend_url = Some(v),
+                    _ => g.extend_url = Some(v),
+                }
+            }
             _ if RETIRED_GLOBAL_FLAGS.contains(&flag_name) => {
                 if !a.contains('=') {
                     let _ = it.next();

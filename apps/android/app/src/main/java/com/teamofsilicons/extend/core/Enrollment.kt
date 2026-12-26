@@ -1,6 +1,7 @@
 package com.teamofsilicons.extend.core
 
 import com.teamofsilicons.extend.Extend
+import com.teamofsilicons.extend.config.Endpoints
 import com.teamofsilicons.extend.net.ApiException
 import com.teamofsilicons.extend.net.Backoff
 import com.teamofsilicons.extend.net.Connection
@@ -273,7 +274,7 @@ object PairingMessages {
         }
         if (e.code == "upgrade_required" || e.status == 426) {
             return "This version of Silicon Extend is too old to pair" + (clean(e.message)?.let { ": $it" } ?: "") + ". " +
-                "Install the latest from extend.teamofsilicons.com. The app asks again $next."
+                "Install the latest from ${Endpoints.website(serviceUrl)}. The app asks again $next."
         }
         return "Extend refused a new pairing code (HTTP ${e.status}${e.code?.let { " $it" } ?: ""}: ${clean(e.message) ?: "no reason given"})." +
             (clean(e.hint)?.let { " $it." } ?: "") +

@@ -14,7 +14,7 @@ The production switch from Extend 3 to Extend 4 has its own runbook:
 [docs/migration/cutover.md](migration/cutover.md). How releases were made before Extend 4 is in
 [docs/history/deployment-1.x-3.x.md](history/deployment-1.x-3.x.md).
 
-## Service (`api.extend.teamofsilicons.com`)
+## Service (`backend.extend.teamofsilicons.com`)
 
 - Image: `docker build -t silicon-extend .` (see `Dockerfile`; `extend-service serve`, port 8080,
   healthcheck `/ready`). The image sets `EXTEND_ENVIRONMENT=production` and carries `LICENSE`,
@@ -37,18 +37,34 @@ plain-http URLs; `crates/extend-service/.env.example` lists every variable):
 |---|---|
 | `EXTEND_ENVIRONMENT` | `production`. Required everywhere: an unset value refuses to start rather than guess (`development` and `test` run with the local stand-ins). The Docker image sets it. |
 | `EXTEND_DATABASE_URL` | PostgreSQL URL |
-| `EXTEND_PUBLIC_URL` | `https://api.extend.teamofsilicons.com` |
-| `ACCOUNTS_URL` | `https://accounts.teamofsilicons.com`: the Silicon Accounts public origin, every access token's `iss` |
-| `ACCOUNTS_API_URL` | Optional: how the service reaches Silicon Accounts server to server (defaults to `ACCOUNTS_URL`) |
 | `EXTEND_APP_ID`, `EXTEND_APP_SECRET` | Extend's app in Silicon Apps (`extend`) and its app secret, for introspection, lookups and proofs |
 | `EXTEND_ACCOUNTS_WEBHOOK_SECRET` | The signing secret of Extend's webhook in Silicon Accounts (`POST /webhooks/accounts`; `EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET` during a rotation). Production refuses to start without it. |
 | `EXTEND_DELEGATION_ENCRYPTION_KEY` | 32 random bytes, unpadded base64url: seals the Briefcase proof refresh tokens Extend keeps. Production refuses to start without it. |
-| `EXTEND_BRIEFCASE_URL`, `EXTEND_BRIEFCASE_WEB_URL` | Briefcase API and web origins |
-| `EXTEND_TING_URL` | Optional: Ting's API. Unset, notifications through Ting are off (requests and wake requests stay on the website, in the CLI and on the device). |
 | `EXTEND_POSTMARK_SERVER_TOKEN` | For `extend report` emails. Production refuses to start without it. |
-| `EXTEND_WEBSITE_URL`, `EXTEND_DOCS_URL` | Public links returned by `/api/v2/accounts` |
 | `EXTEND_CORS_ORIGINS` | Optional: origins allowed to call the API from a page directly (the website calls it from its own server) |
 | `EXTEND_TRUSTED_PROXY_CIDRS` | The proxy or load balancer addresses (comma-separated CIDRs) whose `X-Forwarded-For` Extend believes, so the per-address enrollment limit counts clients, not the proxy |
+
+Addresses. Each has a default, so production sets none of them; another company's Extend sets its own:
+
+| Variable | Default |
+|---|---|
+| `SILICON_EXTEND_BACKEND_URL` | `https://backend.extend.teamofsilicons.com`: this service, as everybody calls it. Outside production it must be set. |
+| `SILICON_EXTEND_URL` | `https://extend.teamofsilicons.com`: the website, for links. This service serves no pages and never fetches one. |
+| `SILICON_ACCOUNTS_BACKEND_URL` | `https://backend.accounts.teamofsilicons.com`: Silicon Accounts. Its tokens' `iss` is `https://accounts.teamofsilicons.com`, a name that never changes with the address. Another Accounts says its own at `/.well-known/openid-configuration`, which the service reads at start. |
+| `SILICON_BRIEFCASE_BACKEND_URL`, `SILICON_BRIEFCASE_URL` | `https://backend.briefcase.teamofsilicons.com` for files, and `https://briefcase.teamofsilicons.com` for the links that open them |
+| `SILICON_CONTACTS_BACKEND_URL`, `SILICON_ORGANIZATIONS_BACKEND_URL` | `https://backend.contacts.teamofsilicons.com`, `https://backend.organizations.teamofsilicons.com` |
+| `SILICON_TING_BACKEND_URL` | None. Unset, notifications through Ting are off (requests and wake requests stay on the website, in the CLI and on the device). |
+
+The names from before are no longer read, and the service doesn't start while an address is set only
+under one of them: it says which, and the new name. Rename them before starting the new version:
+
+| Before | Now |
+|---|---|
+| `EXTEND_PUBLIC_URL` | `SILICON_EXTEND_BACKEND_URL` |
+| `EXTEND_WEBSITE_URL`, `EXTEND_DOCS_URL` | `SILICON_EXTEND_URL` (the docs are its `/docs`) |
+| `ACCOUNTS_API_URL`, `ACCOUNTS_URL` | `SILICON_ACCOUNTS_BACKEND_URL` |
+| `EXTEND_BRIEFCASE_URL`, `EXTEND_BRIEFCASE_WEB_URL` | `SILICON_BRIEFCASE_BACKEND_URL`, `SILICON_BRIEFCASE_URL` |
+| `EXTEND_CONTACTS_URL`, `EXTEND_ORGANIZATIONS_URL`, `EXTEND_TING_URL` | `SILICON_CONTACTS_BACKEND_URL`, `SILICON_ORGANIZATIONS_BACKEND_URL`, `SILICON_TING_BACKEND_URL` |
 
 Optional, for API versioning (TECHNICAL.md section 10): `EXTEND_DEPRECATED_API_VERSIONS` (a comma
 list of majors to deprecate, applied at start; never the newest one this build serves),
@@ -65,7 +81,7 @@ Extend is the app `extend` in Silicon Apps and Silicon Accounts (its app secret 
 
 - its sign-in setup: the website's callback (`https://extend.teamofsilicons.com/auth/callback`) and
   the CLI as a public client (device flow, and short-lived tokens from Silicons);
-- the webhook `https://api.extend.teamofsilicons.com/webhooks/accounts` with the events
+- the webhook `https://backend.extend.teamofsilicons.com/webhooks/accounts` with the events
   `account.id_changed`, `account.updated`, `account.deleted`, `membership.signed_out`,
   `membership.access_removed` and `silicon.custodian_changed`; its signing secret goes in
   `EXTEND_ACCOUNTS_WEBHOOK_SECRET`.
@@ -73,7 +89,7 @@ Extend is the app `extend` in Silicon Apps and Silicon Accounts (its app secret 
 Briefcase accepts User verification proofs from `extend` for `briefcase.uploads.reserve`,
 `briefcase.uploads.commit`, `briefcase.uploads.status`, `briefcase.uploads.cancel`,
 `briefcase.files.read`, `briefcase.invitations.create` and `briefcase.entries.trash` (Briefcase's
-allow-list). When Ting delivery is turned on (`EXTEND_TING_URL`), Ting accepts App verification
+allow-list). When Ting delivery is turned on (`SILICON_TING_BACKEND_URL`), Ting accepts App verification
 proofs from `extend` for `tings.send` and User verification proofs for `tings.subscribe`, and its
 four types are registered in Ting (`extend.device.requested`, `extend.device.wake_requested`,
 `extend.device.woken`, `extend.device.wake_declined`).
@@ -93,10 +109,12 @@ Silicon Accounts' hosted pages and calls the service with their access token fro
 the browser never holds a token, and the app secret and the session key are server-only Vercel
 settings, never in the repository. Silicon Accounts must list
 `https://extend.teamofsilicons.com/auth/callback` among Extend's redirect URIs. Its settings are
-the shared web kit's: `APP_ID` (`extend`), `APP_SECRET` (Extend's app secret), `ACCOUNTS_URL`
-(`https://accounts.teamofsilicons.com`), `APP_API_URL` (`https://api.extend.teamofsilicons.com`),
-`SESSION_SECRET` (a new `openssl rand -base64 48`) and `PUBLIC_URL`
-(`https://extend.teamofsilicons.com`); `web/README.md` has how to run and check it. (The Next.js
+`APP_ID` (`extend`), `APP_SECRET` (Extend's app secret) and `SESSION_SECRET` (a new
+`openssl rand -base64 48`). Its addresses have defaults and are read on the server when a page is
+asked for, so one build works for any company: `SILICON_EXTEND_BACKEND_URL`, `SILICON_EXTEND_URL`
+(this site), `SILICON_ACCOUNTS_BACKEND_URL` and `SILICON_APPS_URL`. The names from before,
+`APP_API_URL`, `PUBLIC_URL`, `ACCOUNTS_URL` and `ACCOUNTS_API_URL`, stop the site with a message when
+they are set alone: rename them in Vercel before the new version is deployed. `web/README.md` has how to run and check it. (The Next.js
 site is built in the migration's web stages; until it lands, `web/` still holds Extend 3's Vite
 site, which can't sign in to the 4.0 service.)
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Against a paired Android test device with Android debugging connected to the local dev service.
-# Usage: e2e/android-adb.sh <device-id> [api-url]
+# Usage: e2e/android-adb.sh <device-id> [backend-url]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEV=${1:?Pass the paired Android test device id}
-export EXTEND_API_URL=${2:-http://127.0.0.1:8480}
+export SILICON_EXTEND_BACKEND_URL=${2:-http://127.0.0.1:8480}
 # The local service's Silicon Accounts stand-in (e2e/dev.env): accounts sign in with a short-lived
 # token from it, exactly as with Silicon Accounts.
-export ACCOUNTS_URL="$EXTEND_API_URL/dev/accounts"
-slt() { curl -sS --fail-with-body -XPOST "$ACCOUNTS_URL/slt" -H 'content-type: application/json' \
+export SILICON_ACCOUNTS_BACKEND_URL="$SILICON_EXTEND_BACKEND_URL/dev/accounts"
+slt() { curl -sS --fail-with-body -XPOST "$SILICON_ACCOUNTS_BACKEND_URL/slt" -H 'content-type: application/json' \
   -d "{\"type\":\"slt\",\"data\":{\"id\":\"$1\"${2:+,\"custodian\":\"$2\"}}}" |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["slt"])'; }
 WORK=$(mktemp -d)

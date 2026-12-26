@@ -46,7 +46,7 @@ function AccountRow({ account, accountsUrl, place, signOut, signingOut }: { acco
   );
 }
 
-export function Shell({ account, accountsUrl, children }: { account: SessionAccount; accountsUrl: string; children: ReactNode }) {
+export function Shell({ account, accountsUrl, storeUrl, children }: { account: SessionAccount; accountsUrl: string; storeUrl: string; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { signOut, pending } = useSignOut();
@@ -72,7 +72,7 @@ export function Shell({ account, accountsUrl, children }: { account: SessionAcco
       links={
         <>
           <ButtonLink href={appConfig.links.docs} target="_blank" rel="noopener" variant="soft" size="xs">Docs</ButtonLink>
-          <ButtonLink href={appConfig.links.store} target="_blank" rel="noopener" variant="soft" size="xs">Silicon Apps</ButtonLink>
+          <ButtonLink href={storeUrl} target="_blank" rel="noopener" variant="soft" size="xs">Silicon Apps</ButtonLink>
         </>
       }
       sidebarLabel={`${appConfig.name} sidebar`}

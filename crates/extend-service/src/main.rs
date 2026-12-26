@@ -34,6 +34,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let cfg = extend_service::config::Config::from_env()?;
+    extend_protocol::endpoints::use_website(&cfg.website_url);
     match args.first().map(String::as_str) {
         None | Some("serve") => {
             let state = extend_service::build(cfg).await?;
@@ -70,12 +71,16 @@ async fn main() -> anyhow::Result<()> {
                 }
                 "suggest" => {
                     let api: Box<dyn extend_service::accounts::api::AccountsApi> = match &cfg.accounts {
-                        extend_service::config::AccountsMode::Sdk { app_secret } => Box::new(
-                            extend_service::accounts::api::SdkApi::new(&cfg.accounts_api_url, &cfg.app_id, app_secret)?,
-                        ),
+                        extend_service::config::AccountsMode::Sdk { app_secret } => {
+                            Box::new(extend_service::accounts::api::SdkApi::new(
+                                &cfg.accounts_backend_url,
+                                &cfg.app_id,
+                                app_secret,
+                            )?)
+                        }
                         extend_service::config::AccountsMode::Local => {
                             anyhow::bail!(
-                                "identity suggest asks the real Silicon Accounts: set ACCOUNTS_URL and EXTEND_APP_SECRET"
+                                "identity suggest asks the real Silicon Accounts: set EXTEND_APP_SECRET, and SILICON_ACCOUNTS_BACKEND_URL for another one than production's"
                             )
                         }
                     };

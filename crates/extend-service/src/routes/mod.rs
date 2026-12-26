@@ -151,6 +151,10 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .route("/dev/accounts/v1/oauth/token", post(dev::oauth_token))
         .route("/dev/accounts/v1/oauth/revoke", post(dev::oauth_revoke))
         .route("/dev/accounts/.well-known/jwks.json", get(dev::jwks))
+        .route(
+            "/dev/accounts/.well-known/openid-configuration",
+            get(dev::openid_configuration),
+        )
         .route("/dev/ting", get(dev::tings))
         .route("/dev/ting/missing", post(dev::ting_missing))
         .fallback(any(fallback))
@@ -163,7 +167,7 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
             extend_protocol::MAX_ARTIFACT_BYTES as usize + 1024,
         ));
 
-    let mut app = Router::new()
+    let app = Router::new()
         .route(
             "/openapi.json",
             get(|| async {
@@ -177,12 +181,6 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .route("/ready", get(system::ready))
         .route("/api/version", get(system::negotiate))
         .merge(api);
-    if let Some(dir) = state.cfg.web_dir.clone() {
-        let index = dir.join("index.html");
-        app = app.fallback_service(
-            tower_http::services::ServeDir::new(dir).fallback(tower_http::services::ServeFile::new(index)),
-        );
-    }
     // Browsers reach the API through the website's server, which adds the access token; only the
     // origins in EXTEND_CORS_ORIGINS may call it from a page directly.
     let origins: Vec<HeaderValue> = state

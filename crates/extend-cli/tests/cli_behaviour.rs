@@ -304,9 +304,12 @@ fn unknown_flags_and_settings_are_refused_with_the_choices() {
             &["config", "set", "screenshot_scale", "7"],
             "it is a number from 0.01 to 1",
         ),
-        (&["config", "set", "api_url", "ftp://x"], "uses the ftp scheme"),
         (
-            &["config", "set", "accounts_url", "http://accounts.example.com"],
+            &["config", "set", "extend-backend-url", "ftp://x"],
+            "uses the ftp scheme",
+        ),
+        (
+            &["config", "set", "accounts-backend-url", "http://accounts.example.com"],
             "uses plain http for a host that is not this machine",
         ),
         (
@@ -328,10 +331,10 @@ fn unknown_flags_and_settings_are_refused_with_the_choices() {
             "{args:?}: every usage error says what to do"
         );
     }
-    let o = cli.run(&["config", "set", "accounts_url", "http://localhost:9590/"]);
+    let o = cli.run(&["config", "set", "accounts-backend-url", "http://localhost:9590/"]);
     assert!(o.status.success(), "{}", stderr(&o));
     assert_eq!(
-        stdout(&cli.run(&["config", "get", "accounts_url"])).trim(),
+        stdout(&cli.run(&["config", "get", "accounts-backend-url"])).trim(),
         "http://localhost:9590"
     );
 }

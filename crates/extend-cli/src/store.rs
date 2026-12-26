@@ -12,6 +12,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use extend_protocol::endpoints;
 use serde::{Deserialize, Serialize};
 
 pub fn default_root() -> PathBuf {
@@ -170,16 +171,31 @@ pub struct Setting {
     pub default: &'static str,
 }
 
+/// The settings that hold an address.
+pub const EXTEND_BACKEND_URL: &str = "extend-backend-url";
+pub const ACCOUNTS_BACKEND_URL: &str = "accounts-backend-url";
+pub const EXTEND_URL: &str = "extend-url";
+
+/// Address settings under the names they had before (old name, new name). An old one isn't read:
+/// the CLI says so and stops, because it would reach the default address instead.
+pub const RENAMED_SETTINGS: &[(&str, &str)] =
+    &[("api_url", EXTEND_BACKEND_URL), ("accounts_url", ACCOUNTS_BACKEND_URL)];
+
 pub const SETTINGS: &[Setting] = &[
     Setting {
-        key: "api_url",
-        about: "Extend service URL: https, or http for this machine only (EXTEND_API_URL overrides it)",
-        default: "https://api.extend.teamofsilicons.com",
+        key: EXTEND_BACKEND_URL,
+        about: "Extend's backend: https, or http for this machine only (SILICON_EXTEND_BACKEND_URL overrides it)",
+        default: endpoints::EXTEND_BACKEND,
     },
     Setting {
-        key: "accounts_url",
-        about: "Silicon Accounts URL to sign in at: https, or http for this machine only (ACCOUNTS_URL overrides it)",
-        default: "https://accounts.teamofsilicons.com",
+        key: ACCOUNTS_BACKEND_URL,
+        about: "Silicon Accounts' backend, to sign in at: https, or http for this machine only (SILICON_ACCOUNTS_BACKEND_URL overrides it)",
+        default: endpoints::ACCOUNTS_BACKEND,
+    },
+    Setting {
+        key: EXTEND_URL,
+        about: "Extend's website, for the links the CLI prints (SILICON_EXTEND_URL overrides it)",
+        default: endpoints::EXTEND_WEBSITE,
     },
     Setting {
         key: "output",

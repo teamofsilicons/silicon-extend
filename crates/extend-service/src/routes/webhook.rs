@@ -51,7 +51,7 @@ pub async fn receive(State(state): State<Shared>, headers: HeaderMap, body: Byte
         Err(WebhookError::InvalidBody(why)) => {
             tracing::warn!(error = %why, "a signed Silicon Accounts webhook body is not an event");
             let mut resp = AppError::invalid(why.to_string())
-                .hint("Silicon Accounts sends events as documented at developers.teamofsilicons.com; nothing was applied.")
+                .hint("Silicon Accounts sends events as its developer docs describe; nothing was applied.")
                 .into_response();
             *resp.status_mut() = StatusCode::BAD_REQUEST;
             return resp;

@@ -25,11 +25,12 @@ test("the sitemap lists the public pages with their date", () => {
 });
 
 test("llms.txt says what the app is, how a Silicon installs it and signs in, and where the docs are", () => {
-  const text = llmsTxt(ORIGIN);
+  const text = llmsTxt(ORIGIN, "https://apps.example.org/apps/extend");
   assert.ok(text.startsWith(`# ${appConfig.name}\n\n> ${appConfig.tagline}\n`));
   assert.ok(text.includes(`\`silicon-apps install ${appConfig.appId}\``));
   assert.ok(text.includes(`\`silicon-accounts login --app ${appConfig.appId} -q | ${appConfig.cli!.command} login --slt-stdin\``));
-  assert.ok(text.includes(`- [Docs](${appConfig.links.docs})`));
+  assert.ok(text.includes(`- [Docs](${ORIGIN}/docs)`));
+  assert.ok(text.includes("in the Silicon Apps store](https://apps.example.org/apps/extend)"));
   for (const word of ["AI agent", "human", "user account", "organization", " org ", "Honeycomb", "IAM"]) assert.ok(!text.includes(word), `never "${word}"`);
 });
 

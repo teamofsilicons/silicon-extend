@@ -102,7 +102,7 @@ pub async fn accounts(State(state): State<Shared>) -> Response {
         "accounts",
         AccountsInfo::new(
             state.cfg.app_id.clone(),
-            state.cfg.accounts_url.clone(),
+            state.accounts.issuer.clone(),
             state.cfg.public_url.clone(),
             state.cfg.website_url.clone(),
             state.cfg.docs_url.clone(),

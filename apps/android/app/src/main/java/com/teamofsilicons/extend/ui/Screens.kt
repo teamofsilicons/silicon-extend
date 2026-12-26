@@ -74,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.teamofsilicons.extend.BuildConfig
 import com.teamofsilicons.extend.Extend
 import com.teamofsilicons.extend.config.DeviceInfo
+import com.teamofsilicons.extend.config.Endpoints
 import com.teamofsilicons.extend.core.FindHelp
 import com.teamofsilicons.extend.core.FinderResults
 import com.teamofsilicons.extend.core.Link
@@ -312,7 +313,7 @@ private fun PairingScreen(state: UiState) {
     Gap(8.dp)
     Title("Pair this $noun")
     Gap(8.dp)
-    Muted("On extend.teamofsilicons.com, choose Add a device and enter this code.")
+    Muted("On ${Endpoints.website(state.serviceUrl)}, choose Add a device and enter this code.")
     Gap(22.dp)
     Column(
         Modifier
@@ -454,7 +455,7 @@ internal fun TvPairingScreen(state: UiState, footer: @Composable () -> Unit) {
             Gap(8.dp)
             Title("Pair this TV", Modifier.focusRequester(first))
             Gap(8.dp)
-            Muted("On extend.teamofsilicons.com, choose Add a device and enter this code.")
+            Muted("On ${Endpoints.website(state.serviceUrl)}, choose Add a device and enter this code.")
             Gap(10.dp)
             PosterCode(state.pairing.code, maxSp = 96f)
             Gap(6.dp)
@@ -726,7 +727,7 @@ private fun pairLinkText(pair: PairUi, several: Boolean): String = when (pair.li
     Link.CONNECTING -> "Connecting…"
     Link.OFFLINE -> "Offline${pair.linkDetail?.let { " · $it" } ?: ""}"
     Link.SUPERSEDED -> Links.supersededText(pair, several)
-    Link.UPGRADE_REQUIRED -> pair.linkDetail ?: "This version of the app is too old for ${pair.carbon}'s pair. Install the latest from extend.teamofsilicons.com."
+    Link.UPGRADE_REQUIRED -> pair.linkDetail ?: "This version of the app is too old for ${pair.carbon}'s pair. Install the latest from the Extend website."
 }
 
 /**
@@ -761,7 +762,7 @@ private fun AddPairScreen(extend: Extend, state: UiState, adding: com.teamofsili
             ExtendButton("Cancel", { extend.connection.cancelAddPair() }, tone = Tone.Secondary, modifier = Modifier.fillMaxWidth())
             return@ScrollingPage
         }
-        Muted("The other Carbon chooses Add a device on extend.teamofsilicons.com and enters this code. It pairs this $noun to their account.")
+        Muted("The other Carbon chooses Add a device on ${Endpoints.website(state.serviceUrl)} and enters this code. It pairs this $noun to their account.")
         Gap(18.dp)
         adding.error?.let {
             ErrorNote(it)
@@ -1192,8 +1193,8 @@ fun DeveloperSettingsScreen(extend: Extend, state: UiState, onClose: () -> Unit)
             Gap(4.dp)
             ExtendTextField(url, { url = it }, "Extend service URL", keyboardType = KeyboardType.Uri, mono = true)
             Column {
-                Mono("Production")
-                Mono("https://api.extend.teamofsilicons.com", color = Tokens.Ink)
+                Mono("Default")
+                Mono(Endpoints.DEFAULT_BACKEND, color = Tokens.Ink)
                 Gap(8.dp)
                 Mono("Emulator → this computer")
                 Mono("http://10.0.2.2:8480", color = Tokens.Ink)
@@ -1203,7 +1204,7 @@ fun DeveloperSettingsScreen(extend: Extend, state: UiState, onClose: () -> Unit)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExtendButton("Save", {
                     val clean = url.trim().trimEnd('/')
-                    if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+                    if (!Endpoints.isUsable(clean)) {
                         message = "The URL must start with https:// (or http:// for 10.0.2.2 / localhost)."
                         return@ExtendButton
                     }
@@ -1225,8 +1226,8 @@ fun DeveloperSettingsScreen(extend: Extend, state: UiState, onClose: () -> Unit)
                     message = if (changed) "Saved." else "Nothing changed."
                 })
                 ExtendButton("Default URL", {
-                    url = BuildConfig.DEFAULT_SERVICE_URL
-                    message = "Press Save to switch to ${BuildConfig.DEFAULT_SERVICE_URL}."
+                    url = Endpoints.DEFAULT_BACKEND
+                    message = "Press Save to switch to ${Endpoints.DEFAULT_BACKEND}."
                 }, tone = Tone.Secondary)
             }
             message?.let { Muted(it) }

@@ -4,6 +4,6 @@ import { accountsOrigin } from "@/lib/server/site";
 
 export const metadata: Metadata = { title: "Settings" };
 
-export default function SettingsPage() {
-  return <Settings accountsUrl={accountsOrigin()} />;
+export default async function SettingsPage() {
+  return <Settings accountsUrl={await accountsOrigin()} />;
 }

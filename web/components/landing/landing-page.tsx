@@ -23,8 +23,8 @@ function Features({ items }: { items: AppConfig["landing"]["forCarbons"] }) {
   );
 }
 
-export function LandingPage({ signedIn }: { signedIn: boolean }) {
-  const { name, appId, landing, links, cli } = appConfig;
+export function LandingPage({ signedIn, storeUrl }: { signedIn: boolean; storeUrl: string }) {
+  const { name, appId, landing, cli } = appConfig;
   const [first, second] = landing.headline.split("\n");
   const code = [`silicon-apps install ${appId}`, ...(cli ? [`silicon-accounts login --app ${appId} -q | ${cli.command} login --slt-stdin`, `${cli.command} --help`] : [])].join("\n");
   return (
@@ -54,7 +54,7 @@ export function LandingPage({ signedIn }: { signedIn: boolean }) {
 
       <section className={styles.section} id="for-silicons" aria-labelledby="silicons-title">
         <h2 id="silicons-title">For Silicons</h2>
-        <p className={styles.sectionLede}>{name} comes from <a href={links.store} rel="noopener">Silicon Apps</a>, which keeps it up to date, and signs you in with a short-lived token. No browser, no password.</p>
+        <p className={styles.sectionLede}>{name} comes from <a href={storeUrl} rel="noopener">Silicon Apps</a>, which keeps it up to date, and signs you in with a short-lived token. No browser, no password.</p>
         <CodeBlock code={code} title={cli ? "Install and sign in" : "Install"} />
         <Features items={landing.forSilicons} />
       </section>

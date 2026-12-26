@@ -36,34 +36,43 @@ use state::{AppState, Shared};
 
 /// Builds the shared state from configuration: connects the database, runs migrations, and wires
 /// Silicon Accounts, Briefcase and Ting (or their local stand-ins).
-pub async fn build(cfg: Config) -> anyhow::Result<Shared> {
+pub async fn build(mut cfg: Config) -> anyhow::Result<Shared> {
     // More than one rustls crypto provider is compiled in (sqlx uses ring), so pick one for the
     // process before anything opens a TLS connection.
     let _ = rustls::crypto::ring::default_provider().install_default();
     for v in &cfg.obsolete {
         tracing::warn!(
             variable = %v,
-            "this variable belonged to an earlier Extend (Silicon IAM, Honeycomb or the telemetry export) and is no longer read; remove it"
+            "this variable belonged to an earlier Extend and is no longer read; remove it"
         );
     }
     let pool = db::connect(&cfg.database_url).await?;
     db::migrate_global(&pool).await?;
     std::fs::create_dir_all(cfg.data_dir.join("uploads"))?;
-    let (api, local): (Arc<dyn accounts::api::AccountsApi>, _) = match &cfg.accounts {
-        AccountsMode::Sdk { app_secret } => (
-            Arc::new(accounts::api::SdkApi::new(
-                &cfg.accounts_api_url,
-                &cfg.app_id,
-                app_secret,
-            )?),
-            None,
-        ),
+    let (api, local, issuer): (Arc<dyn accounts::api::AccountsApi>, _, _) = match &cfg.accounts {
+        AccountsMode::Sdk { app_secret } => {
+            let sdk = accounts::api::SdkApi::new(&cfg.accounts_backend_url, &cfg.app_id, app_secret)?;
+            let issuer = match &cfg.accounts_issuer {
+                Some(issuer) => issuer.clone(),
+                None => sdk.issuer().await?,
+            };
+            (Arc::new(sdk), None, issuer)
+        }
         AccountsMode::Local => {
-            let local = Arc::new(accounts::local::LocalAccounts::new(&cfg.accounts_url, &cfg.app_id));
-            (local.clone() as Arc<dyn accounts::api::AccountsApi>, Some(local))
+            let issuer = cfg
+                .accounts_issuer
+                .clone()
+                .unwrap_or_else(|| cfg.accounts_backend_url.clone());
+            let local = Arc::new(accounts::local::LocalAccounts::new(&issuer, &cfg.app_id));
+            (
+                local.clone() as Arc<dyn accounts::api::AccountsApi>,
+                Some(local),
+                issuer,
+            )
         }
     };
-    let accounts = accounts::Accounts::new(&cfg.app_id, &cfg.accounts_url, api.clone(), local, pool.clone());
+    let accounts = accounts::Accounts::new(&cfg.app_id, &issuer, api.clone(), local, pool.clone());
+    cfg.accounts_issuer = Some(issuer);
     accounts.prefetch().await;
     let proofs = Arc::new(proofs::ProofStore::new(pool.clone(), cfg.delegation_key.clone(), api));
     let files: files::DynFiles = match &cfg.files {
@@ -78,7 +87,7 @@ pub async fn build(cfg: Config) -> anyhow::Result<Shared> {
     let (notifier, local_ting): (ting::DynNotifier, _) = match &cfg.ting {
         TingMode::Off => {
             tracing::warn!(
-                "notifications through Ting are off (EXTEND_TING_URL is unset): requests and wake requests are shown on the \
+                "notifications through Ting are off (SILICON_TING_BACKEND_URL is unset): requests and wake requests are shown on the \
                  website, in the CLI and on the device only"
             );
             (
@@ -102,7 +111,8 @@ pub async fn build(cfg: Config) -> anyhow::Result<Shared> {
         }
     };
     tracing::info!(
-        accounts = %cfg.accounts_url,
+        accounts = %cfg.accounts_backend_url,
+        issuer = %accounts.issuer,
         app_id = %cfg.app_id,
         mode = if matches!(cfg.accounts, AccountsMode::Local) { "local stand-in" } else { "silicon accounts" },
         "signing in with Silicon Accounts"

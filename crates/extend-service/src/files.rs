@@ -170,9 +170,9 @@ pub fn trash_operation_id(file_id: Uuid) -> Uuid {
 
 pub struct BriefcaseFiles {
     http: reqwest::Client,
-    /// Briefcase's API origin (`EXTEND_BRIEFCASE_URL`).
+    /// Briefcase's backend (`SILICON_BRIEFCASE_BACKEND_URL`).
     api_url: String,
-    /// Briefcase's website (`EXTEND_BRIEFCASE_WEB_URL`), for the file links Extend shows.
+    /// Briefcase's website (`SILICON_BRIEFCASE_URL`), for the file links Extend shows.
     web_url: String,
     app_id: String,
     proofs: Arc<ProofStore>,

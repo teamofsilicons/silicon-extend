@@ -283,7 +283,7 @@ impl Directory {
                     return Err(AppError::invalid(format!(
                         "No {word} {given} exists in Silicon Accounts (ids are current ids; an account that changed its id is found by its new one)."
                     ))
-                    .hint("Check the id on accounts.teamofsilicons.com, or ask its owner for it."));
+                    .hint("Check the id in Silicon Accounts, or ask its owner for it."));
                 }
             }
         } else if super::is_account_uuid(given) {

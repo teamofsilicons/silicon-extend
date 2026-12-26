@@ -70,7 +70,10 @@ pub async fn create(
                 input.app_version, state.cfg.device_app_min_version
             ),
         )
-        .hint("Download the latest Extend app from extend.teamofsilicons.com."));
+        .hint(format!(
+            "Download the latest Extend app from {}.",
+            extend_protocol::endpoints::website_name()
+        )));
     }
     let created = insert_enrollment(
         &state,

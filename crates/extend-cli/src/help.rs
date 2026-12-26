@@ -2,6 +2,7 @@
 //! it's usually used with other commands, its arguments and flags, and the nodes under it.
 
 use extend_protocol::capability::{COMMANDS, CommandSpec, Origin};
+use extend_protocol::endpoints;
 
 pub struct Node {
     pub path: &'static str,
@@ -14,9 +15,7 @@ pub struct Node {
 }
 
 pub const REPO: &str = "https://github.com/teamofsilicons/silicon-extend";
-pub const DOCS: &str = "https://extend.teamofsilicons.com/docs";
 pub const CRATE: &str = "https://crates.io/crates/silicon-extend-client";
-pub const WEBSITE: &str = "https://extend.teamofsilicons.com";
 /// How to install the CLI. Silicon Apps keeps it up to date from then on.
 pub const INSTALL: &str = "silicon-apps install extend";
 
@@ -76,7 +75,7 @@ The tokens are kept in the state directory (auth.json, readable only by you) and
         path: "accounts",
         usage: "extend accounts [--json]",
         who: "anyone, no sign-in",
-        purpose: "Where Extend's accounts come from and how to sign in: Extend's app id in Silicon Accounts, the Silicon Accounts and Extend URLs this CLI uses, and its version.",
+        purpose: "Where Extend's accounts come from and how to sign in: Extend's app id in Silicon Accounts, the Silicon Accounts and Extend backends this CLI uses, and its version.",
         used_with: "Answers with no network and no sign-in, and always exits 0. A Silicon uses app_id to mint a short-lived token: `silicon-accounts login --app extend -q`.",
         flags: &[(
             "--json",
@@ -125,7 +124,7 @@ The tokens are kept in the state directory (auth.json, readable only by you) and
         usage: "extend config ls | get <key> | set <key> <value> | unset <key> | home <dir> [--use-existing]",
         who: "anyone",
         purpose: "Read and change CLI settings, and where state is kept.",
-        used_with: "Settings (each value is checked): api_url and accounts_url (https, or http for localhost, 127.0.0.1 or [::1]; EXTEND_API_URL and ACCOUNTS_URL override them), output text|json, screenshot_scale 0.01–1, self_destruct 1m–30d, download_dir <existing directory>, color auto|always|never. \
+        used_with: "Settings (each value is checked): extend-backend-url, accounts-backend-url and extend-url (https, or http for localhost, 127.0.0.1 or [::1]; the flags of the same names and SILICON_EXTEND_BACKEND_URL, SILICON_ACCOUNTS_BACKEND_URL and SILICON_EXTEND_URL override them), output text|json, screenshot_scale 0.01–1, self_destruct 1m–30d, download_dir <existing directory>, color auto|always|never. \
 `extend config home <dir>` moves the saved sign-in, settings and sessions to <dir>/.extend (default $SILICON_HOME/.extend or ~/.extend); if <dir> already holds Extend state it refuses, unless --use-existing switches to that state and leaves this one where it is.",
         flags: &[(
             "--use-existing",
@@ -552,6 +551,18 @@ pub const GLOBAL_FLAGS: &[(&str, &str)] = &[
         "use this session instead of the connected one (also EXTEND_SESSION)",
     ),
     ("--timeout <ms>", "device command deadline, 1000–300000 (default 30000)"),
+    (
+        "--extend-backend-url <url>",
+        "the Extend to use (also SILICON_EXTEND_BACKEND_URL, or the setting extend-backend-url)",
+    ),
+    (
+        "--accounts-backend-url <url>",
+        "the Silicon Accounts to sign in at (also SILICON_ACCOUNTS_BACKEND_URL, or the setting accounts-backend-url)",
+    ),
+    (
+        "--extend-url <url>",
+        "Extend's website, for printed links (also SILICON_EXTEND_URL, or the setting extend-url)",
+    ),
     ("-h, --help", "help for this part of the tree"),
     ("-V, --version", "versions, and whether this CLI is current"),
     (
@@ -692,10 +703,11 @@ pub fn render_device_command(name: &str, connected: Option<&Connected>) -> Optio
             "They may come before or after the command's arguments. `--` ends Extend's flags: everything after it goes to the device as written, even `-h` or `--json`.\n"
         }
     };
+    let docs = endpoints::docs();
     let more = match (name, c.origin) {
-        ("click", _) => format!("\nOn Android TV, element clicks need the Extend app 1.1 or newer and Accessibility. They use the element's click action, then remote selection or Android debugging where available; they do not require a mouse or touch screen. Older TV apps can use `find <text> click`. Coordinate, repeated and held clicks still depend on Android accepting gesture injection.\nArgument details: {DOCS}/cli\n"),
+        ("click", _) => format!("\nOn Android TV, element clicks need the Extend app 1.1 or newer and Accessibility. They use the element's click action, then remote selection or Android debugging where available; they do not require a mouse or touch screen. Older TV apps can use `find <text> click`. Coordinate, repeated and held clicks still depend on Android accepting gesture injection.\nArgument details: {docs}/cli\n"),
         ("display", _) => "\nFor --image and --video, pass a local file, a public media URL, or file:<file_id> (the bare UUID and the stored Extend/Briefcase link also work). Extend reads stored files as you: only unexpired files you may read are allowed. Stored and local files share the command's 8-file, 8-MiB attachment limit.\nExample: extend display show --image file:<file_id>\n".into(),
-        (_, Origin::AgentDevice) => format!("\nArgument details: {DOCS}/cli\n"),
+        (_, Origin::AgentDevice) => format!("\nArgument details: {docs}/cli\n"),
         (_, Origin::Extend) => String::new(),
     };
     let note = connected
@@ -809,8 +821,9 @@ Commands (extend <command> --help goes deeper)\n",
     for (f, d) in GLOBAL_FLAGS {
         s.push_str(&format!("  {f:<24} {d}\n"));
     }
+    let docs = endpoints::docs();
     s.push_str(&format!(
-        "\nState lives in {} (move it with `extend config home <dir>`).\nDocs {DOCS} · Source {REPO} · Rust crate {CRATE}\nFound a bug? `extend report \"...\" --pr <link>` — Extend is open source, patches welcome.\n",
+        "\nState lives in {} (move it with `extend config home <dir>`).\nDocs {docs} · Source {REPO} · Rust crate {CRATE}\nFound a bug? `extend report \"...\" --pr <link>` — Extend is open source, patches welcome.\n",
         crate::store::root().display()
     ));
     s

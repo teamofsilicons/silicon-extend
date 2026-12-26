@@ -38,25 +38,24 @@ production):
   the stand-in's `/dev/accounts/v1/oauth/token` exchanges and refreshes it:
 
   ```sh
-  export EXTEND_API_URL=http://127.0.0.1:8480 ACCOUNTS_URL=http://127.0.0.1:8480/dev/accounts
-  curl -s -XPOST "$ACCOUNTS_URL/slt" -H 'content-type: application/json' \
+  export SILICON_EXTEND_BACKEND_URL=http://127.0.0.1:8480 SILICON_ACCOUNTS_BACKEND_URL=http://127.0.0.1:8480/dev/accounts
+  curl -s -XPOST "$SILICON_ACCOUNTS_BACKEND_URL/slt" -H 'content-type: application/json' \
     -d '{"type":"slt","data":{"id":"si:scout","custodian":"c:ada"}}' |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["slt"])' | extend login --slt-stdin
   ```
 - **Local files**: stored under `EXTEND_DATA_DIR/files`, served at `/dev/files/{id}`.
 - **Local Ting** (`EXTEND_TING_MODE=local`): Tings are recorded; `GET /dev/ting` lists them. Without
-  `EXTEND_TING_URL` or this, notifications are off and requests stay visible on the website, in the
+  `SILICON_TING_BACKEND_URL` or this, notifications are off and requests stay visible on the website, in the
   CLI and on the device.
 
-Against the local Silicon Accounts stack (accounts on `http://localhost:9590`, its API on
-`http://127.0.0.1:9589`): set `ACCOUNTS_URL`, `ACCOUNTS_API_URL`, `EXTEND_APP_SECRET` and
-`EXTEND_ACCOUNTS_WEBHOOK_SECRET` instead of `EXTEND_ACCOUNTS_MODE` (`crates/extend-service/.env.example`
+Against the local Silicon Accounts stack (its backend on `http://127.0.0.1:9589`): set
+`SILICON_ACCOUNTS_BACKEND_URL`, `EXTEND_APP_SECRET` and `EXTEND_ACCOUNTS_WEBHOOK_SECRET` instead of `EXTEND_ACCOUNTS_MODE` (`crates/extend-service/.env.example`
 lists every variable). `tests/real_accounts.rs` runs the service against that stack when given a
 fresh Carbon and Silicon signed in to `extend` (see the file).
 
 The shared development service limits new enrollments to 60 per hour per address, in memory. When
 several people or agents run end-to-end lanes, start your own instance with the same `e2e/dev.env`
-but another `EXTEND_BIND`/`EXTEND_PUBLIC_URL` port, its own `EXTEND_DATABASE_URL` database and its
+but another `EXTEND_BIND`/`SILICON_EXTEND_BACKEND_URL` port, its own `EXTEND_DATABASE_URL` database and its
 own `EXTEND_DATA_DIR`, and point the lane at it (`bash e2e/cli-e2e.sh http://127.0.0.1:<port>`).
 
 ## Tests
@@ -66,7 +65,7 @@ own `EXTEND_DATA_DIR`, and point the lane at it (`bash e2e/cli-e2e.sh http://127
 | `cargo test --workspace` | Unit tests everywhere, plus the service suites against real PostgreSQL (`EXTEND_TEST_ADMIN_URL`), real HTTP/WebSocket and scripted devices: `e2e.rs` (pairing, sessions, relay, files, takeover, revocation, idle and pair expiry, versioning), `core_gaps.rs` (the idle hold, sessions ending mid-command, sign-outs, Ting enrolment and retries, self-destruct, downloads, warnings, requests), `devices_gaps.rs` (removed devices, hosted devices, paging), `multi_carbon.rs` (several Carbons per device, sides, the custodian circle), `authz.rs` (every route family), `accounts_auth.rs`, `accounts_webhook.rs`, `accounts_migration.rs` (schema 9 and `identity apply`), `accounts_stub.rs` and `cross_app_stub.rs` (Silicon Accounts, Briefcase and Ting over HTTP stand-ins), and `contracts.rs` (versioning and the contract replay). `tests/real_accounts.rs` runs only with a local Accounts stack's values set. The suites leave throwaway databases (`extend_*`); `e2e/clean-test-dbs.sh` drops them |
 | `cargo test -p silicon-extend-client --test contract_fixtures` and `cargo test -p extend-service --test contracts` | Consumer contracts: the client's recorded fixtures still match what it sends, and a real service accepts every fixture in `contracts/` (`contracts/README.md`) |
 | `cargo test -p silicon-extend-cli` | Includes `tests/device_args.rs`: the real binary against a fake service, reading the exact arguments a device receives |
-| `bash e2e/cli-e2e.sh [api_url]` | The `extend` CLI end to end against a running service with `e2e/dev.env`'s stand-ins and `examples/fake_device`: every account signs in with a short-lived token from the Silicon Accounts stand-in, then pairing, access by id, sessions and device commands, files, requests between Silicons of one custodian and of another, takeover, waking, setup retry, the custodian's views, sign-out ending sessions, and the removed Extend 3 spellings. CI runs it |
+| `bash e2e/cli-e2e.sh [backend]` | The `extend` CLI end to end against a running service with `e2e/dev.env`'s stand-ins and `examples/fake_device`: every account signs in with a short-lived token from the Silicon Accounts stand-in, then pairing, access by id, sessions and device commands, files, requests between Silicons of one custodian and of another, takeover, waking, setup retry, the custodian's views, sign-out ending sessions, and the removed Extend 3 spellings. CI runs it |
 | `python3 -m unittest discover -s scripts -p 'test_*.py'` | The Silicon Apps packager (`scripts/package-apps.sh`): its refusals, the discovery checks, and a full pack with the real `silicon-apps` when 0.2 is installed |
 | `python3 -m unittest discover -s deploy/aws -p 'test_*.py'` | The production host's environment renderer against fixtures, and `refresh-host-helper.py` |
 | `python3 apps/desktop/macos/banner-native-e2e.py` | macOS production banner in an owned fake-agent app: native frame, controls, focus and timeout checks. `--interactive` leaves only that fixture open for a human drag check. No real driver, service, TCC change or installed-app mutation. |

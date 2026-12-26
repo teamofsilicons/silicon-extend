@@ -62,26 +62,36 @@ class RuntimeRendererTests(unittest.TestCase):
         values, log = self.render({})
         for key, value in SECRETS.items():
             self.assertEqual(values[key], value)
-        self.assertEqual(values["ACCOUNTS_URL"], "https://accounts.teamofsilicons.com")
         self.assertEqual(values["EXTEND_APP_ID"], "extend")
         self.assertEqual(values["EXTEND_ENVIRONMENT"], "production")
-        self.assertEqual(values["EXTEND_PUBLIC_URL"], "https://fixture.example.invalid")
-        self.assertNotIn("ACCOUNTS_API_URL", values)
+        self.assertEqual(values["SILICON_EXTEND_BACKEND_URL"], "https://fixture.example.invalid")
+        # The other addresses' defaults are the service's own.
+        self.assertEqual([key for key in values if key.endswith("_URL")],
+                         ["EXTEND_DATABASE_URL", "SILICON_EXTEND_BACKEND_URL"])
         self.assertEqual(log, "")
 
     def test_ting_stays_off_unless_the_secret_turns_it_on(self):
         values, _ = self.render({})
-        self.assertNotIn("EXTEND_TING_URL", values)
-        values, _ = self.render({"EXTEND_TING_URL": "https://backend.ting.teamofsilicons.com"})
-        self.assertEqual(values["EXTEND_TING_URL"], "https://backend.ting.teamofsilicons.com")
+        self.assertNotIn("SILICON_TING_BACKEND_URL", values)
+        values, _ = self.render({"SILICON_TING_BACKEND_URL": "https://backend.ting.teamofsilicons.com"})
+        self.assertEqual(values["SILICON_TING_BACKEND_URL"], "https://backend.ting.teamofsilicons.com")
 
     def test_the_secret_can_point_at_another_silicon_accounts(self):
-        values, _ = self.render({"ACCOUNTS_URL": "https://accounts.example.invalid",
-                                 "ACCOUNTS_API_URL": "https://accounts-api.example.invalid",
+        values, _ = self.render({"SILICON_ACCOUNTS_BACKEND_URL": "https://backend.accounts.example.invalid",
                                  "EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET": "fixture-only-previous"})
-        self.assertEqual(values["ACCOUNTS_URL"], "https://accounts.example.invalid")
-        self.assertEqual(values["ACCOUNTS_API_URL"], "https://accounts-api.example.invalid")
+        self.assertEqual(values["SILICON_ACCOUNTS_BACKEND_URL"], "https://backend.accounts.example.invalid")
         self.assertEqual(values["EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET"], "fixture-only-previous")
+
+    def test_an_address_under_its_old_name_stops_the_release(self):
+        for old, new in (("ACCOUNTS_URL", "SILICON_ACCOUNTS_BACKEND_URL"), ("EXTEND_BRIEFCASE_URL", "SILICON_BRIEFCASE_BACKEND_URL"),
+                         ("EXTEND_TING_URL", "SILICON_TING_BACKEND_URL"), ("EXTEND_WEBSITE_URL", "SILICON_EXTEND_URL")):
+            with self.subTest(old=old):
+                with self.assertRaisesRegex(SystemExit, f"{old}, whose name is now {new}"):
+                    self.render({old: "https://fixture.example.invalid"})
+                values, log = self.render({old: "https://old.example.invalid", new: "https://new.example.invalid"})
+                self.assertEqual(values[new], "https://new.example.invalid")
+                self.assertNotIn(old, values)
+                self.assertIn(old, log)
 
     def test_every_required_secret_is_named_when_missing(self):
         for key in SECRETS:
@@ -122,7 +132,7 @@ class RuntimeRendererTests(unittest.TestCase):
         self.assertEqual(values["EXTEND_API_V2_CLI"], ">=4.0.0, <5.0.0")
 
     def test_controls_cannot_inject_another_environment_assignment(self):
-        for key in [*self.tuning, "ACCOUNTS_URL", "EXTEND_TING_URL"]:
+        for key in [*self.tuning, "SILICON_ACCOUNTS_BACKEND_URL", "SILICON_TING_BACKEND_URL"]:
             with self.subTest(key=key), self.assertRaisesRegex(SystemExit, key):
                 self.render({key: "1\nEXTEND_ENVIRONMENT=development"})
 

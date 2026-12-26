@@ -48,7 +48,7 @@ A scheduler in the service runs every 2 seconds:
   becomes `failed` ("the request ended before delivery"); woken and declined Tings give up 30 minutes
   after their request ended. A recipient who turned Extend off in Ting stops the retries until "Turn
   on". An `idempotency_conflict` answer counts as delivered. While Ting is off on the server
-  (`EXTEND_TING_URL` unset), nothing is sent or retried: requests are recorded `failed` with why and
+  (`SILICON_TING_BACKEND_URL` unset), nothing is sent or retried: requests are recorded `failed` with why and
   stay visible on the website, in the CLI and on the device. Requests stored before Extend 4 (no
   frozen body) can't be sent and are marked failed with why.
 - At start, after a rollback to 1.0.0, the service restores the grants the down step set aside
@@ -83,7 +83,7 @@ isn't awake gets the wake hint.
 
 ## Extend's Ting types
 
-Extend sends four notification types through Ting (when `EXTEND_TING_URL` is set):
+Extend sends four notification types through Ting (when `SILICON_TING_BACKEND_URL` is set):
 
 | Type | Description it is registered with |
 |---|---|

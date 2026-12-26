@@ -56,11 +56,12 @@ async fn extend_signs_in_with_a_real_silicon_accounts() {
         eprintln!("skipped: set EXTEND_REAL_APP_SECRET, EXTEND_REAL_CARBON_TOKEN and EXTEND_REAL_SILICON_TOKEN");
         return;
     };
-    let (url, api_url, secret) = (s.url.clone(), s.api_url.clone(), s.secret.clone());
+    let (api_url, secret) = (s.api_url.clone(), s.secret.clone());
     let env = start_config(move |c| {
         c.accounts = AccountsMode::Sdk { app_secret: secret };
-        c.accounts_url = url;
-        c.accounts_api_url = api_url;
+        // Only the backend address is set: the issuer comes from its discovery document.
+        c.accounts_issuer = None;
+        c.accounts_backend_url = api_url;
         c.ting = TingMode::Local;
     })
     .await;

@@ -138,9 +138,14 @@ run 15-close close; ok 15-close
 
 if [[ -n "${EXTEND_E2E_SERVICE:-}" ]]; then
   log "Full agent against $EXTEND_E2E_SERVICE"
-  S="$EXTEND_E2E_SERVICE"
+  # The app takes plain http from its own machine only: the host's service answers on 127.0.0.1 here.
+  FORWARD_PORT="${EXTEND_E2E_SERVICE##*:}"; FORWARD_PORT="${FORWARD_PORT%/}"
+  python3 /src/apps/desktop/linux-e2e/forward-service.py "$EXTEND_E2E_SERVICE" "$FORWARD_PORT" 2>/tmp/forward.err &
+  FORWARD=$!
+  S="http://127.0.0.1:$FORWARD_PORT"
+  for _ in $(seq 50); do curl -fsS "$S/api/version" >/dev/null 2>&1 && break; sleep 0.1; done
   curl -fsS "$S/api/version" >/dev/null || fail "service unreachable at $S"
-  "$BA" run --headless --service-url "$S" >/tmp/agent.out 2>/tmp/agent.err &
+  "$BA" run --headless --extend-backend-url "$S" >/tmp/agent.out 2>/tmp/agent.err &
   AGENT=$!
   for _ in $(seq 100); do jq -e .pairing.code "$SILICON_HOME/.extend-agent/status.json" >/dev/null 2>&1 && break; sleep 0.1; done
   CODE=$(jq -r .pairing.code "$SILICON_HOME/.extend-agent/status.json")
@@ -166,7 +171,7 @@ if [[ -n "${EXTEND_E2E_SERVICE:-}" ]]; then
   cmd '{"type":"command","data":{"command":"screenshot","args":["linux"]}}' | jq -c '.data | {ok, text, files: [.files[] | {name, kind, size_bytes, url}], error}'
   cmd '{"type":"command","data":{"command":"terminal","args":["run","uname -sm"]}}' | jq -c '.data | {ok, output}'
   grep -q "si:chef is using this computer" /tmp/agent.out || fail "in-use indicator"
-  "$BA" --service-url "$S" stop
+  "$BA" --extend-backend-url "$S" stop
   sleep 1
   curl -fsS "$S/api/v1/sessions/$SID" -H "authorization: Bearer $ST" "${H[@]}" | jq -c '.data | {state, end_reason}'
   curl -fsS -o /dev/null -w "remove device: %{http_code}\n" -X DELETE "$S/api/v1/devices/$DEV" -H "authorization: Bearer $CT" "${H[@]}" -d "{\"type\":\"confirmation\",\"data\":{\"confirm\":\"$DEV\"}}"
@@ -174,6 +179,7 @@ if [[ -n "${EXTEND_E2E_SERVICE:-}" ]]; then
   cat /tmp/agent.out
   [[ ! -e "$SILICON_HOME/.extend-agent/credential.json" ]] || fail "credential kept after unpair"
   kill -TERM "$AGENT"; wait "$AGENT" || true
+  kill "$FORWARD"; wait "$FORWARD" 2>/dev/null || true
 fi
 
 log "Linux e2e passed"

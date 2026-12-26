@@ -2,11 +2,12 @@
 import type { Metadata } from "next";
 import { CodeBlock } from "@/components/site/code-block";
 import { SitePage } from "@/components/site/site-page";
+import { backendOrigin } from "@/lib/server/site";
 
-const base = "https://api.extend.teamofsilicons.com";
 export const metadata: Metadata = { title: "Interface API" };
 
 export default function InterfaceGuide() {
+  const base = backendOrigin();
   return (
     <SitePage path="/docs/interfaces" title="Extend interface API" description="Use Extend from your own frontend with the signed-in account’s devices, contacts and organizations.">
       <h2>Connect an interface</h2>
@@ -17,7 +18,7 @@ export default function InterfaceGuide() {
         interface secret and refresh flow. The API also accepts browser
         requests with an explicit bearer token and credentials omitted.
       </p>
-      <CodeBlock lang="ts" title="Read devices" code={'const origin = "https://api.extend.teamofsilicons.com";\nconst headers = { Authorization: "Bearer " + apps.extend.access_token };\nconst response = await fetch(origin + "/api/v2/devices?limit=25", { headers, credentials: "omit" });\nconst reply = await response.json();\nif (!response.ok) throw new Error(reply.data.message);\nconst { items, next_cursor } = reply.data;'} />
+      <CodeBlock lang="ts" title="Read devices" code={`const origin = "${base}";\n` + 'const headers = { Authorization: "Bearer " + apps.extend.access_token };\nconst response = await fetch(origin + "/api/v2/devices?limit=25", { headers, credentials: "omit" });\nconst reply = await response.json();\nif (!response.ok) throw new Error(reply.data.message);\nconst { items, next_cursor } = reply.data;'} />
       <p>
         Responses use a type and data envelope. An empty device page is{" "}
         <code>

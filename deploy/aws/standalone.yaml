@@ -338,10 +338,11 @@ Resources:
             required = ('EXTEND_DATABASE_URL', 'EXTEND_APP_SECRET', 'EXTEND_ACCOUNTS_WEBHOOK_SECRET',
                         'EXTEND_DELEGATION_ENCRYPTION_KEY', 'EXTEND_POSTMARK_SERVER_TOKEN',
                         'EXTEND_REPORT_RECIPIENTS')
-            optional = ('ACCOUNTS_URL', 'ACCOUNTS_API_URL', 'EXTEND_APP_ID',
-                        'EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET',
-                        'EXTEND_BRIEFCASE_URL', 'EXTEND_BRIEFCASE_WEB_URL', 'EXTEND_TING_URL',
-                        'EXTEND_WEBSITE_URL', 'EXTEND_DOCS_URL', 'EXTEND_REPOSITORY_URL',
+            # The addresses have their defaults in the service (extend_protocol::endpoints).
+            optional = ('SILICON_ACCOUNTS_BACKEND_URL', 'SILICON_BRIEFCASE_BACKEND_URL', 'SILICON_BRIEFCASE_URL',
+                        'SILICON_CONTACTS_BACKEND_URL', 'SILICON_ORGANIZATIONS_BACKEND_URL',
+                        'SILICON_TING_BACKEND_URL', 'SILICON_EXTEND_URL',
+                        'EXTEND_APP_ID', 'EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET', 'EXTEND_REPOSITORY_URL',
                         'EXTEND_CORS_ORIGINS', 'EXTEND_DEVICE_APP_MIN_VERSION', 'EXTEND_LOG',
                         'EXTEND_MAX_PAIRS_PER_DEVICE')
             # Extend 3's settings. They may stay in the secret until 4.0 is confirmed (a rollback to
@@ -356,6 +357,19 @@ Resources:
             # Extend records no telemetry (4.1): the Space Station key of the old export never
             # reaches the service either.
             removed = ('EXTEND_SPACE_STATION_KEY',)
+            # Addresses under names Extend no longer reads. One set only under its old name stops the
+            # release: the service would call the default address instead of the one asked for.
+            renamed = {'ACCOUNTS_API_URL': 'SILICON_ACCOUNTS_BACKEND_URL', 'ACCOUNTS_URL': 'SILICON_ACCOUNTS_BACKEND_URL',
+                       'EXTEND_BRIEFCASE_URL': 'SILICON_BRIEFCASE_BACKEND_URL',
+                       'EXTEND_BRIEFCASE_WEB_URL': 'SILICON_BRIEFCASE_URL',
+                       'EXTEND_CONTACTS_URL': 'SILICON_CONTACTS_BACKEND_URL',
+                       'EXTEND_ORGANIZATIONS_URL': 'SILICON_ORGANIZATIONS_BACKEND_URL',
+                       'EXTEND_TING_URL': 'SILICON_TING_BACKEND_URL',
+                       'EXTEND_WEBSITE_URL': 'SILICON_EXTEND_URL', 'EXTEND_DOCS_URL': 'SILICON_EXTEND_URL'}
+            for old, new in renamed.items():
+                if old in source and new not in source:
+                    raise SystemExit('the runtime secret sets ' + old + ', whose name is now ' + new +
+                                     ': set ' + new + ' and remove ' + old)
             def clean(key, value):
                 if not isinstance(value, str) or not value or any(ord(c) in (0, 10, 13) for c in value):
                     raise SystemExit('runtime secret value missing or malformed: ' + key)
@@ -378,15 +392,10 @@ Resources:
                 print('extend-render-env: ignoring unknown keys in the runtime secret: ' + ', '.join(ignored))
             if 'sslmode=verify-full' not in values['EXTEND_DATABASE_URL']:
                 raise SystemExit('EXTEND_DATABASE_URL must use sslmode=verify-full&sslrootcert=/etc/ssl/rds/global-bundle.pem')
-            # No default for EXTEND_TING_URL: notifications through Ting stay off unless the secret
+            # No default for SILICON_TING_BACKEND_URL: notifications through Ting stay off unless the secret
             # turns them on (Ting must accept Silicon Accounts proofs from extend first).
             defaults = {
-                'ACCOUNTS_URL': 'https://accounts.teamofsilicons.com',
                 'EXTEND_APP_ID': 'extend',
-                'EXTEND_BRIEFCASE_URL': 'https://backend.briefcase.teamofsilicons.com',
-                'EXTEND_BRIEFCASE_WEB_URL': 'https://briefcase.teamofsilicons.com',
-                'EXTEND_WEBSITE_URL': 'https://extend.teamofsilicons.com',
-                'EXTEND_DOCS_URL': 'https://extend.teamofsilicons.com/docs',
                 'EXTEND_LOG': 'info',
             }
             for k, v in defaults.items():
@@ -394,7 +403,7 @@ Resources:
             values.update({
                 'EXTEND_ENVIRONMENT': 'production',
                 'EXTEND_BIND': '0.0.0.0:8080',
-                'EXTEND_PUBLIC_URL': 'https://' + stack['HOST_NAME'],
+                'SILICON_EXTEND_BACKEND_URL': 'https://' + stack['HOST_NAME'],
                 'EXTEND_DATA_DIR': '/var/lib/extend/data',
                 'EXTEND_LOG_FORMAT': 'json',
                 # Caddy is the only peer on this network; the service reads X-Forwarded-For from it.

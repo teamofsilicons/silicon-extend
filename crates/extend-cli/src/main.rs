@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use extend_protocol::capability::{self, COMMANDS, DeviceKind};
 use extend_protocol::model::*;
-use extend_protocol::{DeviceId, DeviceOs, ErrorCode};
+use extend_protocol::{DeviceId, DeviceOs, ErrorCode, endpoints};
 use serde_json::{Value, json};
 use silicon_extend_client::attachments::{self as attach, AttachmentError, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 use silicon_extend_client::auth::{self as accounts, SignIn};
@@ -34,7 +34,6 @@ use error::{CliError, R};
 use output::{Colors, Out, Stream};
 use signin::{Loaded, Stored};
 
-const DEFAULT_API: &str = "https://api.extend.teamofsilicons.com";
 const USER_AGENT: &str = concat!("extend-cli/", env!("CARGO_PKG_VERSION"));
 /// How a Carbon signs in, and how a Silicon does.
 const CARBON_SIGN_IN: &str = "extend login";
@@ -71,26 +70,73 @@ fn now_s() -> i64 {
 }
 
 impl Ctx {
-    fn api_url(&self) -> String {
-        std::env::var("EXTEND_API_URL")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| self.cfg.get("api_url").cloned())
-            .unwrap_or_else(|| DEFAULT_API.into())
-            .trim()
-            .trim_end_matches('/')
-            .to_owned()
+    /// An address somebody set: with the flag, else the variable, else the setting.
+    fn address(&self, flag: Option<&String>, variable: &str, setting: &str) -> Option<String> {
+        flag.cloned()
+            .or_else(|| std::env::var(variable).ok().filter(|s| !s.trim().is_empty()))
+            .or_else(|| self.cfg.get(setting).cloned())
+            .map(|url| endpoints::trimmed(&url).to_owned())
     }
 
+    fn set_api_url(&self) -> Option<String> {
+        self.address(
+            self.g.extend_backend_url.as_ref(),
+            endpoints::EXTEND_BACKEND_VAR,
+            store::EXTEND_BACKEND_URL,
+        )
+    }
+
+    fn set_accounts_url(&self) -> Option<String> {
+        self.address(
+            self.g.accounts_backend_url.as_ref(),
+            endpoints::ACCOUNTS_BACKEND_VAR,
+            store::ACCOUNTS_BACKEND_URL,
+        )
+    }
+
+    /// Extend's backend, which this command calls.
+    fn api_url(&self) -> String {
+        self.set_api_url().unwrap_or_else(|| endpoints::EXTEND_BACKEND.into())
+    }
+
+    /// Silicon Accounts' backend, where this command signs in.
     fn accounts_url(&self) -> String {
-        std::env::var("ACCOUNTS_URL")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| self.cfg.get("accounts_url").cloned())
-            .unwrap_or_else(|| accounts::DEFAULT_ACCOUNTS_URL.into())
-            .trim()
-            .trim_end_matches('/')
-            .to_owned()
+        self.set_accounts_url()
+            .unwrap_or_else(|| endpoints::ACCOUNTS_BACKEND.into())
+    }
+
+    /// Refuses an address set only under a name that is no longer read (an environment variable,
+    /// or a saved setting): this command would reach the default address instead of that one.
+    fn check_renamed_addresses(&self) -> R<()> {
+        let set = |name: &str| match name {
+            endpoints::EXTEND_BACKEND_VAR => self.set_api_url(),
+            endpoints::ACCOUNTS_BACKEND_VAR => self.set_accounts_url(),
+            old => std::env::var(old).ok(),
+        };
+        if let Some(r) = endpoints::renamed_client_variable(set) {
+            return Err(CliError::usage(
+                format!("{r}. Nothing was sent."),
+                format!("Set {} instead of {}.", r.new, r.old),
+            ));
+        }
+        for (old, new) in store::RENAMED_SETTINGS {
+            let Some(value) = self.cfg.get(*old) else { continue };
+            let replaced = match *new {
+                store::EXTEND_BACKEND_URL => self.set_api_url(),
+                _ => self.set_accounts_url(),
+            };
+            let was_default =
+                [endpoints::EXTEND_BACKEND_BEFORE, endpoints::ACCOUNTS_ISSUER].contains(&endpoints::trimmed(value));
+            if replaced.is_none() && !was_default {
+                return Err(CliError::usage(
+                    format!(
+                        "The saved setting {old} is {value}, but it is no longer read: its name is now {new}. Nothing was sent."
+                    ),
+                    format!("Run `extend config set {new} {value}`, then `extend config unset {old}`."),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn verbose_failure(&self, label: &str, e: &CliError, t: Instant) {
@@ -134,9 +180,10 @@ impl Ctx {
                     "EXTEND_TEST_SECRET is set, but Extend 4 has no test environments: this command would run against {}. Nothing was sent.",
                     self.api_url()
                 ),
-                "Unset EXTEND_TEST_SECRET. To try changes, point EXTEND_API_URL and ACCOUNTS_URL at a local Extend and Silicon Accounts.",
+                "Unset EXTEND_TEST_SECRET. To try changes, point SILICON_EXTEND_BACKEND_URL and SILICON_ACCOUNTS_BACKEND_URL at a local Extend and Silicon Accounts.",
             ));
         }
+        self.check_renamed_addresses()?;
         let url = self.api_url();
         let b = Client::builder(url.clone())
             .user_agent(USER_AGENT)
@@ -217,7 +264,7 @@ impl Ctx {
                 ),
             )
             .hint(format!(
-                "Sign in for this Extend ({how}), or set EXTEND_API_URL and ACCOUNTS_URL back (`extend config ls` shows the settings)."
+                "Sign in for this Extend ({how}), or set the addresses back (`extend config ls` shows the settings; SILICON_EXTEND_BACKEND_URL and SILICON_ACCOUNTS_BACKEND_URL override them)."
             )),
         }
     }
@@ -481,6 +528,21 @@ async fn run(argv: Vec<String>) -> i32 {
         unusable: None,
         out,
     };
+    if let Some(url) = ctx.address(
+        ctx.g.extend_url.as_ref(),
+        endpoints::EXTEND_WEBSITE_VAR,
+        store::EXTEND_URL,
+    ) {
+        match accounts::check_url(&url, "Extend's website URL") {
+            Ok(url) => endpoints::use_website(&url),
+            Err(m) => {
+                return ctx.out.fail(&CliError::usage(
+                    m,
+                    "Check --extend-url, SILICON_EXTEND_URL or `extend config get extend-url`.",
+                ));
+            }
+        }
+    }
     load_sign_in(&mut ctx);
     let started = Instant::now();
     let result = dispatch(&mut ctx, rest).await;
@@ -613,13 +675,13 @@ async fn dispatch(ctx: &mut Ctx, rest: Vec<String>) -> R<i32> {
         "docs" => {
             Args::parse(&args, "docs")?.at_most(0)?;
             ctx.emit(
-                json!({"repository": help::REPO, "docs": help::DOCS, "website": help::WEBSITE, "crate": help::CRATE, "state": store::root(), "install": help::INSTALL, "update": compat::UPDATE}),
+                json!({"repository": help::REPO, "docs": endpoints::docs(), "website": endpoints::website(), "crate": help::CRATE, "state": store::root(), "install": help::INSTALL, "update": compat::UPDATE}),
                 || {
                     format!(
                         "Docs      {}\nSource    {}\nWebsite   {}\nRust      {}\nState     {}\nInstall   {}\nUpdates   automatic through Silicon Apps; check now with `{}`",
-                        help::DOCS,
+                        endpoints::docs(),
                         help::REPO,
-                        help::WEBSITE,
+                        endpoints::website(),
                         help::CRATE,
                         store::root().display(),
                         help::INSTALL,
@@ -741,16 +803,27 @@ fn who_text(s: &Stored) -> String {
 /// The values a sign-in needs, checked before anything is sent: the two URLs and a state directory
 /// that can hold the result.
 fn check_sign_in_setup(ctx: &Ctx) -> R<()> {
-    accounts::check_url(&ctx.accounts_url(), "The Silicon Accounts URL").map_err(|m| {
+    ctx.check_renamed_addresses()?;
+    accounts::check_url(&ctx.accounts_url(), "The Silicon Accounts backend URL").map_err(|m| {
         CliError::usage(
             m,
-            "Set ACCOUNTS_URL (or `extend config set accounts_url <url>`) to the Silicon Accounts to sign in at; production is https://accounts.teamofsilicons.com.",
+            format!(
+                "Give --accounts-backend-url, set {}, or run `extend config set {} <url>`; production is {}.",
+                endpoints::ACCOUNTS_BACKEND_VAR,
+                store::ACCOUNTS_BACKEND_URL,
+                endpoints::ACCOUNTS_BACKEND
+            ),
         )
     })?;
-    accounts::check_url(&ctx.api_url(), "The Extend service URL").map_err(|m| {
+    accounts::check_url(&ctx.api_url(), "The Extend backend URL").map_err(|m| {
         CliError::usage(
             m,
-            "Set EXTEND_API_URL (or `extend config set api_url <url>`); production is https://api.extend.teamofsilicons.com.",
+            format!(
+                "Give --extend-backend-url, set {}, or run `extend config set {} <url>`; production is {}.",
+                endpoints::EXTEND_BACKEND_VAR,
+                store::EXTEND_BACKEND_URL,
+                endpoints::EXTEND_BACKEND
+            ),
         )
     })?;
     signin::check_writable().map_err(|why| {
@@ -791,18 +864,28 @@ async fn check_service_trusts(ctx: &mut Ctx) -> R<()> {
         }
         Err(e) => return Err(e),
     };
+    // Extend names the Accounts it trusts by its issuer, so ours is compared by that name too.
     let ours = ctx.accounts_url();
-    let theirs = info.accounts_url.trim_end_matches('/').to_owned();
-    if theirs != ours || info.app_id != extend_protocol::APP_ID {
+    let theirs = endpoints::trimmed(&info.accounts_url).to_owned();
+    let t = Instant::now();
+    let issuer = ctx.sign_in()?.issuer().await;
+    let issuer = ctx.timed(&format!("GET {ours}/.well-known/openid-configuration"), t, issuer)?;
+    if theirs != issuer || info.app_id != extend_protocol::APP_ID {
+        let backend = if theirs == endpoints::ACCOUNTS_ISSUER {
+            endpoints::ACCOUNTS_BACKEND
+        } else {
+            theirs.as_str()
+        };
         return Err(CliError::usage(
             format!(
-                "The Extend at {} trusts Silicon Accounts at {theirs} (app {}), but this CLI signs in at {ours}. Nothing was sent: a sign-in there wouldn't work here.",
+                "The Extend at {} trusts the Silicon Accounts {theirs} (app {}), but this CLI signs in at {ours}, which is {issuer}. Nothing was sent: a sign-in there wouldn't work here.",
                 ctx.api_url(),
                 info.app_id
             ),
-            format!("Set ACCOUNTS_URL={theirs} (or `extend config set accounts_url {theirs}`), or point EXTEND_API_URL at the Extend that uses {ours}."),
+            format!("Sign in with --accounts-backend-url {backend} (or {}={backend}, or `extend config set {} {backend}`), or point {} at the Extend that uses {issuer}.",
+                endpoints::ACCOUNTS_BACKEND_VAR, store::ACCOUNTS_BACKEND_URL, endpoints::EXTEND_BACKEND_VAR),
         )
-        .details(json!({"reason": "accounts_mismatch", "service_trusts": theirs, "cli_signs_in_at": ours})));
+        .details(json!({"reason": "accounts_mismatch", "service_trusts": theirs, "cli_signs_in_at": ours, "cli_issuer": issuer})));
     }
     Ok(())
 }
@@ -1430,8 +1513,8 @@ fn accounts_info(ctx: &Ctx, args: &[String], path: &str) -> R<i32> {
         "public_client": true,
         "sign_in": {"carbon": CARBON_SIGN_IN, "silicon": SILICON_SIGN_IN},
         "status": "extend login status --json",
-        "website_url": help::WEBSITE,
-        "docs_url": help::DOCS,
+        "website_url": endpoints::website(),
+        "docs_url": endpoints::docs(),
         "repository_url": help::REPO,
         "package_url": help::CRATE,
         "install": help::INSTALL,
@@ -1444,8 +1527,8 @@ fn accounts_info(ctx: &Ctx, args: &[String], path: &str) -> R<i32> {
             ctx.accounts_url(),
             ctx.api_url(),
             env!("CARGO_PKG_VERSION"),
-            help::WEBSITE,
-            help::DOCS
+            endpoints::website(),
+            endpoints::docs()
         )
     });
     Ok(0)
@@ -1693,6 +1776,12 @@ fn unknown_setting(k: &str) -> CliError {
             "Nothing replaces it: `extend device ls` lists every device you can use or paired. `extend config unset team` clears an old value.",
         );
     }
+    if let Some((_, new)) = store::RENAMED_SETTINGS.iter().find(|(old, _)| *old == k) {
+        return CliError::usage(
+            format!("the {k} setting is now {new}"),
+            format!("Use `extend config set {new} <url>`. `extend config unset {k}` clears an old value."),
+        );
+    }
     CliError::usage(
         format!("unknown setting {k:?}"),
         format!(
@@ -1716,17 +1805,17 @@ fn validate_setting(key: &str, v: &str) -> R<String> {
         }
     };
     match key {
-        "api_url" | "accounts_url" => accounts::check_url(v, if key == "api_url" { "The Extend service URL" } else { "The Silicon Accounts URL" })
-            .map_err(|why| {
+        store::EXTEND_BACKEND_URL | store::ACCOUNTS_BACKEND_URL | store::EXTEND_URL => {
+            accounts::check_url(v, "The address").map_err(|why| {
+                let default = store::setting(key).map_or("", |s| s.default);
                 bad(
                     &why,
-                    if key == "api_url" {
-                        "Example: extend config set api_url https://api.extend.teamofsilicons.com (http only for localhost, 127.0.0.1 or [::1])"
-                    } else {
-                        "Example: extend config set accounts_url https://accounts.teamofsilicons.com (http only for localhost, 127.0.0.1 or [::1])"
-                    },
+                    &format!(
+                        "Example: extend config set {key} {default} (http only for localhost, 127.0.0.1 or [::1])"
+                    ),
                 )
-            }),
+            })
+        }
         "output" => one_of(&["text", "json"]),
         "color" => one_of(&["auto", "always", "never"]),
         "screenshot_scale" => match v.parse::<f64>() {
@@ -1782,7 +1871,7 @@ async fn config(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                             .get(st.key)
                             .cloned()
                             .unwrap_or_else(|| format!("(default: {})", st.default));
-                        s.push_str(&format!("{:<18} {value:<36} {}\n", st.key, st.about));
+                        s.push_str(&format!("{:<21} {value:<36} {}\n", st.key, st.about));
                     }
                     s
                 },
@@ -1818,6 +1907,15 @@ async fn config(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 store::save_config(&ctx.cfg)?;
                 ctx.emit(json!({"key": k, "value": null}), || {
                     "Cleared the old team setting, which Extend 4 doesn't use.".into()
+                });
+                return Ok(0);
+            }
+            if let Some((_, new)) = store::RENAMED_SETTINGS.iter().find(|(old, _)| *old == k)
+                && ctx.cfg.remove(&k).is_some()
+            {
+                store::save_config(&ctx.cfg)?;
+                ctx.emit(json!({"key": k, "value": null}), || {
+                    format!("Cleared the old {k} setting. Its name is now {new}.")
                 });
                 return Ok(0);
             }
@@ -2210,7 +2308,10 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                     } else if silicon {
                         "No devices you can use yet. A Carbon gives you access to a device they paired (`extend device access grant <device_id> <your si:id>`); your custodian sees your id with `extend silicon ls`.".into()
                     } else {
-                        "No devices. Pair one at extend.teamofsilicons.com or with `extend device pair <code> --name <name>`.".into()
+                        format!(
+                            "No devices. Pair one at {} or with `extend device pair <code> --name <name>`.",
+                            endpoints::website_name()
+                        )
                     };
                 }
                 let mut s = device_table(&items, silicon, removed, me.as_deref());
@@ -5252,14 +5353,16 @@ mod tests {
             ("screenshot_scale", "7"),
             ("screenshot_scale", "0"),
             ("screenshot_scale", "NaN"),
-            ("api_url", "ftp://x"),
-            ("api_url", "http://example.com"),
-            ("api_url", "http://localhost.evil.com"),
+            ("extend-backend-url", "ftp://x"),
+            ("extend-backend-url", "http://example.com"),
+            ("extend-backend-url", "http://localhost.evil.com"),
             ("output", "yaml"),
             ("self_destruct", "31d"),
             ("team", "acme"),
-            ("accounts_url", "http://accounts.example.com"),
-            ("api_url", "http://10.0.2.2:8480"),
+            ("accounts-backend-url", "http://accounts.example.com"),
+            ("extend-url", "javascript:alert(1)"),
+            ("api_url", "https://x.example"),
+            ("extend-backend-url", "http://10.0.2.2:8480"),
             ("download_dir", "/definitely/not/here"),
         ] {
             let e = validate_setting(k, v).expect_err(&format!("{k} = {v} was accepted"));
@@ -5269,17 +5372,17 @@ mod tests {
             ("color", "never"),
             ("screenshot_scale", "0.01"),
             ("screenshot_scale", "1"),
-            ("api_url", "https://api.extend.teamofsilicons.com"),
-            ("api_url", "http://127.0.0.1:8480"),
+            ("extend-backend-url", "https://backend.extend.teamofsilicons.com"),
+            ("extend-backend-url", "http://127.0.0.1:8480"),
             ("output", "json"),
             ("self_destruct", "90m"),
-            ("accounts_url", "https://accounts.teamofsilicons.com"),
-            ("accounts_url", "http://localhost:9590"),
+            ("accounts-backend-url", "https://backend.accounts.teamofsilicons.com"),
+            ("accounts-backend-url", "http://localhost:9590"),
         ] {
             assert!(validate_setting(k, v).is_ok(), "{k} = {v} was refused");
         }
         assert_eq!(
-            validate_setting("api_url", "https://x.example/").unwrap(),
+            validate_setting("extend-backend-url", "https://x.example/").unwrap(),
             "https://x.example"
         );
         assert!(

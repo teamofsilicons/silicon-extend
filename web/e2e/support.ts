@@ -15,6 +15,9 @@ export const BASE = process.env.E2E_BASE_URL ?? "http://127.0.0.1:4220";
 export const ACCOUNTS = process.env.E2E_ACCOUNTS_URL ?? "http://localhost:9590";
 const MESSAGING = process.env.E2E_MESSAGING_URL ?? "http://127.0.0.1:9592";
 
+/** The Accounts backend the site under test calls; the session it holds names it. */
+export const ACCOUNTS_BACKEND = process.env.SILICON_ACCOUNTS_BACKEND_URL ?? "http://127.0.0.1:9589";
+
 /** A fresh address per run, named after the app: the stack is shared by every app's tests. */
 export const uniqueEmail = (purpose: string) => `${appConfig.appId}-${purpose}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}@example.test`;
 

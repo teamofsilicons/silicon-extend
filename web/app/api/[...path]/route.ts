@@ -1,9 +1,9 @@
 /**
- * /api/* → {APP_API_URL}/*: the API proxy. The browser calls this origin with its sealed session cookie; this handler
+ * /api/* → {SILICON_EXTEND_BACKEND_URL}/*: the API proxy. The browser calls this origin with its sealed session cookie; this handler
  * unseals it, refreshes the access token only when it has under 30 seconds left (the browser's session keeper and page
  * loads refresh well before that), and forwards the request to the app's service with `Authorization: Bearer`:
  *
- *   method, path and query exactly as sent (`/api/v1/items?q=x` → `{APP_API_URL}/v1/items?q=x`), the body streamed,
+ *   method, path and query exactly as sent (`/api/v1/items?q=x` → `{SILICON_EXTEND_BACKEND_URL}/v1/items?q=x`), the body streamed,
  *   and only the headers in lib/server/forward.ts (cookies and the browser's own Authorization never leave this site).
  *
  * The answer comes back streamed with its status and an allowlist of headers, marked private and no-store. A 401 from
@@ -47,7 +47,7 @@ async function handle(request: NextRequest): Promise<NextResponse> {
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]);
   let upstream: Response;
   try {
-    upstream = await fetch(`${env.appApiUrl}/${path}${request.nextUrl.search}`, {
+    upstream = await fetch(`${env.extendBackendUrl}/${path}${request.nextUrl.search}`, {
       method,
       headers: forwardRequestHeaders(request.headers, session.at, clientHeaders(request)),
       body: hasBody ? request.body : undefined,

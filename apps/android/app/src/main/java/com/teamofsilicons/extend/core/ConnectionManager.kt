@@ -4,6 +4,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import com.teamofsilicons.extend.Extend
 import com.teamofsilicons.extend.config.DeviceInfo
+import com.teamofsilicons.extend.config.Endpoints
 import com.teamofsilicons.extend.net.ApiException
 import com.teamofsilicons.extend.net.Connection
 import com.teamofsilicons.extend.net.Socket
@@ -318,7 +319,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
 
     override fun state(link: PairLink, state: Link, detail: String?) {
         val why = detail ?: if (state == Link.UPGRADE_REQUIRED) {
-            "This version of ${DeviceInfo.appName(extend.isTv)} is too old. Install the latest from extend.teamofsilicons.com."
+            "This version of ${DeviceInfo.appName(extend.isTv)} is too old. Install the latest from ${Endpoints.website(config.serviceUrl)}."
         } else null
         extend.update { s ->
             val rows = s.pairs.map { if (it.deviceId == link.deviceId) it.copy(link = state, linkDetail = why) else it }
@@ -699,7 +700,7 @@ object AddPairMessages {
         return when (e.status) {
             404 -> "The Extend service this $noun uses is too old for this. Pairing with another Carbon needs Silicon Extend 1.1 on the service."
             409 -> (message ?: "This $noun is paired to as many Carbons as Extend allows") + "."
-            426 -> "This version of the Extend app is too old for this. Install the latest from extend.teamofsilicons.com."
+            426 -> "This version of the Extend app is too old for this. Install the latest from the Extend website."
             401 -> "This $noun's pair no longer works, so it can't add another Carbon."
             else -> (message ?: "Extend refused a code for another Carbon (HTTP ${e.status})") + "."
         }

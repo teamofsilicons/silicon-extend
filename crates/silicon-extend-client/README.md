@@ -19,10 +19,10 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 use silicon_extend_client::{Client, DeviceQuery, auth::SignIn};
 
 // A Silicon: the short-lived token comes from `silicon-accounts login --app extend -q`.
-let sign_in = SignIn::new("https://accounts.teamofsilicons.com")?;
+let sign_in = SignIn::new("https://backend.accounts.teamofsilicons.com")?;
 let tokens = sign_in.exchange_slt(&slt).await?;
 
-let client = Client::connect("https://api.extend.teamofsilicons.com").await?;
+let client = Client::connect("https://backend.extend.teamofsilicons.com").await?;
 let me = client.authed(tokens.access_token.expose());
 let devices = me.devices(DeviceQuery::default()).await?;
 ```

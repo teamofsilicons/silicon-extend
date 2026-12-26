@@ -16,7 +16,7 @@ use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
-use extend_protocol::{ErrorCode, TESTING_SECRET_HEADER, ids};
+use extend_protocol::{ErrorCode, TESTING_SECRET_HEADER, endpoints, ids};
 use sqlx::PgPool;
 use tokio::sync::RwLock;
 
@@ -157,7 +157,10 @@ impl Auth {
                 ErrorCode::CarbonOnly,
                 format!("Only Carbons can do this; {} is a Silicon.", self.p.public_id()),
             )
-            .hint("Ask the Carbon who owns the device to do it on extend.teamofsilicons.com or with the extend CLI."))
+            .hint(format!(
+                "Ask the Carbon who owns the device to do it on {} or with the extend CLI.",
+                endpoints::website_name()
+            )))
         }
     }
 
@@ -181,10 +184,11 @@ impl FromRequestParts<Shared> for Auth {
     type Rejection = AppError;
     async fn from_request_parts(parts: &mut Parts, state: &Shared) -> AppResult<Self> {
         let token = bearer(&parts.headers).ok_or_else(|| {
-            AppError::new(ErrorCode::NotSignedIn, "No access token was sent.").hint(
+            AppError::new(ErrorCode::NotSignedIn, "No access token was sent.").hint(format!(
                 "Sign in with `extend login` (Carbons) or `silicon-accounts login --app extend -q | extend login --slt-stdin` \
-                 (Silicons), or at extend.teamofsilicons.com, then send Authorization: Bearer <access token>.",
-            )
+                 (Silicons), or at {}, then send Authorization: Bearer <access token>.",
+                endpoints::website_name()
+            ))
         })?;
         let p = state.accounts.authenticate(token).await?;
         let isi = header(parts, "x-silicon-isi")

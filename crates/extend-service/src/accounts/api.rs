@@ -57,8 +57,7 @@ pub struct SdkApi {
 }
 
 impl SdkApi {
-    /// `api_url` is where Extend reaches Accounts server to server (`ACCOUNTS_API_URL`, else
-    /// `ACCOUNTS_URL`). Plain http is accepted only for this machine (the local stack).
+    /// `api_url` is Silicon Accounts' backend (`SILICON_ACCOUNTS_BACKEND_URL`). Plain http is accepted only for this machine (the local stack).
     pub fn new(api_url: &str, app_id: &str, app_secret: &str) -> anyhow::Result<Self> {
         let client = AccountsClient::builder()
             .base_url(api_url)
@@ -66,7 +65,7 @@ impl SdkApi {
             .connect_timeout(Duration::from_secs(5))
             .user_agent(concat!("silicon-extend/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| anyhow::anyhow!("ACCOUNTS_API_URL / ACCOUNTS_URL {api_url:?}: {}", e.message()))?;
+            .map_err(|e| anyhow::anyhow!("SILICON_ACCOUNTS_BACKEND_URL {api_url:?}: {}", e.message()))?;
         Ok(Self {
             client,
             http: reqwest::Client::builder()
@@ -77,6 +76,35 @@ impl SdkApi {
             app_id: app_id.to_owned(),
             app_secret: app_secret.to_owned(),
         })
+    }
+
+    /// The `iss` of the tokens this Accounts issues, which it says itself in
+    /// `GET /.well-known/openid-configuration`. Asked once, at start: without it no token can be
+    /// checked, so after a few tries the start fails and says why.
+    pub async fn issuer(&self) -> anyhow::Result<String> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match self.client.oidc_discovery().await {
+                Ok(d) if !d.issuer.trim().is_empty() => {
+                    return Ok(extend_protocol::endpoints::trimmed(&d.issuer).to_owned());
+                }
+                Ok(_) => anyhow::bail!(
+                    "Silicon Accounts at {} names no issuer in /.well-known/openid-configuration",
+                    self.api_url
+                ),
+                Err(e) if tries < 5 => {
+                    tracing::warn!(accounts = %self.api_url, error = %e.message(), "could not ask Silicon Accounts for its issuer; trying again");
+                    tokio::time::sleep(Duration::from_secs(tries)).await;
+                }
+                Err(e) => anyhow::bail!(
+                    "Silicon Accounts at {} (SILICON_ACCOUNTS_BACKEND_URL) didn't answer /.well-known/openid-configuration, \
+                     which says who issues its tokens: {}",
+                    self.api_url,
+                    e.message()
+                ),
+            }
+        }
     }
 
     fn app(&self) -> silicon_accounts_client::AppClient<'_> {

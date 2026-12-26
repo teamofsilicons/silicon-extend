@@ -16,9 +16,10 @@
 //! ```no_run
 //! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
 //! use silicon_extend_client::{Client, DeviceQuery, auth::SignIn};
-//! let sign_in = SignIn::new("https://accounts.teamofsilicons.com")?;
+//! use silicon_extend_client::endpoints;
+//! let sign_in = SignIn::new(endpoints::ACCOUNTS_BACKEND)?;
 //! let tokens = sign_in.exchange_slt("slt_…").await?; // from `silicon-accounts login --app extend -q`
-//! let client = Client::connect("https://api.extend.teamofsilicons.com").await?;
+//! let client = Client::connect(endpoints::EXTEND_BACKEND).await?;
 //! let me = client.authed(tokens.access_token.expose());
 //! for device in me.devices(DeviceQuery::default()).await?.items {
 //!     println!("{} {} online={}", device.device_id, device.name, device.online);
@@ -35,6 +36,7 @@ mod authed;
 pub use authed::{ActivityQuery, Authed, DeviceQuery, FileContent, FileDownload, ListQuery, StopOutcome};
 pub use extend_protocol as protocol;
 use extend_protocol::account::AccountsInfo;
+pub use extend_protocol::endpoints;
 use extend_protocol::model::*;
 use extend_protocol::{
     ACCOUNT_API_VERSION, API_VERSION, API_VERSION_HEADER, ApiError, ErrorCode, SUPPORTED_VERSIONS_HEADER,

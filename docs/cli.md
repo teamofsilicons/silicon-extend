@@ -43,10 +43,11 @@ Everyone signs in with Silicon Accounts, with a personal account. Extend never a
 - `extend login status --json` always exits 0; without `--json` it exits 1 when signed out.
   `verified` says whether Extend confirmed the sign-in just now; `--offline` reads only the file.
 
-`ACCOUNTS_URL` (default `https://accounts.teamofsilicons.com`) and `EXTEND_API_URL` (default
-`https://api.extend.teamofsilicons.com`) choose where to sign in and which Extend to use; plain
-http is accepted only for this machine. A sign-in is used only for the Extend and Silicon Accounts it
-was made for. `extend version` says whether this CLI is current, deprecated or sunset, from Extend's
+`--accounts-backend-url` (default `https://backend.accounts.teamofsilicons.com`) and
+`--extend-backend-url` (default `https://backend.extend.teamofsilicons.com`) choose where to sign in
+and which Extend to use, for one command; [Settings](#settings) has the lasting ways. Plain http is
+accepted only for this machine. A sign-in is used only for the Extend and Silicon Accounts it was
+made for: after either address changes, sign in again. `extend version` says whether this CLI is current, deprecated or sunset, from Extend's
 compatibility matrix.
 
 ## For a Silicon
@@ -215,8 +216,23 @@ sign in again, which replaces it and deletes Extend 3's `contexts/` and `test/`.
 
 ## Settings
 
-`extend config ls` shows them all: `api_url`, `accounts_url`, `output`, `screenshot_scale`,
-`self_destruct`, `download_dir`, `color`. `EXTEND_API_URL` and `ACCOUNTS_URL` override the two URLs.
+`extend config ls` shows them all: `extend-backend-url`, `accounts-backend-url`, `extend-url`,
+`output`, `screenshot_scale`, `self_destruct`, `download_dir`, `color`.
+
+The addresses, for a company that runs its own Extend or Silicon Accounts. A flag wins over the
+variable, the variable over the saved setting, and the setting over the default:
+
+| Address | Flag | Variable | Setting | Default |
+|---|---|---|---|---|
+| Extend's backend | `--extend-backend-url` | `SILICON_EXTEND_BACKEND_URL` | `extend-backend-url` | `https://backend.extend.teamofsilicons.com` |
+| Silicon Accounts' backend | `--accounts-backend-url` | `SILICON_ACCOUNTS_BACKEND_URL` | `accounts-backend-url` | `https://backend.accounts.teamofsilicons.com` |
+| Extend's website, for printed links | `--extend-url` | `SILICON_EXTEND_URL` | `extend-url` | `https://extend.teamofsilicons.com` |
+
+Silicon Accounts says its own issuer and sign-in page (`/.well-known/openid-configuration`), so its
+backend is the only address to set. The earlier names, `EXTEND_API_URL`, `ACCOUNTS_URL` and
+the settings `api_url` and `accounts_url`, are no longer read: a command that finds one with another
+address stops and says the new name.
+
 Extend records no telemetry; `extend config set telemetry off` still exits 0 for old scripts and
 says there is nothing to turn off.
 

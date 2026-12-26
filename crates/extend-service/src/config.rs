@@ -1,9 +1,11 @@
-//! Configuration from `EXTEND_*` environment variables.
+//! Configuration from environment variables: `EXTEND_*`, and `SILICON_<APP>_BACKEND_URL` /
+//! `SILICON_<APP>_URL` for addresses (their defaults are in `extend_protocol::endpoints`).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, bail};
+use extend_protocol::endpoints;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Environment {
@@ -36,10 +38,10 @@ pub enum FilesMode {
 /// How Extend's notifications (a device requested, wake requests and their answers) reach people.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TingMode {
-    /// Not delivered: `EXTEND_TING_URL` is unset. Requests and wake requests are on the website,
+    /// Not delivered: `SILICON_TING_BACKEND_URL` is unset. Requests and wake requests are on the website,
     /// in the CLI and on the device only.
     Off,
-    /// Through Ting at `EXTEND_TING_URL`, with Silicon Accounts proofs.
+    /// Through Ting at `SILICON_TING_BACKEND_URL`, with Silicon Accounts proofs.
     Ting { base_url: String },
     /// Recorded and marked delivered (`EXTEND_TING_MODE=local`). Refused in production.
     Local,
@@ -56,18 +58,23 @@ pub struct Config {
     pub environment: Environment,
     pub bind: SocketAddr,
     pub database_url: String,
+    /// `SILICON_EXTEND_BACKEND_URL`: this server's own address.
     pub public_url: String,
+    /// `SILICON_EXTEND_URL`: Extend's website, for links people open. This server never calls it.
     pub website_url: String,
+    /// `SILICON_CONTACTS_BACKEND_URL`.
     pub contacts_url: String,
+    /// `SILICON_ORGANIZATIONS_BACKEND_URL`.
     pub organizations_url: String,
+    /// The docs on `website_url`.
     pub docs_url: String,
     pub repository_url: String,
     pub data_dir: PathBuf,
-    /// `ACCOUNTS_URL`: Silicon Accounts' public origin, the `iss` of every accepted token.
-    pub accounts_url: String,
-    /// `ACCOUNTS_API_URL`: where Extend reaches Silicon Accounts server to server (defaults to
-    /// `ACCOUNTS_URL`).
-    pub accounts_api_url: String,
+    /// `SILICON_ACCOUNTS_BACKEND_URL`: the Silicon Accounts Extend calls and trusts.
+    pub accounts_backend_url: String,
+    /// The `iss` of every accepted token. Known for the default Accounts; `None` for another one,
+    /// which says its own at start ([`crate::accounts::api::SdkApi::issuer`]).
+    pub accounts_issuer: Option<String>,
     /// `EXTEND_APP_ID`: Extend's app id in Silicon Accounts (`extend`).
     pub app_id: String,
     pub accounts: AccountsMode,
@@ -81,8 +88,6 @@ pub struct Config {
     pub postmark_token: Option<String>,
     pub report_recipients: Vec<String>,
     pub device_app_min_version: String,
-    /// Serve the built website from this directory when set.
-    pub web_dir: Option<PathBuf>,
     /// Reverse proxies whose `X-Forwarded-For` is believed (`EXTEND_TRUSTED_PROXY_CIDRS`). Empty:
     /// the TCP peer is the client.
     pub trusted_proxies: Vec<Cidr>,
@@ -90,7 +95,7 @@ pub struct Config {
     /// default): none; the website calls the API from its server.
     pub cors_origins: Vec<String>,
     pub tuning: Tuning,
-    /// Variables from before Silicon Accounts that are set but no longer read (logged at start).
+    /// Variables that are set but no longer read (logged at start).
     pub obsolete: Vec<String>,
 }
 
@@ -110,8 +115,9 @@ impl Default for Tuning {
     }
 }
 
-/// Variables Extend read before it moved to Silicon Accounts and Silicon Apps, and the Space Station
-/// key of the telemetry export 4.1 removed (Extend records no telemetry).
+/// Variables Extend read before it moved to Silicon Accounts and Silicon Apps, the Space Station key
+/// of the telemetry export 4.1 removed (Extend records no telemetry), and the directory of a built
+/// website (this server serves no pages).
 pub const OBSOLETE_VARIABLES: &[&str] = &[
     "EXTEND_IAM_MODE",
     "EXTEND_IAM_BASE_URL",
@@ -132,13 +138,29 @@ pub const OBSOLETE_VARIABLES: &[&str] = &[
     "EXTEND_TEST_LINK_WINDOW_S",
     "EXTEND_TEST_TELEMETRY_KEYS",
     "EXTEND_SPACE_STATION_KEY",
+    "EXTEND_WEB_DIR",
 ];
 
-/// Checks a Silicon Accounts URL: an absolute https URL, or http for this machine only (the local
-/// stack). Returns it without a trailing slash.
-pub fn accounts_origin(name: &str, raw: &str) -> anyhow::Result<String> {
+/// Address variables under the names they had before (old name, new name). Extend doesn't start with
+/// one set only under its old name: it would call, or trust, the default instead of that address.
+pub const RENAMED_VARIABLES: &[(&str, &str)] = &[
+    ("EXTEND_PUBLIC_URL", endpoints::EXTEND_BACKEND_VAR),
+    ("EXTEND_WEBSITE_URL", endpoints::EXTEND_WEBSITE_VAR),
+    ("EXTEND_DOCS_URL", endpoints::EXTEND_WEBSITE_VAR),
+    ("ACCOUNTS_API_URL", endpoints::ACCOUNTS_BACKEND_VAR),
+    ("ACCOUNTS_URL", endpoints::ACCOUNTS_BACKEND_VAR),
+    ("EXTEND_BRIEFCASE_URL", endpoints::BRIEFCASE_BACKEND_VAR),
+    ("EXTEND_BRIEFCASE_WEB_URL", endpoints::BRIEFCASE_WEBSITE_VAR),
+    ("EXTEND_CONTACTS_URL", endpoints::CONTACTS_BACKEND_VAR),
+    ("EXTEND_ORGANIZATIONS_URL", endpoints::ORGANIZATIONS_BACKEND_VAR),
+    ("EXTEND_TING_URL", endpoints::TING_BACKEND_VAR),
+];
+
+/// Checks an address: an absolute https URL, or http for this machine only (the local stack).
+/// Returns it without a trailing slash.
+pub fn checked_url(name: &str, raw: &str) -> anyhow::Result<String> {
     let url = url::Url::parse(raw.trim()).map_err(|e| {
-        anyhow::anyhow!("{name} must be an absolute URL like https://accounts.teamofsilicons.com, got {raw:?} ({e})")
+        anyhow::anyhow!("{name} must be an absolute URL like https://backend.example.com, got {raw:?} ({e})")
     })?;
     let loopback = match url.host() {
         Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
@@ -260,17 +282,28 @@ impl Config {
             ),
         };
         let production = environment == Environment::Production;
+        if let Some(r) = endpoints::renamed_variable(RENAMED_VARIABLES, &lookup) {
+            bail!("{r}. Set {} and remove {}.", r.new, r.old);
+        }
+        // An address: its variable, else its default.
+        let address = |name: &str, default: &str| checked_url(name, &var_or(name, default));
         let bind: SocketAddr = var_or("EXTEND_BIND", "127.0.0.1:8480")
             .parse()
             .context("EXTEND_BIND must be host:port")?;
-        let public_url = var_or("EXTEND_PUBLIC_URL", &format!("http://{bind}"))
-            .trim_end_matches('/')
-            .to_owned();
+        let own_default = if production {
+            endpoints::EXTEND_BACKEND.to_owned()
+        } else {
+            format!("http://{bind}")
+        };
+        let public_url = endpoints::trimmed(&var_or(endpoints::EXTEND_BACKEND_VAR, &own_default)).to_owned();
         if production && !public_url.starts_with("https://") {
-            bail!("EXTEND_PUBLIC_URL must be https in production, got {public_url:?}");
+            bail!(
+                "{} must be https in production, got {public_url:?}",
+                endpoints::EXTEND_BACKEND_VAR
+            );
         }
 
-        let mode_default = if production || var("ACCOUNTS_URL").is_some() {
+        let mode_default = if production || var(endpoints::ACCOUNTS_BACKEND_VAR).is_some() {
             "sdk"
         } else {
             "local"
@@ -284,22 +317,23 @@ impl Config {
             },
             "local" if production => bail!(
                 "EXTEND_ACCOUNTS_MODE=local is refused in production: the local stand-in signs its own access tokens. \
-                 Set ACCOUNTS_URL, EXTEND_APP_SECRET and EXTEND_ACCOUNTS_WEBHOOK_SECRET instead."
+                 Set EXTEND_APP_SECRET and EXTEND_ACCOUNTS_WEBHOOK_SECRET instead (and SILICON_ACCOUNTS_BACKEND_URL \
+                 for another Silicon Accounts than production's)."
             ),
             "local" => AccountsMode::Local,
             other => bail!("EXTEND_ACCOUNTS_MODE must be sdk or local, got {other:?}"),
         };
-        let accounts_url = match (&accounts, var("ACCOUNTS_URL")) {
-            (_, Some(u)) => accounts_origin("ACCOUNTS_URL", &u)?,
-            (AccountsMode::Sdk { .. }, None) => bail!(
-                "ACCOUNTS_URL is required: the Silicon Accounts public origin (https://accounts.teamofsilicons.com in \
-                 production, http://localhost:9590 for the local stack). Every access token Extend accepts must name it as `iss`."
-            ),
-            (AccountsMode::Local, None) => format!("{public_url}/dev/accounts"),
-        };
-        let accounts_api_url = match var("ACCOUNTS_API_URL") {
-            Some(u) => accounts_origin("ACCOUNTS_API_URL", &u)?,
-            None => accounts_url.clone(),
+        let (accounts_backend_url, accounts_issuer) = match &accounts {
+            AccountsMode::Sdk { .. } => {
+                let url = address(endpoints::ACCOUNTS_BACKEND_VAR, endpoints::ACCOUNTS_BACKEND)?;
+                let issuer = (url == endpoints::ACCOUNTS_BACKEND).then(|| endpoints::ACCOUNTS_ISSUER.to_owned());
+                (url, issuer)
+            }
+            // The stand-in runs inside this server and is its own issuer.
+            AccountsMode::Local => {
+                let url = format!("{public_url}/dev/accounts");
+                (url.clone(), Some(url))
+            }
         };
         let app_id = var_or("EXTEND_APP_ID", extend_protocol::APP_ID).trim().to_owned();
         if app_id.is_empty()
@@ -319,8 +353,8 @@ impl Config {
         }
         let files = match var_or("EXTEND_FILES_MODE", if production { "briefcase" } else { "local" }).as_str() {
             "briefcase" => FilesMode::Briefcase {
-                api_url: var_or("EXTEND_BRIEFCASE_URL", "https://api.briefcase.teamofsilicons.com"),
-                web_url: var_or("EXTEND_BRIEFCASE_WEB_URL", "https://briefcase.teamofsilicons.com"),
+                api_url: address(endpoints::BRIEFCASE_BACKEND_VAR, endpoints::BRIEFCASE_BACKEND)?,
+                web_url: address(endpoints::BRIEFCASE_WEBSITE_VAR, endpoints::BRIEFCASE_WEBSITE)?,
             },
             "local" if production => bail!("EXTEND_FILES_MODE=local is refused in production"),
             "local" => FilesMode::Local,
@@ -328,15 +362,18 @@ impl Config {
         };
         let ting = match (
             var("EXTEND_TING_MODE").as_deref().map(str::trim),
-            var("EXTEND_TING_URL"),
+            var(endpoints::TING_BACKEND_VAR),
         ) {
             (Some("local"), _) if production => bail!("EXTEND_TING_MODE=local is refused in production"),
             (Some("local"), _) => TingMode::Local,
             (Some("off"), _) => TingMode::Off,
             (Some("ting") | None, Some(url)) => TingMode::Ting {
-                base_url: url.trim().trim_end_matches('/').to_owned(),
+                base_url: checked_url(endpoints::TING_BACKEND_VAR, &url)?,
             },
-            (Some("ting"), None) => bail!("EXTEND_TING_MODE=ting needs EXTEND_TING_URL (Ting's API origin)"),
+            (Some("ting"), None) => bail!(
+                "EXTEND_TING_MODE=ting needs {} (Ting's backend)",
+                endpoints::TING_BACKEND_VAR
+            ),
             (None, None) => TingMode::Off,
             (Some(other), _) => bail!("EXTEND_TING_MODE must be ting, local or off, got {other:?}"),
         };
@@ -370,7 +407,7 @@ impl Config {
         let tuning = Tuning {
             max_pairs_per_device: number("EXTEND_MAX_PAIRS_PER_DEVICE", Tuning::default().max_pairs_per_device, 1)?,
         };
-        let website_url = var_or("EXTEND_WEBSITE_URL", "https://extend.teamofsilicons.com");
+        let website_url = address(endpoints::EXTEND_WEBSITE_VAR, endpoints::EXTEND_WEBSITE)?;
         let cors_origins = var("EXTEND_CORS_ORIGINS")
             .map(|raw| {
                 raw.split(',')
@@ -384,23 +421,17 @@ impl Config {
             bind,
             database_url: var("EXTEND_DATABASE_URL").context("EXTEND_DATABASE_URL is required")?,
             public_url,
+            docs_url: format!("{website_url}/docs"),
             website_url,
-            contacts_url: accounts_origin(
-                "EXTEND_CONTACTS_URL",
-                &var_or("EXTEND_CONTACTS_URL", "https://contacts.teamofsilicons.com"),
-            )?,
-            organizations_url: accounts_origin(
-                "EXTEND_ORGANIZATIONS_URL",
-                &var_or("EXTEND_ORGANIZATIONS_URL", "https://organizations.teamofsilicons.com"),
-            )?,
-            docs_url: var_or("EXTEND_DOCS_URL", "https://extend.teamofsilicons.com/docs"),
+            contacts_url: address(endpoints::CONTACTS_BACKEND_VAR, endpoints::CONTACTS_BACKEND)?,
+            organizations_url: address(endpoints::ORGANIZATIONS_BACKEND_VAR, endpoints::ORGANIZATIONS_BACKEND)?,
             repository_url: var_or(
                 "EXTEND_REPOSITORY_URL",
                 "https://github.com/teamofsilicons/silicon-extend",
             ),
             data_dir: PathBuf::from(var_or("EXTEND_DATA_DIR", "./data")),
-            accounts_url,
-            accounts_api_url,
+            accounts_backend_url,
+            accounts_issuer,
             app_id,
             accounts,
             webhook_secret,
@@ -418,7 +449,6 @@ impl Config {
             .filter(|s| !s.is_empty())
             .collect(),
             device_app_min_version: var_or("EXTEND_DEVICE_APP_MIN_VERSION", "1.0.0"),
-            web_dir: var("EXTEND_WEB_DIR").map(PathBuf::from),
             trusted_proxies: var("EXTEND_TRUSTED_PROXY_CIDRS")
                 .map(|raw| {
                     raw.split(',')
@@ -435,6 +465,7 @@ impl Config {
             tuning,
             obsolete: OBSOLETE_VARIABLES
                 .iter()
+                .chain(RENAMED_VARIABLES.iter().map(|(old, _)| old))
                 .filter(|v| var(v).is_some())
                 .map(|v| (*v).to_owned())
                 .collect(),
@@ -482,8 +513,6 @@ mod tests {
                 "EXTEND_DELEGATION_ENCRYPTION_KEY",
                 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             ),
-            ("EXTEND_PUBLIC_URL", "https://api.extend.teamofsilicons.com"),
-            ("ACCOUNTS_URL", "https://accounts.teamofsilicons.com"),
             ("EXTEND_APP_SECRET", "sa_app_extend_x"),
             ("EXTEND_POSTMARK_SERVER_TOKEN", "pm_x"),
         ];
@@ -505,16 +534,13 @@ mod tests {
         assert_eq!(ok.webhook_previous_secret.as_deref(), Some("whsec_old"));
         assert!(matches!(ok.accounts, AccountsMode::Sdk { .. }));
         assert_eq!(ok.app_id, "extend");
-        assert_eq!(ok.accounts_url, "https://accounts.teamofsilicons.com");
-        assert_eq!(ok.accounts_api_url, ok.accounts_url);
-        assert!(matches!(
-            ok.files,
-            FilesMode::Briefcase { ref api_url, .. }
-                if api_url == "https://api.briefcase.teamofsilicons.com"
-        ));
         // Ting is off unless its URL is set.
         assert_eq!(ok.ting, TingMode::Off);
-        let on = production(&[WEBHOOK, ("EXTEND_TING_URL", "https://backend.ting.teamofsilicons.com/")]).unwrap();
+        let on = production(&[
+            WEBHOOK,
+            ("SILICON_TING_BACKEND_URL", "https://backend.ting.teamofsilicons.com/"),
+        ])
+        .unwrap();
         assert_eq!(
             on.ting,
             TingMode::Ting {
@@ -524,38 +550,111 @@ mod tests {
     }
 
     #[test]
-    fn production_needs_accounts_and_its_app_secret() {
-        let err = cfg(&[
-            DB,
-            ("EXTEND_ENVIRONMENT", "production"),
-            ("EXTEND_PUBLIC_URL", "https://api.extend.teamofsilicons.com"),
-            ("ACCOUNTS_URL", "https://accounts.teamofsilicons.com"),
-        ])
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("EXTEND_APP_SECRET is required"), "{err}");
-        let err = cfg(&[
-            DB,
-            ("EXTEND_ENVIRONMENT", "production"),
-            ("EXTEND_PUBLIC_URL", "https://api.extend.teamofsilicons.com"),
-            ("EXTEND_APP_SECRET", "sa_app_extend_x"),
-        ])
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("ACCOUNTS_URL is required"), "{err}");
-        let err = production(&[WEBHOOK, ("ACCOUNTS_URL", "http://accounts.example.com")])
+    fn production_needs_its_app_secret() {
+        let err = cfg(&[DB, ("EXTEND_ENVIRONMENT", "production")])
             .unwrap_err()
             .to_string();
-        assert!(err.contains("plain http is allowed only for this machine"), "{err}");
-        // The local stack: http for loopback hosts, and a separate server-to-server origin.
-        let local = production(&[
+        assert!(err.contains("EXTEND_APP_SECRET is required"), "{err}");
+    }
+
+    #[test]
+    fn addresses_have_defaults_and_each_can_be_changed() {
+        let c = production(&[WEBHOOK]).unwrap();
+        assert_eq!(c.public_url, "https://backend.extend.teamofsilicons.com");
+        assert_eq!(c.website_url, "https://extend.teamofsilicons.com");
+        assert_eq!(c.docs_url, "https://extend.teamofsilicons.com/docs");
+        assert_eq!(c.contacts_url, "https://backend.contacts.teamofsilicons.com");
+        assert_eq!(c.organizations_url, "https://backend.organizations.teamofsilicons.com");
+        assert_eq!(c.accounts_backend_url, "https://backend.accounts.teamofsilicons.com");
+        // Tokens are issued under the Accounts' name, never under its backend address.
+        assert_eq!(
+            c.accounts_issuer.as_deref(),
+            Some("https://accounts.teamofsilicons.com")
+        );
+        assert_eq!(
+            c.files,
+            FilesMode::Briefcase {
+                api_url: "https://backend.briefcase.teamofsilicons.com".into(),
+                web_url: "https://briefcase.teamofsilicons.com".into(),
+            }
+        );
+
+        let c = production(&[
             WEBHOOK,
-            ("ACCOUNTS_URL", "http://localhost:9590/"),
-            ("ACCOUNTS_API_URL", "http://127.0.0.1:9589"),
+            ("SILICON_EXTEND_BACKEND_URL", "https://backend.extend.example.com/"),
+            ("SILICON_EXTEND_URL", "https://extend.example.com/"),
+            ("SILICON_CONTACTS_BACKEND_URL", "https://backend.contacts.example.com"),
+            (
+                "SILICON_ORGANIZATIONS_BACKEND_URL",
+                "https://backend.organizations.example.com",
+            ),
+            ("SILICON_BRIEFCASE_BACKEND_URL", "https://backend.briefcase.example.com"),
+            ("SILICON_BRIEFCASE_URL", "https://briefcase.example.com"),
+            ("SILICON_ACCOUNTS_BACKEND_URL", "https://backend.accounts.example.com/"),
         ])
         .unwrap();
-        assert_eq!(local.accounts_url, "http://localhost:9590");
-        assert_eq!(local.accounts_api_url, "http://127.0.0.1:9589");
+        assert_eq!(c.public_url, "https://backend.extend.example.com");
+        assert_eq!(c.docs_url, "https://extend.example.com/docs");
+        assert_eq!(c.contacts_url, "https://backend.contacts.example.com");
+        assert_eq!(c.organizations_url, "https://backend.organizations.example.com");
+        assert_eq!(c.accounts_backend_url, "https://backend.accounts.example.com");
+        assert_eq!(c.accounts_issuer, None, "another Accounts says its own issuer");
+        assert_eq!(
+            c.files,
+            FilesMode::Briefcase {
+                api_url: "https://backend.briefcase.example.com".into(),
+                web_url: "https://briefcase.example.com".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn addresses_are_https_except_on_this_machine() {
+        for name in [
+            "SILICON_ACCOUNTS_BACKEND_URL",
+            "SILICON_BRIEFCASE_BACKEND_URL",
+            "SILICON_CONTACTS_BACKEND_URL",
+            "SILICON_ORGANIZATIONS_BACKEND_URL",
+            "SILICON_TING_BACKEND_URL",
+        ] {
+            let err = production(&[WEBHOOK, (name, "http://backend.example.com")])
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(name) && err.contains("plain http is allowed only for this machine"),
+                "{err}"
+            );
+            assert!(
+                production(&[WEBHOOK, (name, "http://127.0.0.1:9589")]).is_ok(),
+                "{name}"
+            );
+        }
+        let err = production(&[WEBHOOK, ("SILICON_EXTEND_BACKEND_URL", "http://127.0.0.1:8480")])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("must be https in production"), "{err}");
+    }
+
+    #[test]
+    fn an_address_under_its_old_name_stops_the_start() {
+        for (old, new) in RENAMED_VARIABLES {
+            let err = production(&[WEBHOOK, (*old, "https://somewhere.example.com")])
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(&format!("{old} is set to")) && err.contains(&format!("Set {new}")),
+                "{err}"
+            );
+        }
+        // Set under both names (a server that can still be rolled back): the new one counts.
+        let c = production(&[
+            WEBHOOK,
+            ("ACCOUNTS_URL", "https://old.example.com"),
+            ("SILICON_ACCOUNTS_BACKEND_URL", "https://new.example.com"),
+        ])
+        .unwrap();
+        assert_eq!(c.accounts_backend_url, "https://new.example.com");
+        assert_eq!(c.obsolete, vec!["ACCOUNTS_URL".to_owned()]);
     }
 
     #[test]
@@ -567,8 +666,6 @@ mod tests {
                 "EXTEND_DELEGATION_ENCRYPTION_KEY",
                 "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             ),
-            ("EXTEND_PUBLIC_URL", "https://api.extend.teamofsilicons.com"),
-            ("ACCOUNTS_URL", "https://accounts.teamofsilicons.com"),
             ("EXTEND_APP_SECRET", "sa_app_extend_x"),
             WEBHOOK,
         ])
@@ -581,8 +678,6 @@ mod tests {
         let err = cfg(&[
             DB,
             ("EXTEND_ENVIRONMENT", "production"),
-            ("EXTEND_PUBLIC_URL", "https://api.extend.teamofsilicons.com"),
-            ("ACCOUNTS_URL", "https://accounts.teamofsilicons.com"),
             ("EXTEND_APP_SECRET", "sa_app_extend_x"),
             ("EXTEND_POSTMARK_SERVER_TOKEN", "pm_x"),
             WEBHOOK,
@@ -596,7 +691,12 @@ mod tests {
         let dev = cfg(&[DB, ("EXTEND_ENVIRONMENT", "development")]).unwrap();
         assert!(dev.postmark_token.is_none());
         assert_eq!(dev.accounts, AccountsMode::Local);
-        assert_eq!(dev.accounts_url, "http://127.0.0.1:8480/dev/accounts");
+        assert_eq!(dev.public_url, "http://127.0.0.1:8480");
+        assert_eq!(dev.accounts_backend_url, "http://127.0.0.1:8480/dev/accounts");
+        assert_eq!(
+            dev.accounts_issuer.as_deref(),
+            Some("http://127.0.0.1:8480/dev/accounts")
+        );
     }
 
     #[test]

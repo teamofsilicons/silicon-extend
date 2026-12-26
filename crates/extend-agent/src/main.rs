@@ -22,9 +22,13 @@ use extend_driver::{Driver, Invocation};
     about = "Silicon Extend for Mac, Windows and Linux: lets the Silicons a Carbon chooses use this computer."
 )]
 struct Cli {
-    /// Extend service URL (default https://api.extend.teamofsilicons.com; env EXTEND_API_URL).
-    #[arg(long, global = true)]
-    service_url: Option<String>,
+    /// Extend's backend (env SILICON_EXTEND_BACKEND_URL, or `service_url` in config.json).
+    #[arg(long, global = true, value_name = "URL")]
+    extend_backend_url: Option<String>,
+    /// Extend's website, which the app names and downloads updates from (env SILICON_EXTEND_URL,
+    /// or `website_url` in config.json).
+    #[arg(long, global = true, value_name = "URL")]
+    extend_url: Option<String>,
     /// Where the device credentials are kept: auto, keyring or file (env EXTEND_AGENT_CREDENTIAL_STORE).
     #[arg(long, global = true)]
     credential_store: Option<CredentialStoreKind>,
@@ -129,12 +133,14 @@ fn main() {
 
 fn real_main(cli: Cli) -> Result<i32> {
     let overrides = Overrides {
-        service_url: cli.service_url.clone(),
+        service_url: cli.extend_backend_url.clone(),
+        website_url: cli.extend_url.clone(),
         credential_store: cli.credential_store,
         home: cli.home.clone(),
         download_url: cli.download_url.clone(),
     };
     let config = Config::load(&overrides)?;
+    extend_protocol::endpoints::use_website(&config.website_url);
     // Finder/Spotlight launches the app without a subcommand; the login entry explicitly
     // uses `run`, which should keep the main window hidden until the app is opened.
     let show_on_start = cfg!(target_os = "macos") && cli.command.is_none();
@@ -523,8 +529,10 @@ async fn print_status(handle: AgentHandle) {
             && let Some(p) = &s.pairing
         {
             line = format!(
-                "Pairing code: {} (enter it at extend.teamofsilicons.com › Add a device; it changes at {})",
-                p.code, p.expires_at
+                "Pairing code: {} (enter it at {} › Add a device; it changes at {})",
+                p.code,
+                extend_protocol::endpoints::website_name(),
+                p.expires_at
             );
         }
         if let Some(env) = &s.environment {
