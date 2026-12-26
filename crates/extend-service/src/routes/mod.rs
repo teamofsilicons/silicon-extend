@@ -180,8 +180,8 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 )
             }),
         )
-        .route("/healthz", get(system::live))
-        .route("/readyz", get(system::ready))
+        .route("/healthz", get(system::healthz))
+        .route("/readyz", get(system::readyz))
         .route("/live", get(system::live))
         .route("/ready", get(system::ready))
         .route("/api/version", get(system::negotiate))

@@ -15,16 +15,29 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Shared};
 use crate::versions::{Lifecycle, Registry, path_major};
 
-/// `/healthz` (and `/live`): the process runs. Asks nobody.
+/// `/live`: the process runs. Asks nobody.
 pub async fn live() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-/// `/readyz` (and `/ready`): this copy can take requests: its database answers, and it isn't
-/// stopping. Never asks Silicon Accounts: a problem there must not take every copy out.
+/// `/healthz`: the process runs, with the status expected by the load balancer.
+pub async fn healthz() -> StatusCode {
+    StatusCode::OK
+}
+
+/// `/ready`: this copy can take requests: its database answers, and it isn't stopping. Never asks
+/// Silicon Accounts: a problem there must not take every copy out.
 pub async fn ready(State(state): State<Shared>) -> Response {
     match not_ready(&state).await {
         None => StatusCode::NO_CONTENT.into_response(),
+        Some(why) => (StatusCode::SERVICE_UNAVAILABLE, why).into_response(),
+    }
+}
+
+/// `/readyz`: the load balancer's readiness probe, with a 200 for a ready copy.
+pub async fn readyz(State(state): State<Shared>) -> Response {
+    match not_ready(&state).await {
+        None => (StatusCode::OK, "ok").into_response(),
         Some(why) => (StatusCode::SERVICE_UNAVAILABLE, why).into_response(),
     }
 }

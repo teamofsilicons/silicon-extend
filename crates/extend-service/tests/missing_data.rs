@@ -91,7 +91,7 @@ async fn without_its_database_no_device_is_unpaired() {
     let env = common::start().await;
     let alice = common::login(&env, "c:alice").await;
     let (_, theirs) = common::pair(&env, &alice, extend_protocol::DeviceOs::Macos, "Mac", &[]).await;
-    assert_eq!(ready(&env).await, 204);
+    assert_eq!(ready(&env).await, 200);
 
     let admin = std::env::var("EXTEND_TEST_ADMIN_URL")
         .unwrap_or_else(|_| "postgres://extend:extend@127.0.0.1:5440/postgres".into());

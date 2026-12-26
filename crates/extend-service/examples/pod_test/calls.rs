@@ -265,17 +265,17 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     }
 
     // Open to everybody.
-    for path in [
-        "/healthz",
-        "/readyz",
-        "/live",
-        "/ready",
-        "/openapi.json",
-        "/api/v1/contracts",
-        "/api/v2/contracts",
-        "/api/v2/accounts",
+    for (path, want) in [
+        ("/healthz", 200),
+        ("/readyz", 200),
+        ("/live", 204),
+        ("/ready", 204),
+        ("/openapi.json", 200),
+        ("/api/v1/contracts", 200),
+        ("/api/v2/contracts", 200),
+        ("/api/v2/accounts", 200),
     ] {
-        c.call("open to everybody", r("GET", path, &[]), path, "", None, &[200, 204])
+        c.call("open to everybody", r("GET", path, &[]), path, "", None, &[want])
             .await;
         c.call(
             "with a made-up sign-in",
@@ -283,7 +283,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
             path,
             "Bearer nonsense",
             None,
-            &[200, 204],
+            &[want],
         )
         .await;
     }
@@ -1080,6 +1080,24 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.call("again", wake, &wake.path(), &chef, reason, &[429]).await;
+    c.call(
+        "another Silicon asks while the first request's limit is active",
+        wake,
+        &wake.path(),
+        &sous,
+        data("wake_request", json!({"reason": "A second owner needs it."})),
+        &[201],
+    )
+    .await;
+    c.call(
+        "the owner answers an open wake request",
+        r("POST", "/api/v2/devices/{device_id}/wake-requests/answer", &dev),
+        &format!("/api/v2/devices/{mac}/wake-requests/answer"),
+        &alice,
+        data("wake_answer", json!({"answer": "woken"})),
+        &[200],
+    )
+    .await;
     c.four(
         r("POST", "/api/v2/devices/{device_id}/wake-requests/answer", &dev),
         &alice,
