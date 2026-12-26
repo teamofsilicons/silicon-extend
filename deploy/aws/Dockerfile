@@ -1,4 +1,5 @@
-# The Silicon Extend service. It serves the backend only; the website runs on Vercel.
+# The image of the single server (deploy/aws/). Pods use the Dockerfile in the root folder.
+# It serves the backend only; the website runs on Vercel.
 FROM rust:1.98.0-bookworm AS builder
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./

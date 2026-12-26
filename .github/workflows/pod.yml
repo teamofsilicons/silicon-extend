@@ -1,0 +1,49 @@
+name: Pod
+# The proof that the service runs as several copies. It publishes nothing and holds no secret.
+on:
+  push:
+    branches: [next/pods]
+permissions:
+  contents: read
+concurrency:
+  group: pod-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pod:
+    name: Two copies
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: {POSTGRES_USER: extend, POSTGRES_PASSWORD: extend, POSTGRES_DB: extend}
+        ports: ['5440:5432']
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+      s3:
+        image: adobe/s3mock
+        env: {COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: extend-test}
+        ports: ['9090:9090']
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      EXTEND_TEST_ADMIN_URL: postgres://extend:extend@127.0.0.1:5440/postgres
+      EXTEND_TEST_S3_ENDPOINT: http://127.0.0.1:9090
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with: {cache-on-failure: true}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p extend-service --all-targets -- -D warnings
+      - run: cargo test --locked -p extend-service --lib
+      - run: cargo test --locked -p extend-service --test two_copies
+      # What the change touched: starting, relaying, pairing, webhooks, limits, files, migrations.
+      - run: >-
+          cargo test --locked -p extend-service --no-fail-fast
+          --test accounts_webhook --test carried_online_freshness --test carried_reconnect_removal --test contracts
+          --test core_gaps --test cross_app_stub --test devices_gaps --test e2e --test idempotency_concurrency
+          --test migration --test multi_carbon --test request_concurrency --test waking
+      - run: cargo build --locked -p extend-service --example pod_test
+      - run: TEST_BIN=target/debug/examples/pod_test bash deploy/pods/two-copies.sh
