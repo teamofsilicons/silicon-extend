@@ -1,4 +1,4 @@
-Next: push the relay-answer lifetime fix, then read the fresh restart, API, migrate and upgrade summaries.
+Next: push the upload-reservation cleanup fix, then read the fresh restart, API, migrate and upgrade summaries.
 
 # Extend pod work
 
@@ -27,3 +27,5 @@ Next: push the relay-answer lifetime fix, then read the fresh restart, API, migr
 - Run `51922573705` proved the file survived restart with the same id, command, timestamp and size. Its only difference was `name`: the snapshot held the device name `Mac 45`, while the restarted API correctly returned `shot.png`. The server records the device-produced filename before returning the command result. The test's recursive device-name update had overwritten file metadata because files also carry `device_id`; it now skips objects with `file_id` and has a regression check. No shutdown or durability change was made.
 
 - Run `51925605897` passed calls, both earlier SIGTERM restart rounds, upgrade, and practice. Its first remaining failure was the SIGKILL command round leaving one relay frame and no upload objects. A short command completed after the killed copy disappeared; the new copy used its old `waits` row and queued the answer to the dead copy. Answers now expire with the 25-second copy liveness window, while command and device frames keep their existing lifetimes. This preserves delivery to a live copy and removes an answer that cannot have a recipient.
+
+- Run `51929118570` passed calls, both SIGTERM restart rounds, the SIGKILL command round, upgrade and practice. The next restart phase exposed 186 unfinished upload reservations before its one deliberate in-progress upload. Commands reserve four IDs, and successful results with no files left unused rows until expiry. The command handler now releases unreceived slots after a final result, following the protocol's upload-before-result order. The remote Mac was unavailable, so GitHub remains the build proof.

@@ -1268,6 +1268,15 @@ pub async fn command(
             shared_with_uuid: stored.shared_with.clone(),
         });
     }
+    // The device uploads every file before listing it in the result. Release the unused upload
+    // slots now instead of retaining them until their safety expiry.
+    sqlx::query(sql!(
+        "DELETE FROM {} WHERE upload_id = ANY($1) AND NOT received",
+        auth.world.t("uploads")
+    ))
+    .bind(&upload_ids)
+    .execute(&state.pool)
+    .await?;
     let _ = FileKind::Other;
     // A command that fails on a device known not to be awake says how to have it woken. Awake is
     // never a gate: the command ran.
