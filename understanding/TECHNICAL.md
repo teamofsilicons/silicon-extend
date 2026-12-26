@@ -1183,7 +1183,7 @@ As built (2026-09-27, `crates/extend-service/src/versions.rs`):
 - `extend report "<message>" [--pr <url>]` stores the report and emails it through Postmark to the
   three addresses in `UNDERSTANDING.md`. In a test environment the email is simulated. As built
   (2026-09-27) the default list (`EXTEND_REPORT_RECIPIENTS`) sends to `shubhastro2@gmail.com`, where
-  `UNDERSTANDING.md` writes `shubhastro2@gmails.com` (Open question C6).
+  `UNDERSTANDING.md` writes `shubhastro2@gmail.com` (Open question C6).
 - **Redaction in the activity log:** text typed with `fill` and `type`, and text written with
   `clipboard write`, is replaced with `[redacted N chars]`. Everything else is logged as sent.
 - Secrets never appear in URLs, logs, audit rows, telemetry or stored webhook bodies. Credentials and
@@ -1342,7 +1342,7 @@ unless marked settled. Naming, signing and publishing decisions are in `docs/com
   extension, ask Honeycomb to send it, or drop it and rely on IAM alone.
 - **C5. IAM event ids and aggregate versions survive a clean.** They hold no test data, and keeping
   them stops a replayed event from applying twice. Confirm.
-- **C6. The bug-report address.** `UNDERSTANDING.md` lists `shubhastro2@gmails.com`; the build sends
+- **C6. The bug-report address.** `UNDERSTANDING.md` lists `shubhastro2@gmail.com`; the build sends
   to `shubhastro2@gmail.com`. Confirm the address and correct `UNDERSTANDING.md` (Carbon-only).
 - **C7. The CLI's JSON and `login status`.** `--json` now prints the data itself (errors as
   `{"error": …}` on stderr), and `login status` exits 0 when not signed in, following `dm`. This
