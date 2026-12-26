@@ -39,6 +39,22 @@ pub fn version_at_least(v: &str, min: &str) -> bool {
     parse(v) >= parse(min)
 }
 
+/// At most 60 new pairing codes an hour for one visitor's address.
+pub(super) async fn limit_new_enrollments(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> AppResult<()> {
+    let Some(client) = crate::config::visitor_ip(peer.ip(), headers, &state.cfg.trusted_proxies) else {
+        tracing::warn!("a proxy didn't say whose request it passed on; new pairing codes aren't limited for it");
+        return Ok(());
+    };
+    state
+        .rate_limit(
+            format!("enroll:{client}"),
+            60,
+            Duration::from_secs(3600),
+            "new enrollments from this address",
+        )
+        .await
+}
+
 /// Starts an enrollment: a pairing code the app shows until a Carbon claims it.
 pub async fn create(
     State(state): State<Shared>,
@@ -47,15 +63,7 @@ pub async fn create(
     Body(input): Body<EnrollmentCreate>,
 ) -> AppResult<Response> {
     let world = World::production();
-    let client = crate::config::client_ip(addr.ip(), &headers, &state.cfg.trusted_proxies);
-    state
-        .rate_limit(
-            format!("enroll:{client}"),
-            60,
-            Duration::from_secs(3600),
-            "new enrollments from this address",
-        )
-        .await?;
+    limit_new_enrollments(&state, addr, &headers).await?;
     if !APP_OSES.contains(&input.os) {
         return Err(AppError::invalid(format!(
             "{} devices don't run the Extend app; they pair through a paired Mac or computer.",

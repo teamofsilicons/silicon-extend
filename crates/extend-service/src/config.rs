@@ -274,6 +274,16 @@ pub fn client_ip(peer: std::net::IpAddr, headers: &axum::http::HeaderMap, truste
     peer
 }
 
+/// The address to count a visitor by, or `None` when only the proxy's is known: counting that would
+/// count everybody as one, and lock everybody out together.
+pub fn visitor_ip(
+    peer: std::net::IpAddr,
+    headers: &axum::http::HeaderMap,
+    trusted: &[Cidr],
+) -> Option<std::net::IpAddr> {
+    Some(client_ip(peer, headers, trusted)).filter(|ip| !trusted.iter().any(|c| c.contains(*ip)))
+}
+
 /// Where Silicon Accounts served photos before its backend got an address of its own.
 const PHOTOS_BEFORE: &str = "https://accounts.teamofsilicons.com/v1/photos/";
 
@@ -888,6 +898,15 @@ mod tests {
         // Missing or unreadable header: fall back to the peer.
         assert_eq!(client_ip(caddy, &axum::http::HeaderMap::new(), &trusted), caddy);
         assert_eq!(client_ip(caddy, &forwarded(&["garbage"]), &trusted), caddy);
+        // Nobody is counted by the proxy's own address.
+        assert_eq!(visitor_ip(caddy, &axum::http::HeaderMap::new(), &trusted), None);
+        assert_eq!(visitor_ip(caddy, &forwarded(&["garbage"]), &trusted), None);
+        assert_eq!(visitor_ip(caddy, &forwarded(&["172.30.87.4"]), &trusted), None);
+        assert_eq!(
+            visitor_ip(caddy, &spoofed, &trusted),
+            Some("203.0.113.9".parse().unwrap())
+        );
+        assert_eq!(visitor_ip(direct, &spoofed, &trusted), Some(direct));
     }
 
     #[test]

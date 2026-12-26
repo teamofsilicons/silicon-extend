@@ -25,7 +25,7 @@ The production switch from Extend 3 to Extend 4 has its own runbook:
 - **Run as many copies as you like** on one database (see [operations.md](operations.md) and
   `deploy/pods/README.md`). More than one needs `EXTEND_UPLOADS_BUCKET`. Whatever terminates HTTPS in
   front of them (a load balancer, or Caddy on the host as in `deploy/aws/`) needs a WebSocket idle
-  timeout ≥ 60 s (the service pings every 15 s), and its address in `EXTEND_TRUSTED_PROXY_CIDRS`.
+  timeout ≥ 60 s (the service pings every 15 s), and its address in `TRUSTED_PROXY_NETWORKS`.
 - Stopping (`SIGTERM`) takes as long as the commands that still run, at most `EXTEND_STOP_LIMIT_S`
   (330 s); with none running, about 3 s. Give the process that long before killing it.
 - PostgreSQL 17 (CI runs 17.9). Extend's data is in the `extend` schema (and `extend_global`). Since
@@ -47,7 +47,7 @@ plain-http URLs; `crates/extend-service/.env.example` lists every variable):
 | `EXTEND_DELEGATION_ENCRYPTION_KEY` | 32 random bytes, unpadded base64url: seals the Briefcase proof refresh tokens Extend keeps. Production refuses to start without it. |
 | `EXTEND_POSTMARK_SERVER_TOKEN` | For `extend report` emails. Production refuses to start without it. |
 | `EXTEND_CORS_ORIGINS` | Optional: origins allowed to call the API from a page directly (the website calls it from its own server) |
-| `EXTEND_TRUSTED_PROXY_CIDRS` | The proxy or load balancer addresses (comma-separated CIDRs) whose `X-Forwarded-For` Extend believes, so the per-address enrollment limit counts clients, not the proxy |
+| `TRUSTED_PROXY_NETWORKS` | The proxy or load balancer addresses (comma-separated CIDRs) whose `X-Forwarded-For` Extend believes, so the per-address enrollment limit counts clients, not the proxy |
 
 Addresses. Each has a default, so production sets none of them; another company's Extend sets its own:
 

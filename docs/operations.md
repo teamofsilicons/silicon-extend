@@ -124,7 +124,7 @@ service names `EXTEND_SPACE_STATION_KEY` at startup as a variable to remove.
 
 Pairing-code claims are limited per Carbon (5 failed per 10 minutes; the per-address limit
 `TECHNICAL.md` proposes was never built), bug reports to 10 per account per hour, and new
-enrollments to 60 per hour per client address (read from `X-Forwarded-For` only when the peer is in `EXTEND_TRUSTED_PROXY_CIDRS`),
+enrollments to 60 per hour per client address (read from `X-Forwarded-For` only when the peer is in `TRUSTED_PROXY_NETWORKS`; a request whose address the proxy doesn't say isn't counted),
 "Pair with another Carbon" included. 1.1 adds: at most 3 waiting "Pair with another Carbon" codes per
 device, one setup retry per device every 5 s, and the wake limits above.
 The counters live in the process's memory, so a restart resets them. Several end-to-end runs against one shared development service use up the

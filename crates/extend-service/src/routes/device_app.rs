@@ -198,15 +198,7 @@ pub async fn enrollments_create(
     auth: DeviceAuth,
 ) -> AppResult<Response> {
     let d = this_device(&state, &auth).await?;
-    let client = crate::config::client_ip(addr.ip(), &headers, &state.cfg.trusted_proxies);
-    state
-        .rate_limit(
-            format!("enroll:{client}"),
-            60,
-            Duration::from_secs(3600),
-            "new enrollments from this address",
-        )
-        .await?;
+    super::enroll::limit_new_enrollments(&state, addr, &headers).await?;
     let pairs: i64 = sqlx::query_scalar(sql!(
         "SELECT count(*) FROM {} WHERE instance_id = $1 AND removed_at IS NULL",
         auth.world.t("devices")
