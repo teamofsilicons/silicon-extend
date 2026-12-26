@@ -76,7 +76,8 @@ list of majors to deprecate, applied at start; never the newest one this build s
 `EXTEND_API_V{n}_CLIENT_CRATE` and `EXTEND_API_V{n}_CLI` (the compatible version ranges the matrix
 reports; API v1 defaults to `>=1.0.0, <4.0.0` and API v2 to `>=4.0.0, <5.0.0`), and
 `EXTEND_DEVICE_APP_MIN_VERSION` (default `1.0.0`).
-`EXTEND_REPORT_RECIPIENTS` overrides where bug reports go, and `EXTEND_MAX_PAIRS_PER_DEVICE` (default 8)
+`EXTEND_REPORT_RECIPIENTS` says who gets bug reports by email, as a comma list. It has no default: unset, the
+service warns once at start, and reports are stored but not emailed. `EXTEND_MAX_PAIRS_PER_DEVICE` (default 8)
 limits Carbons per device. Variables of 3.x (`EXTEND_IAM_*`, `EXTEND_HONEYCOMB_SERVICE_TOKEN`,
 `EXTEND_LOCAL_MEMBERS`, the membership-sweep and owner-check settings, `EXTEND_TEST_LINK_WINDOW_S`) are
 ignored, and the service logs each one it finds at start.

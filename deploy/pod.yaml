@@ -28,7 +28,7 @@ env:
   SILICON_ORGANIZATIONS_BACKEND_URL: Where Organizations answers
   SILICON_TING_BACKEND_URL: Where Ting answers. Without it Extend sends no Tings
   EXTEND_TING_MODE: off turns Tings off
-  EXTEND_REPORT_RECIPIENTS: Who gets bug reports
+  EXTEND_REPORT_RECIPIENTS: Who gets bug reports, as a comma list. Private, so its value comes from the store. Without it reports are only saved
   EXTEND_CORS_ORIGINS: Pages that may call the API directly from a browser
   EXTEND_MAX_PAIRS_PER_DEVICE: How many Carbons may pair one device
   EXTEND_DEVICE_APP_MIN_VERSION: Oldest device app that may connect

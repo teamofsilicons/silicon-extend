@@ -62,6 +62,8 @@ first, and the old one ends when its commands are done, so nobody waits for it. 
 
 1. Stop the server that ran before, copy its database, run `migrate`, and **compare the number of rows in every table before any
    device can reach the new server.** Then start it.
+   Right before that start, run [`after-the-pause.sql`](after-the-pause.sql) once on the new database, with the time the old server stopped.
+   Pairings that nobody uses run out after 1 to 30 days, and nobody could use one in the pause. This gives them that time back.
 2. The way back: stop the new server, copy **the new database** back, start 4.2.0 on that copy. 4.2.0 runs on it as it is.
 
 **Never start the old server on its old database again once devices have used the new one.** It doesn't know the devices

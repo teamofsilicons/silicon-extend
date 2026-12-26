@@ -76,6 +76,7 @@ settings=(
   -e EXTEND_ACCOUNTS_WEBHOOK_SECRET=whsec_two_copies_0123456789
   -e EXTEND_DELEGATION_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
   -e EXTEND_POSTMARK_SERVER_TOKEN=pm_two_copies -e EXTEND_POSTMARK_URL=http://127.0.0.1:7000
+  -e EXTEND_REPORT_RECIPIENTS=reports@example.org
   -e EXTEND_TING_MODE=off
   -e SILICON_ACCOUNTS_BACKEND_URL=http://127.0.0.1:7000
   -e SILICON_BRIEFCASE_BACKEND_URL=http://127.0.0.1:7000
@@ -106,6 +107,11 @@ move() { # over (17 to 18) or back (18 to 17)
     rm /tmp/extend.sql"
 }
 
+gives_back() { # PORT TIME: the pairings get the time back since the old server stopped
+  docker exec -i -e PGPASSWORD=extend "$run-postgres" psql -X -h 127.0.0.1 -p "$1" -U extend -d extend \
+    -v "stopped=$2" -f - <deploy/pods/after-the-pause.sql
+}
+
 serves() { # NAME MORE…: the image in its box, until it ends by itself; what it said is in $ctl/said
   local name=$1
   shift
@@ -120,9 +126,11 @@ if [ "$test" = calls ]; then
     exit 1
   fi
   grep -qi certificate "$ctl/said" || { cat "$ctl/said"; exit 1; }
-  if serves early "$image" serve; then echo "it served a database that was not migrated"; exit 1; fi
+  if serves early -e EXTEND_REPORT_RECIPIENTS= "$image" serve; then echo "it served a database that was not migrated"; exit 1; fi
   grep -q 'extend-service migrate' "$ctl/said" || { cat "$ctl/said"; exit 1; }
   echo "PASS on a database without migrate it doesn't start, and says why"
+  [ "$(grep -c EXTEND_REPORT_RECIPIENTS "$ctl/said")" = 1 ] || { cat "$ctl/said"; exit 1; }
+  echo "PASS without anybody to send bug reports to it says so once, and goes on"
   migrate
   echo "PASS migrate on an empty database, connected as Amazon's databases want it; a wrong certificate is refused"
 elif [ "$test" != upgrade ]; then
@@ -197,6 +205,10 @@ while [ "$(docker inspect -f '{{.State.Running}}' "$run-test")" = true ]; do
       old) old "$number" ;;
       migrate) migrate ;;
       move) move "$number" ;;
+      pause)
+        if gives_back 5433 "$number"; then echo "it changed the old server's own database"; exit 1; fi
+        gives_back 5432 "$number"
+        ;;
       dead) docker wait "$run-copy$number" >/dev/null ;;
       practice) copy "$number" "${practice[@]}" ;;
       idle) docker stats --no-stream --format '     a copy with nothing to do: {{.MemUsage}}, {{.CPUPerc}} CPU' "$run-copy$number" ;;

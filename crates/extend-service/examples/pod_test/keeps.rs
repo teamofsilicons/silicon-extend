@@ -823,6 +823,34 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
     );
     passed("a second migrate changes nothing");
 
+    // The old server stopped a day ago, and Alice's pairing had an hour left then.
+    let stop = time::OffsetDateTime::now_utc() - time::Duration::days(1);
+    let left = "SELECT extract(epoch FROM last_activity_at + make_interval(days => pair_ttl_days) - now())::float8
+                  FROM extend.devices WHERE device_id = $1";
+    sqlx::query(
+        "UPDATE extend.devices SET last_activity_at = $2 + interval '1 hour' - make_interval(days => pair_ttl_days)
+          WHERE device_id = $1",
+    )
+    .bind(&saved.device)
+    .bind(stop)
+    .execute(&t.db())
+    .await?;
+    let before = everything(&t.db(), &BTreeMap::new()).await?;
+    let hours = async || -> anyhow::Result<f64> {
+        let s: f64 = sqlx::query_scalar(left).bind(&saved.device).fetch_one(&t.db()).await?;
+        Ok(s / 3600.0)
+    };
+    ensure!(hours().await? < -22.0, "the pairing had not run out");
+    t.ask(&format!("pause {}", stamp(stop))).await?;
+    let now = hours().await?;
+    ensure!((0.9..1.1).contains(&now), "the pairing has {now} hours left, not one");
+    let wrong: Vec<String> = changed(&before, &everything(&t.db(), &BTreeMap::new()).await?)
+        .into_iter()
+        .filter(|c| !c.starts_with("extend.devices "))
+        .collect();
+    ensure!(wrong.is_empty(), "giving the time back changed {wrong:?}");
+    passed("a pairing that ran out while Extend was away gets its time back; 4.2.0's own database is refused");
+
     // This version on 4.2.0's data.
     t.ask("start 1").await?;
     t.until_ready(0).await?;

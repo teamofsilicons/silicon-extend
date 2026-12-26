@@ -18,9 +18,9 @@ failed=()
 for test in "$@"; do
   # As many checks as each has: a test that stops early or tests nothing doesn't count.
   case "$test" in
-    calls) least=4 ;;
+    calls) least=5 ;;
     restart) least=5 ;;
-    upgrade) least=7 ;;
+    upgrade) least=8 ;;
     practice) least=3 ;;
     two-copies) least=12 ;;
     *) echo "there is no test $test"; exit 2 ;;

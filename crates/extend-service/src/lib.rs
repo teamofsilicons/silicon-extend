@@ -72,6 +72,9 @@ pub async fn build_with(
             "this variable belonged to an earlier Extend and is no longer read; remove it"
         );
     }
+    if cfg.postmark_token.is_some() && cfg.report_recipients.is_empty() {
+        tracing::warn!("EXTEND_REPORT_RECIPIENTS names nobody: bug reports are stored, but not emailed");
+    }
     let pool = db::connect_with(&cfg.database_url, cfg.tuning.database_connections).await?;
     db::check_migrated(&pool).await?;
     let uploads = match &cfg.tuning.uploads_bucket {

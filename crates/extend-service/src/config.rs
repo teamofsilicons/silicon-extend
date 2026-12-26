@@ -516,14 +516,13 @@ impl Config {
                 "EXTEND_POSTMARK_URL",
                 &var_or("EXTEND_POSTMARK_URL", "https://api.postmarkapp.com"),
             )?,
-            report_recipients: var_or(
-                "EXTEND_REPORT_RECIPIENTS",
-                "saketdev12@gmail.com,shubhastro2@gmail.com,bugs@teamofsilicons.com",
-            )
-            .split(',')
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .collect(),
+            // No default: who gets them doesn't belong in public code. `build` warns when nobody is named.
+            report_recipients: var("EXTEND_REPORT_RECIPIENTS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
             device_app_min_version: var_or("EXTEND_DEVICE_APP_MIN_VERSION", "1.0.0"),
             trusted_proxies: {
                 let mut networks = Vec::new();
@@ -643,6 +642,17 @@ mod tests {
         assert_eq!(t.uploads_bucket.as_deref(), Some("extend-uploads"));
         assert_eq!((t.database_connections, t.stop_limit_s), (5, 330));
         assert!(production(&[WEBHOOK, ("EXTEND_DATABASE_CONNECTIONS", "1")]).is_err());
+    }
+
+    #[test]
+    fn who_gets_bug_reports_is_only_what_is_set() {
+        assert!(production(&[WEBHOOK]).unwrap().report_recipients.is_empty());
+        let named = production(&[
+            WEBHOOK,
+            ("EXTEND_REPORT_RECIPIENTS", " one@example.org, ,two@example.org "),
+        ])
+        .unwrap();
+        assert_eq!(named.report_recipients, ["one@example.org", "two@example.org"]);
     }
 
     #[test]

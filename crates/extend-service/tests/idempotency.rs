@@ -166,3 +166,30 @@ async fn wake_retries_replay_after_muting_without_another_notification() {
     assert_eq!(fresh.json::<Value>().await.unwrap()["data"]["code"], "conflict");
     assert_eq!(ting.sent.lock().await.len(), sent);
 }
+
+/// Nobody listens where the mail would go, so a report that is tried counts as `queued`.
+#[tokio::test]
+async fn without_anybody_to_mail_a_report_is_only_stored() {
+    for (recipients, says, waiting) in [
+        (vec!["one@example.org".to_owned()], "queued", 1i64),
+        (vec![], "simulated", 0),
+    ] {
+        let env = start_config(|c| {
+            c.postmark_token = Some("pm_x".into());
+            c.report_recipients = recipients;
+        })
+        .await;
+        let alice = login(&env, "c:alice").await;
+        let body = json!({"type": "report", "data": {"message": "A test.", "client_version": "4.2.0"}});
+        let answer = post(&env, &alice, "/api/v2/reports", "one-report", &body).await;
+        assert_eq!(answer.status(), 202);
+        assert_eq!(answer.json::<Value>().await.unwrap()["data"]["notification"], says);
+        let stored: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM extend.reports), (SELECT count(*) FROM extend_global.report_mails)",
+        )
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, (1, waiting));
+    }
+}
