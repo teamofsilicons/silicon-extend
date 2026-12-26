@@ -20,7 +20,7 @@ for test in "$@"; do
   case "$test" in
     calls) least=5 ;;
     restart) least=5 ;;
-    upgrade) least=8 ;;
+    upgrade) least=9 ;;
     practice) least=3 ;;
     two-copies) least=12 ;;
     *) echo "there is no test $test"; exit 2 ;;

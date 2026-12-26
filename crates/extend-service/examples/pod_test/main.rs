@@ -548,6 +548,12 @@ impl Device {
         format!("Extend-Device {}", key.as_deref().unwrap_or(paired))
     }
 
+    async fn told_to_reconnect(&self) {
+        while !self.reconnect.swap(false, Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn connected(&self) -> anyhow::Result<()> {
         eventually("the device connects", Duration::from_secs(20), async || {
             self.on.lock().unwrap().is_some()
@@ -579,10 +585,8 @@ async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: S
                         let Some(v) = v else { return };
                         if ws.send(Message::Text(v.to_string().into())).await.is_err() { break }
                     }
-                    () = tokio::time::sleep(Duration::from_millis(50)), if d.reconnect.load(Ordering::SeqCst) => {
-                        d.reconnect.store(false, Ordering::SeqCst);
-                        break;
-                    }
+                    // It looks all the time: on an idle connection the next message can be 15 s away.
+                    () = d.told_to_reconnect() => break,
                     m = ws.next() => {
                         let v: Value = match m {
                             Some(Ok(Message::Text(t))) => serde_json::from_str(&t).unwrap_or_default(),
