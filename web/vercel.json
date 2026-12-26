@@ -1,1 +1,1 @@
-{"regions": ["bom1"],"framework":"nextjs","installCommand":"pnpm install --frozen-lockfile","buildCommand":"pnpm build","git":{"deploymentEnabled":{"next/pods":false,"ting-names":false,"release/cli-4.2.0":false}}}
+{"regions": ["bom1"],"framework":"nextjs","installCommand":"pnpm install --frozen-lockfile","buildCommand":"pnpm build","git":{"deploymentEnabled":{"next/pods":false,"ting-names":false,"cli/4.2.0":false}}}
