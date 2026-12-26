@@ -458,11 +458,8 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
     );
     assert_eq!(r["data"]["to_uuid"], uuid("si:sous"));
     assert_eq!(r["data"]["session_id"].as_str(), Some(sid.as_str()));
-    let t = ting.sent_of("device.requested").await;
-    assert_eq!(
-        (t[0]["for"].as_str(), t[0]["for_id"].as_str()),
-        (Some(uuid("si:sous").as_str()), Some("si:sous"))
-    );
+    let t = ting.sent_of("deviceRequested").await;
+    assert_eq!(t[0]["for"], uuid("si:sous"));
 
     // chef through bob's pair: routed to alice, the Carbon who gave sous access.
     let (s, r) = send(chef.clone(), d2.clone(), "other carbon").await;
@@ -470,12 +467,9 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
     assert_eq!(r["data"]["to"], REQUEST_TO_HIDDEN);
     assert_eq!(r["data"]["to_hidden"], true);
     assert!(r["data"].get("session_id").is_none() && r["data"].get("to_uuid").is_none());
-    let t = ting.sent_of("device.requested").await;
+    let t = ting.sent_of("deviceRequested").await;
     let last = t.last().unwrap();
-    assert_eq!(
-        (last["for"].as_str(), last["for_id"].as_str()),
-        (Some(uuid("c:alice").as_str()), Some("c:alice"))
-    );
+    assert_eq!(last["for"], uuid("c:alice"));
     assert_eq!(
         last["data"]["from"], "si:chef",
         "the Carbon sees the asking Silicon (Carbon decision 2)"
@@ -538,7 +532,7 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
     let (s, r) = send(scout.clone(), d.clone(), "another circle").await;
     assert_eq!(s, 201, "{r}");
     assert_eq!(r["data"]["to"], REQUEST_TO_HIDDEN);
-    let last = ting.sent_of("device.requested").await.last().unwrap().clone();
+    let last = ting.sent_of("deviceRequested").await.last().unwrap().clone();
     assert_eq!(last["for"], uuid("c:alice"));
     assert!(!last["data"]["summary"].as_str().unwrap().contains("si:sous"));
     let rid = r["data"]["request_id"].as_str().unwrap().to_owned();

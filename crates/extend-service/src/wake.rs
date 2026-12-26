@@ -551,7 +551,6 @@ fn stamp(t: OffsetDateTime) -> String {
 pub async fn requested_body(state: &AppState, world: &World, w: &WakeRow, pair: &DeviceRow) -> serde_json::Value {
     let host = host_of(state, world, pair).await;
     let from = state.accounts.directory.public_id(&w.from_id).await;
-    let to = state.accounts.directory.public_id(&w.to_id).await;
     let mut summary = format!(
         "{from} asks you to wake {} ({}): {}.",
         pair.name,
@@ -585,7 +584,6 @@ pub async fn requested_body(state: &AppState, world: &World, w: &WakeRow, pair: 
         state.notifier.app_id(),
         crate::ting::WAKE_REQUESTED,
         &w.to_id,
-        &to,
         &extend_protocol::ting::wake_requested_key(w.wake_id, i64::from(w.asks)),
         data,
     )
@@ -635,12 +633,10 @@ pub async fn woken_body(state: &AppState, world: &World, w: &WakeRow, by: WokenB
         "next": next,
         "summary": summary,
     });
-    let from = state.accounts.directory.public_id(&w.from_id).await;
     crate::ting::body(
         state.notifier.app_id(),
         crate::ting::WOKEN,
         &w.from_id,
-        &from,
         &extend_protocol::ting::woken_key(w.wake_id),
         data,
     )
@@ -656,12 +652,10 @@ pub async fn declined_body(state: &AppState, world: &World, w: &WakeRow, carbon:
         "declined_at": stamp(w.ended_at.unwrap_or_else(OffsetDateTime::now_utc)),
         "summary": format!("{carbon} turned down your request to wake {name} ({}).", w.device_id),
     });
-    let from = state.accounts.directory.public_id(&w.from_id).await;
     crate::ting::body(
         state.notifier.app_id(),
         crate::ting::WAKE_DECLINED,
         &w.from_id,
-        &from,
         &extend_protocol::ting::declined_key(w.wake_id),
         data,
     )

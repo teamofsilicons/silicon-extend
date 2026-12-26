@@ -23,6 +23,8 @@ pub const REQUEST_ATTEMPTS: i32 = 6;
 pub const REQUEST_GIVE_UP: time::Duration = time::Duration::hours(24);
 /// How soon Silicon Accounts is asked again which accounts are gone, after it didn't answer.
 const ASK_ACCOUNTS_AGAIN: Duration = Duration::from_secs(300);
+/// How soon Extend's types are registered in Ting again, after that failed.
+const REGISTER_TYPES_AGAIN: Duration = Duration::from_secs(300);
 
 /// Runs the timed work on one of the running copies: the one that holds the lease. It sleeps until
 /// the next thing is due. The task ends when the copy is told to stop, and hands the work over at
@@ -87,6 +89,7 @@ async fn lead(
     let mut deletions = Backoff::default();
     let mut slow_at: Option<Instant> = None;
     let mut ask_accounts_at = Instant::now();
+    let mut register_types_at = Some(Instant::now());
     let mut unfinished = HashSet::new();
     while lease.held() && *phases.borrow_and_update() == Phase::Running {
         let next = match sessions(state, &world).await {
@@ -98,6 +101,16 @@ async fn lead(
         };
         if slow_at.is_none_or(|t| t.elapsed() + Duration::from_secs(1) >= state.cfg.tuning.look_every) {
             slow_at = Some(Instant::now());
+            // Before the Tings that wait are sent.
+            if register_types_at.is_some_and(|at| Instant::now() >= at) {
+                register_types_at = match crate::delivery::register_types(state, &world).await {
+                    Ok(()) => None,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "registering Extend's notification types in Ting failed; it is tried again soon");
+                        Some(Instant::now() + REGISTER_TYPES_AGAIN)
+                    }
+                };
+            }
             if let Err(e) = slow(state, &world, &mut deletions).await {
                 tracing::warn!(error = %e, "device upkeep failed");
             }

@@ -374,7 +374,7 @@ fn wake_request() -> Value {
 
 fn ting_registration() -> Value {
     json!({"member": "c:alice", "member_uuid": "aLiCe", "status": "pending", "registered_at": TS, "refused_at": TS,
-           "last_error": "Ting couldn't be reached", "missing_types": ["extend.device.wake_requested"],
+           "last_error": "Ting couldn't be reached", "missing_types": ["extend.deviceWakeRequested"],
            "delivery_enabled": true})
 }
 

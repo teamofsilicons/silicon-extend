@@ -32,11 +32,15 @@ struct PausedNotifier {
 #[async_trait]
 impl Notifier for PausedNotifier {
     async fn send_frozen(&self, body: &Value) -> AppResult<()> {
-        if body["type"] == "extend.device.requested" && self.pause.swap(false, Ordering::SeqCst) {
+        if body["type"] == "extend.deviceRequested" && self.pause.swap(false, Ordering::SeqCst) {
             self.entered.add_permits(1);
             self.release.acquire().await.unwrap().forget();
         }
         self.inner.send_frozen(body).await
+    }
+
+    async fn register_type(&self, ty: &extend_protocol::ting::TingType) -> AppResult<()> {
+        self.inner.register_type(ty).await
     }
 
     async fn register_recipient(&self, p: &Principal, force: bool) -> AppResult<()> {
@@ -227,7 +231,7 @@ impl Fixture {
                 .local_ting
                 .as_ref()
                 .unwrap()
-                .sent_of("device.requested")
+                .sent_of("deviceRequested")
                 .await
                 .len();
         }
@@ -397,10 +401,9 @@ async fn cross_pair_routing_uses_the_same_transaction_connection() {
         assert_eq!(status, 201, "{request}");
         assert_eq!(request["data"]["to_hidden"], true);
         assert!(request["data"].get("session_id").is_none());
-        let tings = env.state.local_ting.as_ref().unwrap().sent_of("device.requested").await;
+        let tings = env.state.local_ting.as_ref().unwrap().sent_of("deviceRequested").await;
         assert_eq!(tings.len(), 1);
         assert_eq!(tings[0]["for"], uuid("c:alice"));
-        assert_eq!(tings[0]["for_id"], "c:alice");
         assert_eq!(tings[0]["data"]["device_id"], holder_pair);
     })
     .catch_unwind()

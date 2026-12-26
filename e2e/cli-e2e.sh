@@ -233,11 +233,11 @@ FAKE_ENV= start_fake linux
 OLD=$(as alice device pair "$CODE" --name "Old box" --access si:chef --json | jq_ 'd["device_id"]')
 for _ in $(seq 30); do grep -q PAIRED "$FAKE_LOG" && break; sleep 0.2; done; sleep 0.5
 curl -sS --fail-with-body -XPOST "$API/dev/ting/missing" -H 'content-type: application/json' \
-  -d '{"type":"missing","data":{"event":"device.wake_requested","missing":true}}' >/dev/null
+  -d '{"type":"missing","data":{"event":"deviceWakeRequested","missing":true}}' >/dev/null
 as chef device wake "$OLD" --reason "Need the screen" | grep -q "Extend can't tell when Old box wakes; its Carbon will say so." && ok "device wake says when Extend can't tell"
-as alice ting status | grep -q "extend.device.wake_requested" && ok "ting status shows a type Ting doesn't know yet"
+as alice ting status | grep -q "extend.deviceWakeRequested" && ok "ting status shows a type Ting doesn't know yet"
 curl -sS --fail-with-body -XPOST "$API/dev/ting/missing" -H 'content-type: application/json' \
-  -d '{"type":"missing","data":{"event":"device.wake_requested","missing":false}}' >/dev/null
+  -d '{"type":"missing","data":{"event":"deviceWakeRequested","missing":false}}' >/dev/null
 as chef device wake "$OLD" --cancel | grep -q "Withdrew your request to wake $OLD" && ok "device wake --cancel withdraws it"
 
 # Setup retry.

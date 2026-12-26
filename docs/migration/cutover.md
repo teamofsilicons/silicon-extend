@@ -359,10 +359,9 @@ machine runs the Honeycomb copy any more, withdraw the Honeycomb app `extend` th
 - The tables 4.0 no longer reads (`obo_*`, `device_organizations`, `membership_checks`,
   `ting_recipients`, `ting_type_status`, `iam_*`), the `extend_test_*` schemas and
   `extend_global.test_environments` stay. Drop them only with a Carbon's approval, after a backup.
-- **Turning Ting on later**: when Ting accepts App verification proofs from `extend` for
-  `tings.send` and User verification proofs for `tings.subscribe`, register Extend's four types in
-  Ting (`extend.device.requested`, `extend.device.wake_requested`, `extend.device.woken`,
-  `extend.device.wake_declined`), add `EXTEND_TING_URL=https://backend.ting.teamofsilicons.com` to the
+- **Turning Ting on later**: Extend registers its four types in Ting itself
+  (`extend.deviceRequested`, `extend.deviceWakeRequested`, `extend.deviceWoken`,
+  `extend.deviceWakeDeclined`). Add `EXTEND_TING_URL=https://backend.ting.teamofsilicons.com` to the
   runtime secret and run `extend-release`. Accounts are enrolled with their own proof at their next
   pairing, grant, session or "Turn on".
 - In 4.1, once the runtime runs `extend login --slt-stdin` and `extend accounts --json`, drop the

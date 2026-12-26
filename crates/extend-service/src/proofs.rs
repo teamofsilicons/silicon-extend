@@ -47,8 +47,9 @@ pub const BRIEFCASE_WRITE_SCOPES: &[&str] = &[
 /// the Silicon's custodian).
 pub const BRIEFCASE_READ_SCOPES: &[&str] = &["briefcase.files.read"];
 pub const TING: &str = "ting";
-pub const TING_SUBSCRIBE_SCOPES: &[&str] = &["tings.subscribe"];
+pub const TING_SUBSCRIBE_SCOPES: &[&str] = &["subscriptions.register"];
 pub const TING_SEND_SCOPES: &[&str] = &["tings.send"];
+pub const TING_TYPES_SCOPES: &[&str] = &["types.manage"];
 
 /// Refresh a proof token this long before it expires.
 const REFRESH_MARGIN: time::Duration = time::Duration::seconds(60);

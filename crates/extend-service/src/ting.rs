@@ -1,12 +1,17 @@
 //! Extend's notifications through Ting: requests for a device in use, and wake requests.
 //!
-//! Ting is outside Extend's move to Silicon Accounts and still runs on its own sign-in, so Extend
-//! talks to it through this adapter, whose Silicon Accounts contract is:
+//! Ting takes Silicon Accounts proofs as `Authorization: Bearer sap_…`:
+//! - Extend registers its types with an App verification proof for `ting`, scope `types.manage`
+//!   ([`Notifier::register_type`]), each time a copy takes over the timed work;
 //! - a recipient is enrolled with a User verification proof for receiving app `ting`, scope
-//!   `tings.subscribe`, issued while the recipient uses Extend ([`Notifier::register_recipient`]);
-//! - Extend sends with an App verification proof for `ting`, scope `tings.send`
-//!   ([`Notifier::send_frozen`]): Extend notifies as itself, never as one of the people involved;
-//! - recipients are addressed by Silicon Accounts uuid, with their current public id.
+//!   `subscriptions.register`, issued while the recipient uses Extend
+//!   ([`Notifier::register_recipient`]);
+//! - Extend sends with an App verification proof, scope `tings.send` ([`Notifier::send_frozen`]):
+//!   Extend notifies as itself, never as one of the people involved;
+//! - recipients are addressed by Silicon Accounts uuid.
+//!
+//! Ting refuses a body with a field it doesn't know, or a type whose name isn't letters and digits.
+//! [`refusal`] has its rules, and the stand-ins refuse the same.
 //!
 //! Delivery is off unless `SILICON_TING_BACKEND_URL` is set ([`OffNotifier`]). Extend works the same
 //! without it: requests and wake requests are on the website, in the CLI and on the device, and
@@ -28,15 +33,15 @@ use uuid::Uuid;
 
 use crate::accounts::Principal;
 use crate::error::{AppError, AppResult};
-use crate::proofs::{ProofStore, TING, TING_SEND_SCOPES, TING_SUBSCRIBE_SCOPES};
+use crate::proofs::{ProofStore, TING, TING_SEND_SCOPES, TING_SUBSCRIBE_SCOPES, TING_TYPES_SCOPES};
 
-/// `{app}.device.requested`: a Silicon asks to use a device another Silicon is using.
+/// `{app}.deviceRequested`: a Silicon asks to use a device another Silicon is using.
 pub const DEVICE_REQUESTED: &str = types::DEVICE_REQUESTED.event;
-/// `{app}.device.wake_requested`: a Silicon asks its Carbon to wake a device.
+/// `{app}.deviceWakeRequested`: a Silicon asks its Carbon to wake a device.
 pub const WAKE_REQUESTED: &str = types::WAKE_REQUESTED.event;
-/// `{app}.device.woken`: a device a Silicon asked to wake is awake.
+/// `{app}.deviceWoken`: a device a Silicon asked to wake is awake.
 pub const WOKEN: &str = types::WOKEN.event;
-/// `{app}.device.wake_declined`: a Carbon turned down a request to wake a device.
+/// `{app}.deviceWakeDeclined`: a Carbon turned down a request to wake a device.
 pub const WAKE_DECLINED: &str = types::WAKE_DECLINED.event;
 /// Every type Extend sends, with the description it is registered with.
 pub const ALL_TYPES: [TingType; 4] = types::ALL_TYPES;
@@ -44,6 +49,10 @@ pub const ALL_TYPES: [TingType; 4] = types::ALL_TYPES;
 /// Why nothing was sent while Ting is off.
 pub const OFF: &str = "Not sent: notifications through Ting are off on this Extend server (SILICON_TING_BACKEND_URL is unset). \
                        The recipient sees it on the website, in the CLI and on the device.";
+
+/// Why a Ting stored under another type name isn't sent.
+pub const OLD_NAME: &str = "Not sent: it was made before Extend's notifications could reach Ting, and old ones aren't sent later. \
+                            The recipient sees it on the website, in the CLI and on the device.";
 
 /// A request for a device in use, as a Ting carries it.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -56,9 +65,8 @@ pub struct DeviceRequestTing<'a> {
     /// The asking Silicon's current public id.
     pub from: &'a str,
     /// The recipient: the Silicon using the device (holder route) or the Carbon who gave it access
-    /// (carbon route), by uuid and current public id.
+    /// (carbon route), by uuid.
     pub to: &'a str,
-    pub to_id: &'a str,
     /// The holder's session: only on the holder route, where the recipient is that session's Silicon.
     pub session_id: Option<&'a str>,
     pub reason: &'a str,
@@ -96,15 +104,14 @@ pub fn request_body(app_id: &str, t: &DeviceRequestTing<'_>) -> Value {
             "routed_to": "holder",
         }),
     };
-    body(app_id, DEVICE_REQUESTED, t.to, t.to_id, &t.request_id.to_string(), data)
+    body(app_id, DEVICE_REQUESTED, t.to, &t.request_id.to_string(), data)
 }
 
-/// A whole `tings.send` body of one of Extend's types, for one recipient (uuid and current id).
-pub fn body(app_id: &str, ty: &str, recipient: &str, recipient_id: &str, key: &str, data: Value) -> Value {
+/// A whole `tings.send` body of one of Extend's types, for one recipient (uuid).
+pub fn body(app_id: &str, ty: &str, recipient: &str, key: &str, data: Value) -> Value {
     json!({
         "type": format!("{app_id}.{ty}"),
         "for": recipient,
-        "for_id": recipient_id,
         "key": key,
         "data": data,
         "metadata": {},
@@ -117,9 +124,105 @@ pub fn body_parts(body: &Value) -> (String, String) {
     (s("type"), s("for"))
 }
 
-/// The full name of a type with the app id (`extend.device.woken`).
+/// The full name of a type with the app id (`extend.deviceWoken`).
 pub fn type_name(app_id: &str, ty: &str) -> String {
     format!("{app_id}.{ty}")
+}
+
+/// Whether `full_name` is one of the types Extend sends today.
+pub fn is_ours(app_id: &str, full_name: &str) -> bool {
+    ALL_TYPES.iter().any(|t| t.full_name(app_id) == full_name)
+}
+
+/// The texts every Ting of a type carries in its `data`.
+fn always_there(event: &str) -> &'static [&'static str] {
+    match event {
+        DEVICE_REQUESTED => &[
+            "request_id",
+            "device_id",
+            "device_name",
+            "from",
+            "reason",
+            "routed_to",
+            "summary",
+        ],
+        WAKE_REQUESTED => &["wake_id", "device_id", "device_name", "from", "reason", "summary"],
+        WOKEN => &["wake_id", "device_id", "device_name", "now", "summary"],
+        WAKE_DECLINED => &["wake_id", "device_id", "device_name", "summary"],
+        _ => &[],
+    }
+}
+
+/// How a type is registered. Ting answers 409 to a registered type that comes with another
+/// description or schema, so this changes only together with the type's name. New fields in `data`
+/// need no change here: the schema names only what is always there.
+pub fn definition(app_id: &str, ty: &TingType) -> Value {
+    let fields = always_there(ty.event);
+    let properties: serde_json::Map<String, Value> = fields
+        .iter()
+        .map(|f| ((*f).to_owned(), json!({"type": "string"})))
+        .collect();
+    json!({
+        "type": ty.full_name(app_id),
+        "description": ty.description,
+        "schema": {"type": "object", "required": fields, "properties": properties},
+    })
+}
+
+/// Why Ting would refuse `body` from `app_id` as invalid, if it would: the checks of Ting's own
+/// server (silicon-ting, `validation.rs` and `Store::draft`) and of the schema Extend registers. The
+/// stand-ins for development and tests answer with it, so that they take nothing Ting wouldn't.
+pub fn refusal(app_id: &str, body: &Value) -> Option<String> {
+    const FIELDS: [&str; 8] = [
+        "type",
+        "data",
+        "metadata",
+        "for",
+        "from",
+        "session_id",
+        "key",
+        "delivery",
+    ];
+    let Some(fields) = body.as_object() else {
+        return Some("Expected a JSON object.".to_owned());
+    };
+    if let Some(unknown) = fields.keys().find(|k| !FIELDS.contains(&k.as_str())) {
+        return Some(format!("Unknown field: {unknown}"));
+    }
+    if let Some(missing) = ["type", "data", "key", "for"]
+        .iter()
+        .find(|k| !fields.contains_key(**k))
+    {
+        return Some(format!("Missing field: {missing}"));
+    }
+    for (name, max) in [("type", 255), ("key", 200), ("for", 255)] {
+        let text = body[name].as_str().unwrap_or_default();
+        if text.is_empty() || text.len() > max || text.chars().any(char::is_control) {
+            return Some(format!(
+                "{name} must contain 1–{max} UTF-8 bytes without control characters."
+            ));
+        }
+    }
+    let (ty, _) = body_parts(body);
+    match ty.split_once('.') {
+        Some((app, name)) if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            if app != app_id {
+                return Some("The type does not belong to the verified app.".to_owned());
+            }
+            if let Some(missing) = always_there(name).iter().find(|f| !body["data"][**f].is_string()) {
+                return Some(format!(
+                    "data does not match this notification type's schema ({missing})."
+                ));
+            }
+        }
+        _ => {
+            return Some("A type must be <app-id>.<tingid>; tingid must be alphanumeric, without nesting.".to_owned());
+        }
+    }
+    if !body["data"].is_object() || fields.get("metadata").is_some_and(|m| !m.is_object()) {
+        return Some("data and metadata must be JSON objects.".to_owned());
+    }
+    None
 }
 
 #[async_trait]
@@ -130,6 +233,8 @@ pub trait Notifier: Send + Sync {
     }
     /// Sends one whole body exactly as given (the first attempt and every retry), as Extend.
     async fn send_frozen(&self, body: &Value) -> AppResult<()>;
+    /// Makes one of Extend's types known to Ting, as Extend. Ting may know it already.
+    async fn register_type(&self, ty: &TingType) -> AppResult<()>;
     /// Lets Ting deliver Extend's notifications to `recipient` from now on, with the recipient's
     /// own agreement (a proof issued from their live sign-in). `force` re-enrols a recipient who
     /// turned Extend off in Ting ("Turn on").
@@ -152,6 +257,9 @@ impl Notifier for OffNotifier {
     }
     async fn send_frozen(&self, _body: &Value) -> AppResult<()> {
         Err(AppError::new(ErrorCode::ServiceUnavailable, OFF))
+    }
+    async fn register_type(&self, _ty: &TingType) -> AppResult<()> {
+        Ok(())
     }
     async fn register_recipient(&self, _recipient: &Principal, _force: bool) -> AppResult<()> {
         Ok(())
@@ -189,7 +297,7 @@ impl TingNotifier {
         let resp = self
             .http
             .post(format!("{}{path}", self.base_url))
-            .header("authorization", format!("Proof {proof}"))
+            .bearer_auth(proof)
             .json(body)
             .send()
             .await
@@ -203,12 +311,10 @@ impl TingNotifier {
         if what == "tings.send" && status == 409 && code == "idempotency_conflict" {
             return Ok(json);
         }
-        let recipient = body.get("for_id").and_then(Value::as_str).unwrap_or("the recipient");
         Err(ting_error(
             status,
             &json,
             what,
-            recipient,
             &self.app_id,
             body.get("type").and_then(Value::as_str),
         ))
@@ -217,14 +323,7 @@ impl TingNotifier {
 
 /// Turns a Ting refusal into an error that says what happened, why, and what to do. `details`
 /// carries `ting_status` and `ting_code`, and `missing_type` when Ting doesn't know the type.
-pub fn ting_error(
-    status: u16,
-    body: &Value,
-    what: &str,
-    recipient: &str,
-    app_id: &str,
-    ting_type: Option<&str>,
-) -> AppError {
+pub fn ting_error(status: u16, body: &Value, what: &str, app_id: &str, ting_type: Option<&str>) -> AppError {
     let code = body.pointer("/error/code").and_then(Value::as_str).unwrap_or("no code");
     let message = body
         .pointer("/error/message")
@@ -238,19 +337,19 @@ pub fn ting_error(
     let err = match (status, code) {
         (403, "recipient_not_registered") => AppError::new(
             ErrorCode::NoAccess,
-            format!("{head}: {recipient} has not enrolled to receive {app_id}'s notifications in Ting yet."),
+            format!("{head}: the recipient has not enrolled to receive {app_id}'s notifications in Ting yet."),
         )
-        .hint(format!(
-            "Extend enrols {recipient} at their next use of Extend; the notification waits. A Carbon who turned \
-             Extend's notifications off turns them on again in Extend's settings (`extend ting on`)."
-        )),
+        .hint(
+            "Extend enrols a Silicon at its next session or wake request, and a Carbon at their next pairing or \
+             grant; the notification waits. Either can turn them on now with `extend ting on`.",
+        ),
         (404, _) if what == "tings.send" => {
             details["missing_type"] = json!(type_name);
             AppError::new(
                 ErrorCode::ServiceUnavailable,
                 format!("{head}: Ting doesn't know the app type {type_name}; the notification waits."),
             )
-            .hint("Ting registers an app's types once; ask a Ting Carbon to register Extend's.")
+            .hint("Extend registers its types in Ting by itself. If this stays, report it with `extend report`.")
         }
         (401, _) => AppError::new(
             ErrorCode::ServiceUnavailable,
@@ -261,7 +360,12 @@ pub fn ting_error(
             ErrorCode::NoAccess,
             format!("{head}: Extend is not allowed to do this in Ting."),
         )
-        .hint("Ask a Ting Carbon to accept Extend's proofs for this."),
+        .hint("Trying again doesn't change it; report it with `extend report`."),
+        (400, _) => AppError::new(
+            ErrorCode::ServiceUnavailable,
+            format!("{head}: Ting doesn't take what Extend sent."),
+        )
+        .hint("Trying again doesn't change it; report it with `extend report`."),
         (429, _) => AppError::new(ErrorCode::RateLimited, format!("{head}: Ting is rate limiting."))
             .hint("It is retried shortly."),
         _ => AppError::unavailable("Ting", head),
@@ -289,18 +393,36 @@ impl Notifier for TingNotifier {
         self.call(&proof, "tings.send", "/v1/tings", body).await.map(|_| ())
     }
 
+    async fn register_type(&self, ty: &TingType) -> AppResult<()> {
+        let proof = self.proofs.for_app(TING, TING_TYPES_SCOPES).await?;
+        let path = format!("/v1/apps/{}/types", self.app_id);
+        let definition = definition(&self.app_id, ty);
+        match self.call(&proof, "types.manage", &path, &definition).await {
+            // Ting has the type with another description or schema. It takes Tings of it.
+            Err(e) if e.0.details.get("ting_code").and_then(Value::as_str) == Some("type_exists") => {
+                tracing::warn!(ty = ty.event, "Ting knows this type with another description or schema");
+                Ok(())
+            }
+            other => other.map(|_| ()),
+        }
+    }
+
     async fn register_recipient(&self, recipient: &Principal, force: bool) -> AppResult<()> {
         if recipient.is_silicon() && !force && self.registered.lock().await.contains(&recipient.uuid) {
             return Ok(());
         }
         let proof = self.proofs.for_user(recipient, TING, TING_SUBSCRIBE_SCOPES).await?;
-        let body = json!({"app_id": self.app_id, "for": recipient.uuid, "for_id": recipient.id});
-        let grant = self.call(&proof, "tings.subscribe", "/v1/subscriptions", &body).await?;
+        let body = json!({"app_id": self.app_id, "for": recipient.uuid});
+        let grant = self
+            .call(&proof, "subscriptions.register", "/v1/subscriptions", &body)
+            .await?;
         if grant.get("active").and_then(Value::as_bool) == Some(false) {
-            return Err(AppError::unavailable(
-                "Ting",
-                format!("enrolling {} answered without an active subscription", recipient.id),
-            ));
+            // Whoever switched an app off in Ting is the only one who can switch it on again.
+            return Err(AppError::new(
+                ErrorCode::Conflict,
+                format!("{} has turned Extend's notifications off in Ting.", recipient.id),
+            )
+            .hint("Turn them on again in Ting, in its settings for Extend."));
         }
         if recipient.is_silicon() {
             self.registered.lock().await.insert(recipient.uuid.clone());
@@ -313,11 +435,12 @@ impl Notifier for TingNotifier {
     }
 }
 
-/// Records Tings without sending them anywhere (development and tests). Tests can make it answer
-/// with an injected missing type, an unenrolled recipient, or as unreachable.
+/// Records Tings without sending them anywhere (development and tests). It refuses what Ting would
+/// refuse ([`refusal`]). Tests can make it answer with an injected missing type, an unenrolled
+/// recipient, or as unreachable.
 #[derive(Default)]
 pub struct LocalNotifier {
-    /// Every Ting accepted: `{"type", "for", "for_id", "key", "data"}`.
+    /// Every Ting accepted: `{"type", "for", "key", "data"}`.
     pub sent: tokio::sync::Mutex<Vec<Value>>,
     /// Recipients enrolled (uuids), once each.
     pub registered: tokio::sync::Mutex<Vec<String>>,
@@ -330,7 +453,7 @@ pub struct LocalNotifier {
 }
 
 impl LocalNotifier {
-    /// The recorded Tings of one type (by its event, `device.woken`).
+    /// The recorded Tings of one type (by its event, `deviceWoken`).
     pub async fn sent_of(&self, event: &str) -> Vec<Value> {
         self.sent
             .lock()
@@ -352,14 +475,12 @@ impl LocalNotifier {
         }
     }
 
-    fn refusal(status: u16, code: &str, body: &Value) -> AppError {
+    fn refuse(status: u16, code: &str, message: &str, body: &Value) -> AppError {
         let (ty, _) = body_parts(body);
-        let recipient = body.get("for_id").and_then(Value::as_str).unwrap_or_default();
         ting_error(
             status,
-            &json!({"error": {"code": code, "message": "local Ting stand-in"}}),
+            &json!({"error": {"code": code, "message": message}}),
             "tings.send",
-            recipient,
             "extend",
             Some(&ty),
         )
@@ -376,25 +497,48 @@ impl Notifier for LocalNotifier {
                 "the local stand-in is set to be unreachable",
             ));
         }
+        if let Some(why) = refusal("extend", body) {
+            return Err(Self::refuse(400, "invalid_input", &why, body));
+        }
         if self
             .missing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&ty)
         {
-            return Err(Self::refusal(404, "not_found", body));
+            return Err(Self::refuse(404, "not_found", "local Ting stand-in", body));
         }
         if self.require_registration.load(Ordering::Relaxed) && !self.registered.lock().await.contains(&recipient) {
-            return Err(Self::refusal(403, "recipient_not_registered", body));
+            return Err(Self::refuse(
+                403,
+                "recipient_not_registered",
+                "local Ting stand-in",
+                body,
+            ));
         }
         tracing::info!(to = recipient, ty, "local Ting: sent");
         self.sent.lock().await.push(json!({
             "type": ty,
             "for": recipient,
-            "for_id": body.get("for_id"),
             "key": body.get("key"),
             "data": body.get("data"),
         }));
+        Ok(())
+    }
+
+    async fn register_type(&self, ty: &TingType) -> AppResult<()> {
+        let name = ty.full_name("extend");
+        let unknown = self
+            .missing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&name);
+        if unknown || self.unavailable.load(Ordering::Relaxed) {
+            return Err(AppError::unavailable(
+                "Ting",
+                "the local stand-in is set to take no types",
+            ));
+        }
         Ok(())
     }
 
@@ -425,10 +569,10 @@ mod tests {
     #[test]
     fn refusals_say_what_why_and_what_to_do() {
         let body = json!({"error":{"code":"recipient_not_registered","message":"The app does not have permission to notify this recipient."}});
-        let e = ting_error(403, &body, "tings.send", "si:chef", "extend", None);
+        let e = ting_error(403, &body, "tings.send", "extend", None);
         assert_eq!(e.code(), ErrorCode::NoAccess);
         assert!(
-            e.0.message.contains("si:chef has not enrolled") && e.0.message.contains("recipient_not_registered"),
+            e.0.message.contains("the recipient has not enrolled") && e.0.message.contains("recipient_not_registered"),
             "{}",
             e.0.message
         );
@@ -437,16 +581,61 @@ mod tests {
             404,
             &json!({"error":{"code":"not_found","message":"Not found."}}),
             "tings.send",
-            "c:alice",
             "extend",
-            Some("extend.device.wake_requested"),
+            Some("extend.deviceWakeRequested"),
         );
-        assert!(e.0.message.contains("extend.device.wake_requested"));
-        assert_eq!(missing_type(&e).as_deref(), Some("extend.device.wake_requested"));
+        assert!(e.0.message.contains("extend.deviceWakeRequested"));
+        assert_eq!(missing_type(&e).as_deref(), Some("extend.deviceWakeRequested"));
         assert_eq!(
-            ting_error(502, &Value::Null, "tings.send", "si:chef", "extend", None).code(),
+            ting_error(502, &Value::Null, "tings.send", "extend", None).code(),
             ErrorCode::ServiceUnavailable
         );
+    }
+
+    /// What Ting's own server refuses. The system test found the first two in what Extend sent.
+    #[test]
+    fn the_stand_ins_refuse_what_ting_refuses() {
+        let good = || {
+            let data: serde_json::Map<String, Value> = always_there(WOKEN)
+                .iter()
+                .map(|f| ((*f).to_owned(), json!("x")))
+                .collect();
+            body("extend", WOKEN, "B0bUuid1", "woken:1", Value::Object(data))
+        };
+        assert_eq!(refusal("extend", &good()), None);
+        let with = |field: &str, value: Value| {
+            let mut b = good();
+            b[field] = value;
+            refusal("extend", &b).unwrap_or_else(|| panic!("{field} was taken: {b}"))
+        };
+        assert!(with("type", json!("extend.device.woken")).contains("must be alphanumeric"));
+        assert!(with("type", json!("extend.device_woken")).contains("must be alphanumeric"));
+        assert!(with("type", json!("deviceWoken")).contains("must be alphanumeric"));
+        assert!(with("type", json!("ting.deviceWoken")).contains("does not belong"));
+        assert_eq!(with("for_id", json!("c:bob")), "Unknown field: for_id");
+        assert!(with("key", json!("k".repeat(201))).starts_with("key must contain"));
+        assert!(with("data", json!({"wake_id": "x"})).contains("schema (device_id)"));
+        assert!(with("metadata", json!([])).contains("JSON objects"));
+        let mut b = good();
+        b.as_object_mut().unwrap().remove("for");
+        assert_eq!(refusal("extend", &b).as_deref(), Some("Missing field: for"));
+    }
+
+    #[test]
+    fn types_are_registered_with_what_every_ting_carries() {
+        for ty in ALL_TYPES {
+            let d = definition("extend", &ty);
+            assert!(is_ours("extend", d["type"].as_str().unwrap()), "{d}");
+            assert_eq!(d["description"], ty.description);
+            let required = d["schema"]["required"].as_array().unwrap();
+            assert!(!required.is_empty(), "{d}");
+            for f in required {
+                assert_eq!(d["schema"]["properties"][f.as_str().unwrap()]["type"], "string", "{d}");
+            }
+        }
+        for old in ["extend.device.requested", "extend.device.woken", "deviceWoken", ""] {
+            assert!(!is_ours("extend", old), "{old}");
+        }
     }
 
     #[test]
@@ -457,7 +646,6 @@ mod tests {
             device_name: "Family TV",
             from: "si:chef",
             to: "B0bUuid1",
-            to_id: "c:bob",
             session_id: None,
             reason: "OTP",
             routed_to: extend_protocol::model::RequestRoute::Carbon,
@@ -465,7 +653,7 @@ mod tests {
         };
         let b = request_body("extend", &t);
         assert_eq!(b["for"], "B0bUuid1");
-        assert_eq!(b["for_id"], "c:bob");
+        assert_eq!(refusal("extend", &b), None, "{b}");
         assert_eq!(b["data"]["from"], "si:chef");
         assert!(b.get("org_id").is_none());
         assert_eq!(

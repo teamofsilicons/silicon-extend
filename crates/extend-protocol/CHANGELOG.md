@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `ting`: the four types have names Ting takes: `deviceRequested`, `deviceWakeRequested`,
+  `deviceWoken` and `deviceWakeDeclined`. Ting refuses the earlier ones (`device.requested` and the
+  like), because a name may have only ASCII letters and digits. `find` knows only the new names.
+
 ## 2.1.0
 
 - `Device.organization` (`DeviceOrganization`): the organization a team device belongs to, whether

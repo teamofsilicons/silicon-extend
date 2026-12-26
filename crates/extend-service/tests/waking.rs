@@ -109,15 +109,11 @@ async fn asking_to_wake_a_device() {
     assert!(w["data"].get("team").is_none(), "{w}");
     let wid = w["data"]["wake_id"].as_str().unwrap().to_owned();
     // The Carbon Ting: to alice (by uuid), naming chef, key wake:{id}:1.
-    let t = ting.sent_of("device.wake_requested").await;
+    let t = ting.sent_of("deviceWakeRequested").await;
     assert_eq!(t.len(), 1);
     assert_eq!(
-        (
-            t[0]["for"].as_str(),
-            t[0]["for_id"].as_str(),
-            t[0]["data"]["from"].as_str()
-        ),
-        (Some(uuid("c:alice").as_str()), Some("c:alice"), Some("si:chef"))
+        (t[0]["for"].as_str(), t[0]["data"]["from"].as_str()),
+        (Some(uuid("c:alice").as_str()), Some("si:chef"))
     );
     assert_eq!(t[0]["key"], format!("wake:{wid}:1"));
     assert!(
@@ -164,7 +160,7 @@ async fn asking_to_wake_a_device() {
         );
     }
     assert_eq!(
-        ting.sent_of("device.wake_requested").await.len(),
+        ting.sent_of("deviceWakeRequested").await.len(),
         1,
         "one Carbon Ting per pair every 15 minutes"
     );
@@ -191,13 +187,9 @@ async fn asking_to_wake_a_device() {
         wake_row(&env, &wid).await.0 == "woken"
     })
     .await;
-    eventually("woken Tings", || async {
-        ting.sent_of("device.woken").await.len() == 3
-    })
-    .await;
-    let woken = ting.sent_of("device.woken").await;
+    eventually("woken Tings", || async { ting.sent_of("deviceWoken").await.len() == 3 }).await;
+    let woken = ting.sent_of("deviceWoken").await;
     let scout_t = woken.iter().find(|t| t["for"] == uuid("si:scout").as_str()).unwrap();
-    assert_eq!(scout_t["for_id"], "si:scout");
     assert_eq!(scout_t["data"]["now"], "free");
     assert!(
         scout_t["data"]["next"]
@@ -277,17 +269,12 @@ async fn a_ting_being_sent_is_left_alone_by_the_timed_work() {
     let sous = login(&env, "si:sous").await;
     let (d, cred) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:chef", "si:sous"]).await;
 
-    let asked = while_ting_is_slow(&ting, "device.wake_requested", wake(&env, &chef, &d, "An OTP")).await;
+    let asked = while_ting_is_slow(&ting, "deviceWakeRequested", wake(&env, &chef, &d, "An OTP")).await;
     assert_eq!(asked, 1);
 
     let path = format!("/api/v2/devices/{d}/wake-requests/answer");
     let no = json!({"type": "wake_answer", "data": {"answer": "declined"}});
-    let declined = while_ting_is_slow(
-        &ting,
-        "device.wake_declined",
-        api(&env, "POST", &path, &alice, Some(no)),
-    )
-    .await;
+    let declined = while_ting_is_slow(&ting, "deviceWakeDeclined", api(&env, "POST", &path, &alice, Some(no))).await;
     assert_eq!(declined, 1);
 
     let _app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
@@ -295,7 +282,7 @@ async fn a_ting_being_sent_is_left_alone_by_the_timed_work() {
     assert_eq!(s, 201, "{held}");
     let path = format!("/api/v2/devices/{d}/requests");
     let ask = json!({"type": "request", "data": {"reason": "My turn"}});
-    let requested = while_ting_is_slow(&ting, "device.requested", api(&env, "POST", &path, &sous, Some(ask))).await;
+    let requested = while_ting_is_slow(&ting, "deviceRequested", api(&env, "POST", &path, &sous, Some(ask))).await;
     assert_eq!(requested, 1);
 }
 
@@ -469,7 +456,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
         .await
         .unwrap();
     }
-    let before = ting.sent_of("device.wake_requested").await.len();
+    let before = ting.sent_of("deviceWakeRequested").await.len();
     sqlx::query("UPDATE extend.wake_requests SET ting_sent_at = now() - interval '20 minutes' WHERE ting_sent_at > now() - interval '15 minutes'")
         .execute(&env.pool)
         .await
@@ -480,7 +467,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
         deferred["data"]["ting"], "pending",
         "a Silicon sees deferred as pending"
     );
-    assert_eq!(ting.sent_of("device.wake_requested").await.len(), before);
+    assert_eq!(ting.sent_of("deviceWakeRequested").await.len(), before);
     let (_, owner) = api(
         &env,
         "GET",
@@ -507,7 +494,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     extend_service::scheduler::wake_upkeep(&env.state, &extend_service::db::World::production())
         .await
         .unwrap();
-    assert_eq!(ting.sent_of("device.wake_requested").await.len(), before + 1);
+    assert_eq!(ting.sent_of("deviceWakeRequested").await.len(), before + 1);
 }
 
 #[tokio::test]
@@ -554,11 +541,8 @@ async fn answering_ending_and_no_gate() {
         wake_row(&env, ws["data"]["wake_id"].as_str().unwrap()).await.0,
         "declined"
     );
-    let declined = ting.sent_of("device.wake_declined").await;
-    assert_eq!(
-        (declined[0]["for"].as_str(), declined[0]["for_id"].as_str()),
-        (Some(uuid("si:sous").as_str()), Some("si:sous"))
-    );
+    let declined = ting.sent_of("deviceWakeDeclined").await;
+    assert_eq!(declined[0]["for"], uuid("si:sous"));
     assert!(
         declined[0]["data"]["summary"]
             .as_str()
@@ -598,7 +582,7 @@ async fn answering_ending_and_no_gate() {
     )
     .await;
     assert_eq!(s, 409, "nothing is open on bob's pair any more");
-    let woken = ting.sent_of("device.woken").await;
+    let woken = ting.sent_of("deviceWoken").await;
     let chef_t = woken.iter().find(|t| t["for"] == uuid("si:chef").as_str()).unwrap();
     let scout_t = woken.iter().find(|t| t["for"] == uuid("si:scout").as_str()).unwrap();
     assert_eq!(
@@ -782,7 +766,7 @@ async fn ting_types_and_enrolments() {
     .await;
     grant(&env, &alice, &d, "si:scout").await;
     // Ting doesn't know wake_requested: recorded, and shown with what to do.
-    ting.set_missing("device.wake_requested", true);
+    ting.set_missing("deviceWakeRequested", true);
     let (s, w) = wake(&env, &scout, &d, "need it").await;
     assert_eq!(s, 201, "{w}");
     let (_, owner) = api(&env, "GET", &format!("/api/v2/devices/{d}/wake-requests"), &alice, None).await;
@@ -791,12 +775,12 @@ async fn ting_types_and_enrolments() {
         .unwrap()
         .to_owned();
     assert!(
-        err.contains("Ting doesn't know the app type extend.device.wake_requested")
-            && err.contains("ask a Ting Carbon"),
+        err.contains("Ting doesn't know the app type extend.deviceWakeRequested")
+            && err.contains("Extend registers its types in Ting by itself"),
         "{err}"
     );
     let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &alice, None).await;
-    assert_eq!(reg["data"]["missing_types"], json!(["extend.device.wake_requested"]));
+    assert_eq!(reg["data"]["missing_types"], json!(["extend.deviceWakeRequested"]));
     assert_eq!(
         (
             reg["data"]["status"].as_str(),
@@ -807,11 +791,11 @@ async fn ting_types_and_enrolments() {
     );
     assert_eq!(reg["data"]["delivery_enabled"], true);
     assert!(reg["data"].get("team").is_none(), "one enrolment per account: {reg}");
-    // Turning notifications on can't register app types: Ting registers them.
+    // Turning notifications on doesn't register app types: Extend does that when it starts.
     let (_, reg) = api(&env, "PUT", "/api/v2/ting-registration", &alice, None).await;
-    assert_eq!(reg["data"]["missing_types"], json!(["extend.device.wake_requested"]));
+    assert_eq!(reg["data"]["missing_types"], json!(["extend.deviceWakeRequested"]));
     // Once Ting knows the type, a later delivery clears the observation.
-    ting.set_missing("device.wake_requested", false);
+    ting.set_missing("deviceWakeRequested", false);
     sqlx::query("UPDATE extend.wake_requests SET ting_next_at = now() - interval '1 second'")
         .execute(&env.pool)
         .await
@@ -874,7 +858,7 @@ async fn ting_consent_is_respected() {
     }
     let rid = r["data"]["request_id"].as_str().unwrap().to_owned();
     eventually("the request delivered after Turn on", || async {
-        ting.sent_of("device.requested")
+        ting.sent_of("deviceRequested")
             .await
             .iter()
             .any(|t| t["key"] == rid.as_str() && t["for"] == alice_uuid.as_str())
@@ -890,6 +874,89 @@ async fn ting_consent_is_respected() {
             Some("Not enrolled yet: Extend enrols you at your next use of Extend.")
         )
     );
+}
+
+/// Ting refused enrolments while Extend asked with the wrong scope. A Carbon it refused is enrolled
+/// at their next grant, without having to press "Turn on".
+#[tokio::test]
+async fn a_carbon_whose_enrolment_was_refused_is_enrolled_at_the_next_grant() {
+    let env = start().await;
+    let ting = env.state.local_ting.clone().unwrap();
+    let alice = login(&env, "c:alice").await;
+    let alice_uuid = uuid("c:alice");
+    sqlx::query("INSERT INTO extend.ting_enrolments (account_uuid, last_error) VALUES ($1, 'Ting refused it')")
+        .bind(&alice_uuid)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let _ = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:sous"]).await;
+    eventually("alice enrolled", || async {
+        ting.registered.lock().await.contains(&alice_uuid)
+    })
+    .await;
+    eventually("no error is left", || async {
+        let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &alice, None).await;
+        reg["data"]["status"] == "on" && reg["data"].get("last_error").is_none_or(serde_json::Value::is_null)
+    })
+    .await;
+}
+
+/// Every stored body keeps the name it was made with. The names before Ting took them are never sent
+/// again, so nothing that waited arrives long after it was asked.
+#[tokio::test]
+async fn tings_stored_under_an_old_name_never_go_out() {
+    let state = state_only().await;
+    let world = extend_service::db::World::production();
+    let ting = state.local_ting.clone().unwrap();
+    sqlx::query("INSERT INTO extend.devices (device_id, owner_id, name, os, state) VALUES ('0a1b2c3d', $1, 'Pixel', 'android', 'ready')")
+        .bind(uuid("c:alice"))
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let body = |ty: &str, key: &str| json!({"type": ty, "for": uuid("si:chef"), "for_id": "si:chef", "key": key, "metadata": {}, "data": {}});
+    sqlx::query(
+        "INSERT INTO extend.requests (request_id, device_id, from_id, to_id, session_id, reason, attempts, routed_to, ting_body)
+         VALUES ($1, '0a1b2c3d', $2, $3, 'a3f', 'please', 1, 'holder', $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(uuid("si:sous"))
+    .bind(uuid("si:chef"))
+    .bind(body("extend.device.requested", "old-1"))
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    // A wake request that ended and whose answer still waited.
+    sqlx::query(
+        "INSERT INTO extend.wake_requests (wake_id, device_id, instance_id, from_id, to_id, reason, expires_at, state, ended_at,
+                                           wake_detectable, device_notice, answer_ting, answer_ting_body)
+         VALUES ($1, '0a1b2c3d', $2, $3, $4, 'please', now(), 'woken', now(), false, 'offline', 'pending', $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(Uuid::now_v7())
+    .bind(uuid("si:sous"))
+    .bind(uuid("c:alice"))
+    .bind(body("extend.device.woken", "old-2"))
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        extend_service::scheduler::retry_requests(&state, &world).await.unwrap();
+        extend_service::scheduler::wake_upkeep(&state, &world).await.unwrap();
+    }
+    assert!(ting.sent.lock().await.is_empty(), "{:?}", ting.sent.lock().await);
+    let (request, why): (String, Option<String>) = sqlx::query_as("SELECT delivery, last_error FROM extend.requests")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (request.as_str(), why.as_deref()),
+        ("failed", Some(extend_service::ting::OLD_NAME))
+    );
+    let answer: Option<String> = sqlx::query_scalar("SELECT answer_ting FROM extend.wake_requests")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(answer.as_deref(), Some("failed"));
 }
 
 #[tokio::test]
@@ -926,7 +993,7 @@ async fn requests_waiting_from_before_the_move_fail_with_why() {
             .local_ting
             .clone()
             .unwrap()
-            .sent_of("device.requested")
+            .sent_of("deviceRequested")
             .await
             .is_empty()
     );

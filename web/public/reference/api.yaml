@@ -1866,9 +1866,9 @@ paths:
         itself. One open request per physical device and Silicon; asking again within 5 minutes is `429 rate_limited` (with
         its own request), after that it refreshes the request. It expires 30 minutes after the last ask. While the device is
         online and awake it is `409 conflict` ("start using it"). The device shows it where it can (`device_notice`), and
-        the Carbon gets one `extend.device.wake_requested` Ting per pair every 15 minutes (a later ask is `covered`), at most
+        the Carbon gets one `extend.deviceWakeRequested` Ting per pair every 15 minutes (a later ask is `covered`), at most
         6 an hour (later ones are `deferred`, which the Silicon sees as `pending`). When the device wakes, each Silicon that
-        asked gets its own `extend.device.woken` Ting, naming no one, with what it can do now.
+        asked gets its own `extend.deviceWoken` Ting, naming no one, with what it can do now.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -1963,9 +1963,9 @@ paths:
         Owner only.
         - `woken`: "It's awake" is a fact about the whole device: every open request on it ends (`confirmed_by_carbon`),
           made through any Carbon's pair, and `wake_ids` is ignored. Each Silicon that asked gets its own
-          `extend.device.woken` Ting, naming no one. The answer lists only this Carbon's own pair's requests.
+          `extend.deviceWoken` Ting, naming no one. The answer lists only this Carbon's own pair's requests.
         - `declined`: only this Carbon's pair's requests (all, or `wake_ids`); each asking Silicon gets
-          `extend.device.wake_declined`, naming this Carbon. A wake id not open on this pair is `422`.
+          `extend.deviceWakeDeclined`, naming this Carbon. A wake id not open on this pair is `422`.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -2045,7 +2045,7 @@ paths:
         Any signed-in account, about themselves: whether Extend's notifications reach them through Ting. One enrolment per
         account. `status` is `on`, `off` (Ting refused a delivery after Extend had enrolled them: they turned Extend off in
         Ting) or `pending` (not enrolled yet; Extend enrols an account at its next use of Extend). `missing_types` lists
-        Extend's types Ting reported unknown; Ting registers an app's types, and a later delivery clears the observation.
+        Extend's types Ting reported unknown; Extend registers its types when it starts, and a later delivery clears the observation.
         `delivery_enabled` is false while this server sends no notifications through Ting (`SILICON_TING_BACKEND_URL` unset).
       responses:
         '200':
@@ -3432,6 +3432,6 @@ components:
         missing_types:
           type: array
           items: {type: string}
-          example: [extend.device.wake_requested]
-          description: 'Extend''s types Ting answered unknown, by full name. Ting registers an app''s types; turning notifications on doesn''t clear these.'
+          example: [extend.deviceWakeRequested]
+          description: 'Extend''s types Ting answered unknown, by full name. Extend registers its types when it starts; turning notifications on doesn''t clear these.'
 

@@ -953,9 +953,11 @@ async fn insert_request(state: &Shared, device_id: &str, from: &str, reason: &st
         "extend",
         extend_service::ting::DEVICE_REQUESTED,
         &uuid("si:chef"),
-        "si:chef",
         &id.to_string(),
-        serde_json::json!({"request_id": id, "from": from, "reason": reason, "routed_to": "holder"}),
+        serde_json::json!({
+            "request_id": id, "device_id": device_id, "device_name": "Pixel", "from": from, "reason": reason,
+            "routed_to": "holder", "summary": format!("{from} asks to use Pixel ({device_id}): {reason}"),
+        }),
     );
     sqlx::query(
         "INSERT INTO extend.requests (request_id, device_id, from_id, to_id, session_id, reason, attempts, last_error, routed_to, ting_body)
