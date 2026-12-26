@@ -25,7 +25,7 @@ export default function WorkspaceError({ error, reset }: { error: Error & { dige
       actions={
         <>
           <Button onClick={reset}>Try again</Button>
-          <ButtonLink href={appConfig.home} variant="ghost">Back to {appConfig.nav[0]?.label ?? appConfig.name}</ButtonLink>
+          <ButtonLink href={appConfig.home} variant="ghost">{`Back to ${appConfig.nav[0]?.label ?? appConfig.name}`}</ButtonLink>
         </>
       }
     >

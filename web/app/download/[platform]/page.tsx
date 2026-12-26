@@ -19,7 +19,7 @@ export default async function DownloadPage({ params }: PageProps<"/download/[pla
   return (
     <SitePage path={download.href} title={download.app} description={download.note}>
       <div className={styles.actions}>
-        {download.files?.map((file, index) => <ButtonLink key={file.name} href={releaseAsset(download.release, file.name)} variant={index ? "secondary" : "primary"} size="lg">{file.label} ↓</ButtonLink>)}
+        {download.files?.map((file, index) => <ButtonLink key={file.name} href={releaseAsset(download.release, file.name)} variant={index ? "secondary" : "primary"} size="lg">{`${file.label} ↓`}</ButtonLink>)}
       </div>
       <p>Version {download.release.version} · <a href={download.release.url}>Release notes</a> · <a href={releaseAsset(download.release, "SHA256SUMS")}>SHA-256 checksums</a></p>
       <h2>Next: pair it</h2>
