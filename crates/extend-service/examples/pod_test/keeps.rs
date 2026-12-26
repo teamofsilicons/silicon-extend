@@ -179,6 +179,7 @@ const MOVES: &[&str] = &[
     "idle_ends_at",
     "last_activity_at",
     "last_used_at",
+    "pair_expires_at",
     "version",
     "next_cursor",
 ];

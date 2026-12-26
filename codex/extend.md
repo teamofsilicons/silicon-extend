@@ -1,4 +1,4 @@
-Next: push the per-test timeout diagnostic and read the named failing pod part.
+Next: push the restart snapshot fix and read the next bounded pod phase.
 
 # Extend pod work
 
@@ -16,3 +16,5 @@ Next: push the per-test timeout diagnostic and read the named failing pod part.
 - GitHub run `51897779895` cancelled at the 60-minute job limit without a failed-step log, repeating the earlier timeout. The pod workflow now uses BuildKit with a GitHub cache and a 75-minute limit instead of a background raw Docker build, so image completion is visible and bounded.
 
 - The log for run `51904638806` showed `calls` passed, `restart` failed because `pair_expires_at` naturally advanced, and `upgrade` hung waiting for `dead 1` after the old 4.2.0 process ignored TERM. `deploy/pods/test.sh` now bounds each part to eight minutes and force-cleans after 30 seconds so a stuck part reports its own name.
+
+- Run `51912839893` named the first real failure. Restart lost no data, but the comparison treated the naturally advancing `pair_expires_at` as data loss. The snapshot allowlist now ignores that timestamp like the other moving fields.
