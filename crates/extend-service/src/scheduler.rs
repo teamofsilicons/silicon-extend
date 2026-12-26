@@ -191,6 +191,7 @@ async fn slow(state: &AppState, world: &World, deletions: &mut Backoff) -> crate
     self_destruct(state, world, deletions).await?;
     retry_requests(state, world).await?;
     wake_upkeep(state, world).await?;
+    crate::routes::ops::mail_again(state, world).await?;
     // Uploads nobody claimed. The file goes first: a row without its file is only untidy, a file
     // without its row is never deleted.
     sqlx::query(sql!(

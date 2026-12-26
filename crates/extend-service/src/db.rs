@@ -45,7 +45,7 @@ pub async fn connect_with(url: &str, connections: u32) -> anyhow::Result<PgPool>
 /// changes no tables, so it says so instead of failing at the first request.
 pub async fn check_migrated(pool: &PgPool) -> anyhow::Result<()> {
     let tables: bool = sqlx::query_scalar(
-        "SELECT to_regclass('extend_global.schema_versions') IS NOT NULL AND to_regclass('extend_global.upload_objects') IS NOT NULL
+        "SELECT to_regclass('extend_global.schema_versions') IS NOT NULL AND to_regclass('extend_global.report_mails') IS NOT NULL
             AND to_regclass('extend_global.api_versions') IS NOT NULL",
     )
     .fetch_one(pool)
@@ -233,6 +233,14 @@ CREATE TABLE IF NOT EXISTS extend_global.upload_objects (
     sha256 text NOT NULL,
     size_bytes bigint NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Bug reports whose mail wasn't accepted yet. Reports from before this table have no row here, so
+-- none of them is ever mailed again.
+CREATE TABLE IF NOT EXISTS extend_global.report_mails (
+    report_id uuid PRIMARY KEY,
+    shown text NOT NULL,           -- who reported it, as the mail names them
+    tries integer NOT NULL DEFAULT 0,
+    next_at timestamptz NOT NULL
 );
 "#,
 ];

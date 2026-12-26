@@ -689,7 +689,7 @@ async fn frames_between_copies_are_sealed_and_kept_out_of_the_log_of_the_databas
         one.send(
             &key,
             ServiceFrame::Credential {
-                device_credential: secret.into()
+                device_credential: secret.to_owned().into()
             }
         )
         .await
@@ -726,4 +726,46 @@ async fn frames_between_copies_are_sealed_and_kept_out_of_the_log_of_the_databas
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn a_report_whose_mail_failed_is_mailed_by_the_timed_work() {
+    let state = state_only().await;
+    let world = extend_service::db::World::production();
+    let (due, old) = (Uuid::now_v7(), Uuid::now_v7());
+    for id in [due, old] {
+        sqlx::query(
+            "INSERT INTO extend.reports (report_id, member_id, message, client_version, notification)
+             VALUES ($1, 'someone', 'it broke', '4.2.0', 'queued')",
+        )
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("INSERT INTO extend_global.report_mails (report_id, shown, next_at) VALUES ($1, 'c:alice', now())")
+        .bind(due)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    // No Postmark token here, so every try fails. A report from before this table is left alone.
+    for tries in 1..=3 {
+        extend_service::routes::ops::mail_again(&state, &world).await.unwrap();
+        // Not due again yet: nothing happens.
+        extend_service::routes::ops::mail_again(&state, &world).await.unwrap();
+        let left: Vec<(Uuid, i32)> = sqlx::query_as("SELECT report_id, tries FROM extend_global.report_mails")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, if tries < 3 { vec![(due, tries)] } else { vec![] });
+        sqlx::query("UPDATE extend_global.report_mails SET next_at = now()")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+    }
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM extend.reports")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 2, "the reports themselves stay");
 }
