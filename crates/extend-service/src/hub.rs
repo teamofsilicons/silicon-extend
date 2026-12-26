@@ -843,7 +843,12 @@ impl Hub {
         if to == self.copy_id {
             self.settle(id, reply);
         } else if let Err(e) = self
-            .relay(to, &Relayed::Answer { id, reply }, Duration::from_secs(330))
+            // An answer cannot be useful after the destination copy has been gone this long.
+            .relay(
+                to,
+                &Relayed::Answer { id, reply },
+                Duration::from_secs(COPY_GONE_S as u64),
+            )
             .await
         {
             tracing::error!(command_id = %id, error = %e, "passing a command's answer to another copy failed");
