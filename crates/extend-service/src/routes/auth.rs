@@ -17,7 +17,7 @@ pub async fn me(State(state): State<Shared>, auth: Auth) -> AppResult<Response> 
     let row = state.accounts.directory.get(auth.p.uuid()).await?;
     let me = AccountRef::new(auth.p.uuid(), auth.p.public_id(), auth.p.kind)
         .display_name(row.as_ref().and_then(|r| r.display_name.clone()))
-        .pfp_url(row.as_ref().and_then(|r| r.pfp_url.clone()));
+        .pfp_url(state.cfg.photo_link(row.as_ref().and_then(|r| r.pfp_url.clone())));
     let custodian = match row.as_ref().and_then(|r| r.custodian_uuid.clone()) {
         Some(c) if auth.p.is_silicon() => {
             let shown = state.accounts.directory.public_id(&c).await;

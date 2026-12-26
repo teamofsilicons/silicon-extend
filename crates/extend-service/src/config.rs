@@ -105,12 +105,25 @@ pub struct Tuning {
     /// `EXTEND_MAX_PAIRS_PER_DEVICE`: most Carbons one device may be paired to. A guard on
     /// connections per device (each pair is one socket), not a product rule.
     pub max_pairs_per_device: i64,
+    /// `EXTEND_DATABASE_CONNECTIONS`: most database connections of one running copy.
+    pub database_connections: u32,
+    /// `EXTEND_STOP_LIMIT_S`: how long a stopping copy waits for commands that still run.
+    pub stop_limit_s: u64,
+    /// `EXTEND_UPLOADS_BUCKET`: where files wait between a device and Briefcase. Unset: a folder in
+    /// `EXTEND_DATA_DIR`, for one copy only.
+    pub uploads_bucket: Option<String>,
+    /// `EXTEND_S3_ENDPOINT`: another S3 than Amazon's (tests).
+    pub s3_endpoint: Option<String>,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
         Self {
             max_pairs_per_device: 8,
+            database_connections: crate::db::CONNECTIONS,
+            stop_limit_s: 330,
+            uploads_bucket: None,
+            s3_endpoint: None,
         }
     }
 }
@@ -253,7 +266,19 @@ pub fn client_ip(peer: std::net::IpAddr, headers: &axum::http::HeaderMap, truste
     peer
 }
 
+/// Where Silicon Accounts served photos before its backend got an address of its own.
+const PHOTOS_BEFORE: &str = "https://accounts.teamofsilicons.com/v1/photos/";
+
 impl Config {
+    /// An account's photo link as the API returns it. Links saved long ago name the address Silicon
+    /// Accounts had then: they are translated here, when read, and stay as they are in the database.
+    pub fn photo_link(&self, saved: Option<String>) -> Option<String> {
+        saved.map(|url| match url.strip_prefix(PHOTOS_BEFORE) {
+            Some(photo) => format!("{}/v1/photos/{photo}", self.accounts_backend_url.trim_end_matches('/')),
+            None => url,
+        })
+    }
+
     /// Reads the configuration from the process environment.
     pub fn from_env() -> anyhow::Result<Self> {
         Self::from_lookup(|name| std::env::var(name).ok())
@@ -406,7 +431,27 @@ impl Config {
         };
         let tuning = Tuning {
             max_pairs_per_device: number("EXTEND_MAX_PAIRS_PER_DEVICE", Tuning::default().max_pairs_per_device, 1)?,
+            // Two at least: one of them listens to the other copies all the time.
+            database_connections: number(
+                "EXTEND_DATABASE_CONNECTIONS",
+                i64::from(Tuning::default().database_connections),
+                2,
+            )?
+            .try_into()
+            .context("EXTEND_DATABASE_CONNECTIONS is too large")?,
+            stop_limit_s: number("EXTEND_STOP_LIMIT_S", 330, 1)?.unsigned_abs(),
+            uploads_bucket: var("EXTEND_UPLOADS_BUCKET").map(|b| b.trim().to_owned()),
+            s3_endpoint: var("EXTEND_S3_ENDPOINT")
+                .map(|v| checked_url("EXTEND_S3_ENDPOINT", &v))
+                .transpose()?,
         };
+        if production && tuning.uploads_bucket.is_none() && var("EXTEND_DATA_DIR").is_none() {
+            bail!(
+                "EXTEND_UPLOADS_BUCKET is required in production: files a device sends wait there until they are in \
+                 Briefcase, where every running copy can read them. (A single server that keeps them on its own disk \
+                 sets EXTEND_DATA_DIR instead.)"
+            );
+        }
         let website_url = address(endpoints::EXTEND_WEBSITE_VAR, endpoints::EXTEND_WEBSITE)?;
         let cors_origins = var("EXTEND_CORS_ORIGINS")
             .map(|raw| {
@@ -515,6 +560,7 @@ mod tests {
             ),
             ("EXTEND_APP_SECRET", "sa_app_extend_x"),
             ("EXTEND_POSTMARK_SERVER_TOKEN", "pm_x"),
+            ("EXTEND_UPLOADS_BUCKET", "extend-uploads"),
         ];
         vars.extend_from_slice(extra);
         cfg(&vars)
@@ -547,6 +593,24 @@ mod tests {
                 base_url: "https://backend.ting.teamofsilicons.com".into()
             }
         );
+    }
+
+    #[test]
+    fn production_needs_a_place_for_uploads() {
+        let without = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = vec![WEBHOOK, ("EXTEND_UPLOADS_BUCKET", " ")];
+            vars.extend_from_slice(extra);
+            production(&vars)
+        };
+        let err = without(&[]).unwrap_err().to_string();
+        assert!(err.contains("EXTEND_UPLOADS_BUCKET is required in production"), "{err}");
+        // A single server with a disk of its own, as before.
+        let one = without(&[("EXTEND_DATA_DIR", "/var/lib/extend/data")]).unwrap();
+        assert_eq!(one.tuning.uploads_bucket, None);
+        let t = production(&[WEBHOOK]).unwrap().tuning;
+        assert_eq!(t.uploads_bucket.as_deref(), Some("extend-uploads"));
+        assert_eq!((t.database_connections, t.stop_limit_s), (5, 330));
+        assert!(production(&[WEBHOOK, ("EXTEND_DATABASE_CONNECTIONS", "1")]).is_err());
     }
 
     #[test]
@@ -701,13 +765,38 @@ mod tests {
 
     #[test]
     fn the_docker_image_defaults_to_production() {
-        let dockerfile = include_str!("../../../Dockerfile");
-        let runtime = dockerfile.split("AS runtime").nth(1).expect("a runtime stage");
-        assert!(runtime.contains("EXTEND_ENVIRONMENT=production"), "{runtime}");
-        assert!(
-            !dockerfile.contains("vendor/silicon-iam-client"),
-            "the image builds without the IAM client"
+        // The pod's image, and the single server's.
+        for dockerfile in [
+            include_str!("../../../Dockerfile"),
+            include_str!("../../../deploy/aws/Dockerfile"),
+        ] {
+            let (_, runtime) = dockerfile.rsplit_once("\nFROM ").expect("a runtime stage");
+            assert!(runtime.contains("EXTEND_ENVIRONMENT=production"), "{runtime}");
+            assert!(
+                !dockerfile.contains("vendor/silicon-iam-client"),
+                "the image builds without the IAM client"
+            );
+        }
+    }
+
+    #[test]
+    fn photo_links_saved_long_ago_are_translated_when_read() {
+        let c = production(&[WEBHOOK]).unwrap();
+        let read = |saved: &str| c.photo_link(Some(saved.to_owned())).unwrap();
+        assert_eq!(
+            read("https://accounts.teamofsilicons.com/v1/photos/a1b2?v=3"),
+            "https://backend.accounts.teamofsilicons.com/v1/photos/a1b2?v=3"
         );
+        for untouched in [
+            "https://backend.accounts.teamofsilicons.com/v1/photos/a1b2",
+            "https://accounts.teamofsilicons.com/people/a1b2",
+            "https://accounts.teamofsilicons.com.example.com/v1/photos/a1b2",
+            "http://accounts.teamofsilicons.com/v1/photos/a1b2",
+            "https://example.com/?next=https://accounts.teamofsilicons.com/v1/photos/a1b2",
+        ] {
+            assert_eq!(read(untouched), untouched);
+        }
+        assert_eq!(c.photo_link(None), None);
     }
 
     #[test]

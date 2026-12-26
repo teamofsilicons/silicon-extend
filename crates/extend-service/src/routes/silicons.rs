@@ -45,7 +45,7 @@ async fn summary(state: &AppState, auth: &Auth, row: &AccountRow) -> AppResult<S
     let mut s = SiliconSummary::new(
         AccountRef::new(row.uuid.clone(), row.shown_id(), MemberKind::Silicon)
             .display_name(row.display_name.clone())
-            .pfp_url(row.pfp_url.clone()),
+            .pfp_url(state.cfg.photo_link(row.pfp_url.clone())),
     );
     s.looked_after = row.custodian_uuid.as_deref() == Some(auth.p.uuid());
     s.granted_by_you = sqlx::query_scalar(sql!(
