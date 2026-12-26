@@ -249,6 +249,56 @@ async fn asking_to_wake_a_device() {
     assert_eq!(w1["data"]["device_notice"], "sent");
 }
 
+/// Makes `call` while Ting takes 5 s for every send, and says how many Tings of `event` there are
+/// a moment later.
+async fn while_ting_is_slow(
+    ting: &extend_service::ting::LocalNotifier,
+    event: &str,
+    call: impl Future<Output = (u16, Value)>,
+) -> usize {
+    let held = ting.sent.lock().await;
+    let ((status, body), ()) = tokio::join!(call, async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        drop(held);
+    });
+    assert!((200..300).contains(&status), "{status} {body}");
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    ting.sent_of(event).await.len()
+}
+
+/// The timed work looks for waiting Tings every 2 s here. One that the request itself is still
+/// sending is not sent a second time.
+#[tokio::test]
+async fn a_ting_being_sent_is_left_alone_by_the_timed_work() {
+    let env = start().await;
+    let ting = env.state.local_ting.clone().unwrap();
+    let alice = login(&env, "c:alice").await;
+    let chef = login(&env, "si:chef").await;
+    let sous = login(&env, "si:sous").await;
+    let (d, cred) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:chef", "si:sous"]).await;
+
+    let asked = while_ting_is_slow(&ting, "device.wake_requested", wake(&env, &chef, &d, "An OTP")).await;
+    assert_eq!(asked, 1);
+
+    let path = format!("/api/v2/devices/{d}/wake-requests/answer");
+    let no = json!({"type": "wake_answer", "data": {"answer": "declined"}});
+    let declined = while_ting_is_slow(
+        &ting,
+        "device.wake_declined",
+        api(&env, "POST", &path, &alice, Some(no)),
+    )
+    .await;
+    assert_eq!(declined, 1);
+
+    let _app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
+    let (s, held) = session(&env, &chef, &d).await;
+    assert_eq!(s, 201, "{held}");
+    let path = format!("/api/v2/devices/{d}/requests");
+    let ask = json!({"type": "request", "data": {"reason": "My turn"}});
+    let requested = while_ting_is_slow(&ting, "device.requested", api(&env, "POST", &path, &sous, Some(ask))).await;
+    assert_eq!(requested, 1);
+}
+
 #[tokio::test]
 async fn wake_rules_mute_holders_limits_and_redaction() {
     let env = start().await;

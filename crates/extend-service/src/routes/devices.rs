@@ -1812,8 +1812,8 @@ pub async fn request_send(
             };
             sqlx::query(sql!(
                 "INSERT INTO {} (request_id, device_id, from_id, to_id, session_id, reason, routed_to, routed_to_id,
-                                 holder_device_id, holder_session_id, ting_body)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                                 holder_device_id, holder_session_id, ting_body, ting_next_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() + $12)",
                 world.t("requests")
             ))
             .bind(id)
@@ -1827,6 +1827,7 @@ pub async fn request_send(
             .bind(&holder_pair)
             .bind(&session)
             .bind(&body)
+            .bind(delivery::FIRST_TRY)
             .execute(&mut *tx)
             .await?;
             // Delivery and activity helpers can call providers and acquire their own connections.

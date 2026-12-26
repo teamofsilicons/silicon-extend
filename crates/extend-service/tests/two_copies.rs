@@ -585,6 +585,8 @@ async fn timed_work_happens_once_and_moves_when_its_copy_stops() {
                 .unwrap();
             left.env.state.hub.look_for_work().await;
             device.wait("session_ended").await;
+            // As above: the entry is written right after the device heard it, and must not come twice.
+            tokio::time::sleep(Duration::from_secs(1)).await;
             assert_eq!(ends(&left.env, &s).await, 1);
             return;
         }

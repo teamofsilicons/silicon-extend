@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -18,7 +19,7 @@ use rand::Rng as _;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use silicon_accounts_client::{
-    AccountSummary, Introspection, IssueAppVerification, IssueUserVerification, IssuedProof, Jwk, Jwks,
+    AccountSummary, AppUser, Introspection, IssueAppVerification, IssueUserVerification, IssuedProof, Jwk, Jwks,
 };
 
 use super::api::AccountsApi;
@@ -41,7 +42,7 @@ pub struct LocalAccount {
     pub display_name: String,
     /// A Silicon's custodian (a Carbon's uuid).
     pub custodian: Option<String>,
-    /// `active` or `deleted`.
+    /// `active` or `deleted`, or `access_removed` for one that took Extend's access away.
     pub status: String,
 }
 
@@ -113,6 +114,8 @@ pub struct LocalAccounts {
     pub app_id: String,
     signing: SigningKey,
     inner: Mutex<Inner>,
+    /// Fails [`AccountsApi::users_with`], as when Accounts doesn't answer (tests).
+    pub silent: AtomicBool,
 }
 
 impl LocalAccounts {
@@ -123,6 +126,7 @@ impl LocalAccounts {
             app_id: app_id.to_owned(),
             signing: SigningKey::from_bytes(&seed),
             inner: Mutex::default(),
+            silent: AtomicBool::new(false),
         }
     }
 
@@ -457,7 +461,8 @@ impl LocalAccounts {
             "id": if a.status == "deleted" { String::new() } else { a.id.clone() },
             "display_name": a.display_name,
             "pfp_url": format!("http://127.0.0.1/pfp/{}", a.uuid),
-            "status": a.status,
+            // Taking Extend's access away changes nothing about the account itself.
+            "status": if a.status == "access_removed" { "active" } else { a.status.as_str() },
             "custodian": custodian,
         });
         // AccountSummary is #[non_exhaustive]: built from the same JSON Silicon Accounts answers.
@@ -604,6 +609,23 @@ impl AccountsApi for LocalAccounts {
             .values()
             .find(|a| a.id == id && a.status != "deleted")
             .map(|a| Self::summary(a, &inner)))
+    }
+
+    async fn users_with(&self, status: &str) -> AppResult<Vec<AppUser>> {
+        if self.silent.load(Ordering::Relaxed) {
+            return Err(AppError::unavailable(
+                "Silicon Accounts",
+                "the local stand-in is set not to answer",
+            ));
+        }
+        let users: Vec<Value> = self
+            .lock()
+            .accounts
+            .values()
+            .filter(|a| a.status == status)
+            .map(|a| json!({"uuid": a.uuid, "status": a.status}))
+            .collect();
+        serde_json::from_value(Value::Array(users)).map_err(AppError::internal)
     }
 
     async fn revoke_token(&self, token: &str) -> AppResult<()> {

@@ -160,10 +160,10 @@ old() {
 }
 if [ "$test" = upgrade ] && [ -z "${OLD_BIN:-}" ]; then
   OLD_IMAGE=extend-pods-before
-  old_commit=5a67f49486984acca1c2ee164cb028b9508bfdea0
-  # The shared pull-request workflow checks out one commit, so obtain the pinned old server before archiving it.
+  old_commit=5a67f49486984acca1c2ee164cb028b9508bfdea
+  # The shared workflows check out one commit only. The tag before-pods stays on the old server's commit.
   if ! git cat-file -e "$old_commit^{commit}" 2>/dev/null; then
-    git fetch --no-tags --depth=1 origin main
+    git fetch --no-tags --depth=1 origin refs/tags/before-pods
   fi
   git cat-file -e "$old_commit^{commit}"
   git archive "$old_commit" | docker build -q -t "$OLD_IMAGE" - >/dev/null
