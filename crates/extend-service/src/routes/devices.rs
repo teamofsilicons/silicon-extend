@@ -1735,7 +1735,6 @@ pub async fn request_send(
             // Asked before the transaction: looking an id up may ask Silicon Accounts.
             let ctx = crate::organizations::context_for(&st, &p, &d).await?;
             let holder_id = directory.public_id(&holder).await;
-            let carbon_id = directory.public_id(&holder_carbon).await;
             let mut tx = begin_request_fold(&st, &fold_key).await?;
             domain::lock_instances(&mut tx, &world, &[d.instance_id]).await?;
             if !crate::organizations::usable_locked(ctx.as_ref(), &p, &device_id, &mut tx).await? {
@@ -1771,7 +1770,6 @@ pub async fn request_send(
                     device_name: &d.name,
                     from: p.public_id(),
                     to: &holder,
-                    to_id: &holder_id,
                     session_id: Some(&session),
                     reason: &reason,
                     routed_to: RequestRoute::Holder,
@@ -1795,7 +1793,6 @@ pub async fn request_send(
                     device_name: &their.name,
                     from: p.public_id(),
                     to: &holder_carbon,
-                    to_id: &carbon_id,
                     session_id: None,
                     reason: &reason,
                     routed_to: RequestRoute::Carbon,

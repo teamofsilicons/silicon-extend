@@ -203,7 +203,7 @@ pub async fn tings(State(state): State<Shared>) -> AppResult<Response> {
 
 #[derive(Deserialize)]
 pub struct MissingType {
-    /// The type's event (`device.wake_requested`) or full name.
+    /// The type's event (`deviceWakeRequested`) or full name.
     event: String,
     #[serde(default = "yes")]
     missing: bool,

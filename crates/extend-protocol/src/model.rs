@@ -1647,11 +1647,11 @@ mod tests {
     fn ting_registration_round_trips() {
         let mut r = TingRegistration::new("labs", "c:alice", TingStatus::On);
         r.registered_at = Some(datetime!(2026-09-27 09:00 UTC));
-        r.missing_types = vec!["extend.device.wake_requested".into()];
+        r.missing_types = vec!["extend.deviceWakeRequested".into()];
         exact(
             &r,
             json!({"team":"labs","member":"c:alice","status":"on","registered_at":"2026-09-27T09:00:00Z",
-                   "missing_types":["extend.device.wake_requested"]}),
+                   "missing_types":["extend.deviceWakeRequested"]}),
         );
         let mut p = TingRegistration::new("globex", "c:alice", TingStatus::Pending);
         p.last_error = Some("Sign in to Extend for globex".into());

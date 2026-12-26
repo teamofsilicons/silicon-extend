@@ -95,10 +95,11 @@ Extend is the app `extend` in Silicon Apps and Silicon Accounts (its app secret 
 Briefcase accepts User verification proofs from `extend` for `briefcase.uploads.reserve`,
 `briefcase.uploads.commit`, `briefcase.uploads.status`, `briefcase.uploads.cancel`,
 `briefcase.files.read`, `briefcase.invitations.create` and `briefcase.entries.trash` (Briefcase's
-allow-list). When Ting delivery is turned on (`SILICON_TING_BACKEND_URL`), Ting accepts App verification
-proofs from `extend` for `tings.send` and User verification proofs for `tings.subscribe`, and its
-four types are registered in Ting (`extend.device.requested`, `extend.device.wake_requested`,
-`extend.device.woken`, `extend.device.wake_declined`).
+allow-list). When Ting delivery is turned on (`SILICON_TING_BACKEND_URL`), Extend uses App
+verification proofs for `types.manage` and `tings.send` and User verification proofs for
+`subscriptions.register` at Ting. Nothing is set up by hand there: Extend registers its four types
+(`extend.deviceRequested`, `extend.deviceWakeRequested`, `extend.deviceWoken`,
+`extend.deviceWakeDeclined`) itself when it starts.
 
 ### Moving a 3.x deployment to Extend 4
 

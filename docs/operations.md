@@ -98,12 +98,20 @@ Extend sends four notification types through Ting (when `SILICON_TING_BACKEND_UR
 
 | Type | Description it is registered with |
 |---|---|
-| `extend.device.requested` | A Silicon asks to use a device another Silicon is using |
-| `extend.device.wake_requested` | A Silicon asks its Carbon to wake a device |
-| `extend.device.woken` | A device a Silicon asked to wake is awake |
-| `extend.device.wake_declined` | A Carbon turned down a request to wake a device |
+| `extend.deviceRequested` | A Silicon asks to use a device another Silicon is using |
+| `extend.deviceWakeRequested` | A Silicon asks its Carbon to wake a device |
+| `extend.deviceWoken` | A device a Silicon asked to wake is awake |
+| `extend.deviceWakeDeclined` | A Carbon turned down a request to wake a device |
 
-Ting registers an app's types; Extend can't. A Ting refused because its type is missing is recorded
+Ting takes only names of ASCII letters and digits after the app id. Extend registers the four types
+itself, with an App verification proof (`types.manage`), each time a copy takes over the timed work,
+and again every 5 minutes while that fails. Ting keeps a type it has: another description or schema
+for the same name is refused (409) and logged, so change those only together with the name.
+
+Until 26 December 2026 the names were `extend.device.requested` and the like, which Ting refuses. A
+notification stored under such a name is never sent: it ends as failed, with the reason.
+
+A Ting refused because its type is missing is recorded
 (`ting_types`) and shown, never retried silently: in Settings, in `extend ting status`, in the
 delivery line of `request send` and `device wake`, and in `GET /api/v2/ting-registration`. It is
 retried every 10 minutes, and the next successful Ting of that type clears it. Accounts are enrolled

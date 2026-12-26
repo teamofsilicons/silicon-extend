@@ -1009,7 +1009,7 @@ fn wake_requests_are_listed_answered_and_muted() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
         ("GET", "/api/v2/devices/0d44e1f2/wake-requests") => Some(ok(
             "wake_requests",
-            json!({"items": [wake(1, json!({"ting_last_error": "Ting doesn't know extend.device.wake_requested."}))], "next_cursor": null}),
+            json!({"items": [wake(1, json!({"ting_last_error": "Ting doesn't know extend.deviceWakeRequested."}))], "next_cursor": null}),
         )),
         ("POST", "/api/v2/devices/0d44e1f2/wake-requests/answer") => Some(ok(
             "wake_answer",
@@ -1188,7 +1188,7 @@ fn access_is_given_to_any_silicon_by_id() {
         )),
         ("GET", "/api/v2/ting-registration") => Some(ok(
             "ting_registration",
-            json!({"member": "c:alice", "status": "on", "missing_types": ["extend.device.wake_requested"], "delivery_enabled": true}),
+            json!({"member": "c:alice", "status": "on", "missing_types": ["extend.deviceWakeRequested"], "delivery_enabled": true}),
         )),
         ("GET", "/api/v2/devices/7c1e09ab/access") => Some(ok(
             "access",
@@ -1209,7 +1209,7 @@ fn access_is_given_to_any_silicon_by_id() {
     );
     assert!(
         stderr(&o).contains("Ting doesn't know these Extend notification types yet")
-            && stderr(&o).contains("extend.device.wake_requested: A Silicon asks its Carbon to wake a device"),
+            && stderr(&o).contains("extend.deviceWakeRequested: A Silicon asks its Carbon to wake a device"),
         "{}",
         stderr(&o)
     );
@@ -1245,7 +1245,7 @@ fn ting_status_and_on() {
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
         ("GET", "/api/v2/ting-registration") => Some(ok(
             "ting_registration",
-            json!({"member": "c:alice", "member_uuid": "aLiCe", "status": "off", "missing_types": ["extend.device.woken"],
+            json!({"member": "c:alice", "member_uuid": "aLiCe", "status": "off", "missing_types": ["extend.deviceWoken"],
                    "delivery_enabled": *d2.lock().unwrap()}),
         )),
         ("PUT", "/api/v2/ting-registration") => Some(ok(
@@ -1258,7 +1258,7 @@ fn ting_status_and_on() {
     let out = stdout(&cli.run(&["ting", "status"]));
     assert!(
         out.contains("You turned Extend's notifications off in Ting. Turn them on: extend ting on")
-            && out.contains("extend.device.woken: A device a Silicon asked to wake is awake"),
+            && out.contains("extend.deviceWoken: A device a Silicon asked to wake is awake"),
         "{out}"
     );
     assert_eq!(json_out(&cli.run(&["ting", "status", "--json"]))["status"], "off");

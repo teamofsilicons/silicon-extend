@@ -152,9 +152,9 @@ where the code needed an answer. Contract changes are proposed, not applied:
 30. **Ting (D4)**: off unless `EXTEND_TING_URL` is set (cutover state). While off, a request is
     recorded `failed` with the plain reason and is never retried; wake requests keep working on the
     website, CLI and device; `GET /api/v2/ting-registration` and `/api/v2/accounts` say so. When on:
-    recipients are enrolled with their own User verification proof (`tings.subscribe`), Tings are
-    sent as Extend with an App verification proof (`tings.send`), addressed by uuid with the
-    current id. `EXTEND_TING_MODE=local` is a development stand-in.
+    recipients are enrolled with their own User verification proof (`subscriptions.register`), Tings
+    are sent as Extend with an App verification proof (`tings.send`), addressed by uuid.
+    `EXTEND_TING_MODE=local` is a development stand-in.
 
 ## Configuration
 

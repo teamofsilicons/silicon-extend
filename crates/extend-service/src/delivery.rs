@@ -90,6 +90,15 @@ pub async fn send(state: &AppState, world: &World, body: &Value) -> Attempt {
         };
     }
     let (ty, recipient) = ting::body_parts(body);
+    if !ting::is_ours(state.notifier.app_id(), &ty) {
+        // A body from before the types had the names Ting takes. Every body is sent as it was first
+        // made, or not at all, so it ends here instead of arriving long after it was asked.
+        return Attempt {
+            disabled: true,
+            error: Some(ting::OLD_NAME.to_owned()),
+            ..Attempt::default()
+        };
+    }
     let mut attempt = Attempt {
         tried: true,
         ..Attempt::default()
@@ -136,8 +145,24 @@ async fn type_missing(state: &AppState, world: &World, ty: &str, error: &str) {
     }
     tracing::warn!(
         ty,
-        "Ting doesn't know one of Extend's notification types; it must be registered in Ting"
+        "Ting doesn't know one of Extend's notification types, which Extend registers when it starts"
     );
+}
+
+/// Makes every type Extend sends known to Ting, and forgets which ones it didn't know. Ting takes a
+/// type it has already as it is, so every copy can do this.
+pub async fn register_types(state: &AppState, world: &World) -> crate::error::AppResult<()> {
+    if !state.notifier.enabled() {
+        return Ok(());
+    }
+    for ty in &ting::ALL_TYPES {
+        state.notifier.register_type(ty).await?;
+    }
+    sqlx::query(sql!("DELETE FROM {}", world.t("ting_types")))
+        .execute(&state.pool)
+        .await?;
+    tracing::info!("Ting knows Extend's notification types");
+    Ok(())
 }
 
 /// A Ting reached `account`: they receive Extend's notifications.
@@ -208,8 +233,9 @@ pub async fn register(state: &AppState, world: &World, member: &Principal, force
     }
 }
 
-/// Enrols a Carbon only when Extend has no record for them, so a Carbon who turned Extend off in
-/// Ting stays off. Runs in the background; failures are logged.
+/// Enrols a Carbon only when Extend never enrolled them, so a Carbon who turned Extend off in Ting
+/// stays off. One whose enrolment Ting refused is tried again. Runs in the background; failures are
+/// logged.
 pub fn register_carbon_if_new(state: &crate::state::Shared, world: &World, carbon: &Principal) {
     if !state.notifier.enabled() {
         return;
@@ -217,7 +243,7 @@ pub fn register_carbon_if_new(state: &crate::state::Shared, world: &World, carbo
     let (state, world, carbon) = (state.clone(), world.clone(), carbon.clone());
     tokio::spawn(async move {
         let known: Option<(i32,)> = sqlx::query_as(sql!(
-            "SELECT 1 FROM {} WHERE account_uuid = $1",
+            "SELECT 1 FROM {} WHERE account_uuid = $1 AND registered_at IS NOT NULL",
             world.t("ting_enrolments")
         ))
         .bind(carbon.uuid())
