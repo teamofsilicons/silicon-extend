@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use extend_protocol::ErrorCode;
 use silicon_accounts_client::{
-    AccountSummary, AccountsClient, Introspection, IssueAppVerification, IssueUserVerification, IssuedProof, Jwks,
-    ProofRef,
+    AccountSummary, AccountsClient, AppUser, Introspection, IssueAppVerification, IssueUserVerification, IssuedProof,
+    Jwks, ProofRef, UsersQuery,
 };
 
 use crate::error::{AppError, AppResult};
@@ -23,6 +23,9 @@ pub trait AccountsApi: Send + Sync {
     async fn lookup(&self, uuid: &str) -> AppResult<Option<AccountSummary>>;
     /// `GET /v1/accounts/by-id/{id}` (current ids only); `None` when no account has that id.
     async fn lookup_by_id(&self, id: &str) -> AppResult<Option<AccountSummary>>;
+    /// `GET /v1/apps/{app_id}/users?status=…`, every page: the accounts that ever used Extend and
+    /// are `deleted`, or whose access is `access_removed`, now.
+    async fn users_with(&self, status: &str) -> AppResult<Vec<AppUser>>;
     /// `POST /v1/oauth/revoke` with Extend's app credentials (signs that sign-in out of Extend).
     async fn revoke_token(&self, token: &str) -> AppResult<()>;
     /// `POST /v1/proofs/user-verification`.
@@ -181,6 +184,35 @@ impl AccountsApi for SdkApi {
             Err(e) if not_found(&e) => Ok(None),
             Err(e) => Err(accounts_error(&format!("looking up {id}"), &e)),
         }
+    }
+
+    async fn users_with(&self, status: &str) -> AppResult<Vec<AppUser>> {
+        let mut users = Vec::new();
+        let mut cursor = None;
+        for _ in 0..1000 {
+            let query = UsersQuery {
+                status: Some(status.to_owned()),
+                limit: Some(200),
+                cursor: cursor.take(),
+                ..UsersQuery::default()
+            };
+            let page = self
+                .app()
+                .users(&query)
+                .await
+                .map_err(|e| accounts_error(&format!("listing the accounts that are {status}"), &e))?;
+            // Each one counts by what it says itself: an answer that ignored the filter would name
+            // everybody.
+            users.extend(page.items.into_iter().filter(|u| u.status == status));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return Ok(users);
+            }
+        }
+        Err(AppError::unavailable(
+            "Silicon Accounts",
+            format!("listing the accounts that are {status} never came to an end"),
+        ))
     }
 
     async fn revoke_token(&self, token: &str) -> AppResult<()> {

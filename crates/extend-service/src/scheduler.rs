@@ -1,8 +1,9 @@
 //! Timed work: idle sessions, offline devices, pair expiry, file self-destruct, Ting retries for
-//! requests and wake requests, wake request expiry, and tidying up. One of the running copies does
-//! it. (A pairing code is renewed by the copy its app is connected to, `routes/enroll.rs`.)
+//! requests and wake requests, wake request expiry, accounts that are gone, and tidying up. One of
+//! the running copies does it. (A pairing code is renewed by the copy its app is connected to,
+//! `routes/enroll.rs`.)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use extend_protocol::SESSION_OFFLINE_GRACE_S;
@@ -20,6 +21,8 @@ use crate::state::{AppState, Shared};
 pub const REQUEST_ATTEMPTS: i32 = 6;
 /// How long a request may wait for Ting before it is marked failed, whatever its attempts.
 pub const REQUEST_GIVE_UP: time::Duration = time::Duration::hours(24);
+/// How soon Silicon Accounts is asked again which accounts are gone, after it didn't answer.
+const ASK_ACCOUNTS_AGAIN: Duration = Duration::from_secs(300);
 
 /// Runs the timed work on one of the running copies: the one that holds the lease. It sleeps until
 /// the next thing is due. The task ends when the copy is told to stop, and hands the work over at
@@ -83,6 +86,8 @@ async fn lead(
     let world = World::production();
     let mut deletions = Backoff::default();
     let mut slow_at: Option<Instant> = None;
+    let mut ask_accounts_at = Instant::now();
+    let mut unfinished = HashSet::new();
     while lease.held() && *phases.borrow_and_update() == Phase::Running {
         let next = match sessions(state, &world).await {
             Ok(next) => next,
@@ -98,6 +103,17 @@ async fn lead(
             }
             if let Err(e) = tidy(state).await {
                 tracing::warn!(error = %e, "tidying up failed");
+            }
+            if Instant::now() >= ask_accounts_at {
+                let every = state.cfg.tuning.ask_accounts_every;
+                let wait = match crate::lifecycle::catch_up(state, &world, &mut unfinished).await {
+                    Ok(_) => every,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "asking Silicon Accounts which accounts are gone failed; it is asked again soon");
+                        every.min(ASK_ACCOUNTS_AGAIN)
+                    }
+                };
+                ask_accounts_at = Instant::now() + wait;
             }
         }
         sleep_or_woken(next, phases, events).await;

@@ -143,7 +143,10 @@ review copy) and `crates/extend-service/src/lifecycle.rs`.
 
 Without an event, a signed-out account is refused on the routes where a sign-out must take effect
 at once as soon as Extend's cached introspection answer is gone (at most 30 s); a Silicon's running
-session then ends when the event arrives or at its idle timeout.
+session then ends when the event arrives or at its idle timeout. Once an hour Extend also asks Silicon
+Accounts which accounts are deleted or took Extend's access away, and does what their event would have
+done, if it never arrived. When Accounts doesn't answer, nobody is disconnected; it is asked again after
+5 minutes. Pairs and grants outlive a sign-out, so a device stays connected.
 
 - **Logout.** `POST /api/v2/auth/logout` by a Carbon (the website's Sign out, `extend logout`) ends
   the running sessions of the Silicons that Carbon gave access to, on that Carbon's side only; by a

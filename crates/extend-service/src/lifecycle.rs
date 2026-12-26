@@ -10,12 +10,18 @@
 //! | `account.deleted` | as above, and: a Carbon's pairs end (their devices are unpaired); a Silicon's grants are archived and its wake requests withdrawn; the account shows as "deleted account" in others' history |
 //!
 //! Every effect is idempotent, so a retried delivery is harmless.
+//!
+//! **When no event arrives.** Silicon Accounts repeats a delivery for 72 hours and then gives up. A
+//! sign-out needs no event to count: every request asks Accounts, and what ran ends when it is
+//! idle. A removed access or a deleted account does, so [`catch_up`] asks for those once an hour. A
+//! paired device's connection isn't tied to a sign-in: pairs and grants outlive one (table above).
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use extend_protocol::ErrorCode;
 use extend_protocol::model::{EndReason, MemberKind, WakeEndReason};
-use silicon_accounts_client::{WebhookEvent, WebhookPayload};
+use silicon_accounts_client::{AppUser, WebhookEvent, WebhookPayload};
 use time::OffsetDateTime;
 
 use crate::db::World;
@@ -228,6 +234,90 @@ pub async fn access_ended(state: &AppState, world: &World, uuid: &str, at: Offse
         None => tracing::info!(uuid, "Extend never saw this account; recorded the sign-out only"),
     }
     Ok(())
+}
+
+/// Asks Silicon Accounts which accounts are deleted or took Extend's access away, and does for each
+/// what its event would have done, if that never arrived. When Accounts doesn't answer, nothing
+/// happens to anybody. `unfinished` keeps the accounts it failed on for the next time: a removed
+/// access counts as applied from its first step on. Returns how many accounts it caught up on.
+pub async fn catch_up(state: &AppState, world: &World, unfinished: &mut HashSet<String>) -> AppResult<usize> {
+    let asked_at = OffsetDateTime::now_utc();
+    let api = state.accounts.api();
+    let deleted = api.users_with("deleted").await?;
+    let removed = api.users_with("access_removed").await?;
+    let (mut done, mut failed) = (0, None);
+    for (user, is_deleted) in deleted
+        .iter()
+        .map(|u| (u, true))
+        .chain(removed.iter().map(|u| (u, false)))
+    {
+        let again = unfinished.contains(&user.uuid);
+        match catch_up_on(state, world, user, is_deleted, again, asked_at).await {
+            Ok(caught_up) => {
+                unfinished.remove(&user.uuid);
+                done += usize::from(caught_up);
+            }
+            // The others don't wait for this one.
+            Err(e) => {
+                tracing::warn!(uuid = %user.uuid, error = %e, "catching up on an account failed");
+                unfinished.insert(user.uuid.clone());
+                failed = Some(e);
+            }
+        }
+    }
+    failed.map_or(Ok(done), Err)
+}
+
+async fn catch_up_on(
+    state: &AppState,
+    world: &World,
+    user: &AppUser,
+    is_deleted: bool,
+    again: bool,
+    asked_at: OffsetDateTime,
+) -> AppResult<bool> {
+    if !again && !unheard(state, user, is_deleted).await? {
+        return Ok(false);
+    }
+    // The same turn as `receive`: the event itself may arrive right now.
+    let name = format!("accounts-event {}", user.uuid);
+    let Some(turn) = Lease::take(&state.pool, state.hub.copy_id, &name, Duration::from_secs(35)).await? else {
+        return Err(AppError::new(
+            ErrorCode::ServiceUnavailable,
+            "An event of this account is still being applied.",
+        ));
+    };
+    let result = async {
+        if !again && !unheard(state, user, is_deleted).await? {
+            return Ok(false);
+        }
+        if is_deleted {
+            deleted(state, world, &user.uuid, asked_at).await?;
+        } else {
+            access_ended(state, world, &user.uuid, asked_at).await?;
+        }
+        tracing::warn!(uuid = %user.uuid, status = %user.status, "Silicon Accounts' event about this account never arrived; caught up");
+        Ok(true)
+    }
+    .await;
+    turn.release().await;
+    result
+}
+
+/// Whether Extend knows the account and never applied its deletion or the end of its access. Only
+/// `deleted_at` says so for a deletion: a look at the profile sets the status alone.
+async fn unheard(state: &AppState, user: &AppUser, is_deleted: bool) -> AppResult<bool> {
+    let Some(known) = state.accounts.directory.get(&user.uuid).await? else {
+        return Ok(false);
+    };
+    if known.deleted_at.is_some() {
+        return Ok(false);
+    }
+    // Access ends after the last sign-in; one applied since then is this one.
+    Ok(is_deleted
+        || known
+            .revoked_before
+            .is_none_or(|at| user.last_signed_in_at.is_some_and(|signed_in| signed_in > at)))
 }
 
 async fn stop_pending_requests(state: &AppState, world: &World, silicon: &str, why: &str) -> AppResult<()> {

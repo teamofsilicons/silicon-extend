@@ -9,7 +9,7 @@ mod common;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -171,6 +171,25 @@ fn stub_router(stub: Shared) -> Router {
                         )
                             .into_response(),
                     }
+                },
+            ),
+        )
+        .route(
+            "/v1/apps/extend/users",
+            get(
+                |State(s): State<Shared>, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+                    if let Some(r) = refused(&h) {
+                        return r;
+                    }
+                    record(&mut s.lock().unwrap(), "users", &h, json!(q));
+                    // Two pages, with somebody on the first who isn't what was asked for.
+                    Json(if q.contains_key("cursor") {
+                        json!({"items": [{"uuid": "second", "status": "deleted"}], "next_cursor": null})
+                    } else {
+                        json!({"items": [{"uuid": "still-here", "status": "active"}, {"uuid": "first", "status": "deleted"}],
+                               "next_cursor": "page-2"})
+                    })
+                    .into_response()
                 },
             ),
         )
@@ -373,6 +392,25 @@ async fn introspection_and_lookups_use_extends_app_credentials() {
     assert_eq!((s, a["data"]["type"].as_str()), (200, Some("silicon")), "{a}");
     let (s, e) = common::api(&env, "GET", "/api/v2/accounts/lookup?id=si:nobody", &token, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (422, Some("invalid_input")), "{e}");
+}
+
+#[tokio::test]
+async fn accounts_that_are_gone_are_listed_to_the_last_page_and_nobody_else() {
+    let (env, stub, ..) = setup().await;
+    let gone = env.state.accounts.api().users_with("deleted").await.unwrap();
+    let gone: Vec<&str> = gone.iter().map(|u| u.uuid.as_str()).collect();
+    assert_eq!(
+        gone,
+        ["first", "second"],
+        "an account that is still active never counts as gone"
+    );
+    let s = stub.lock().unwrap();
+    for asked in [
+        json!({"status": "deleted", "limit": "200"}),
+        json!({"status": "deleted", "limit": "200", "cursor": "page-2"}),
+    ] {
+        assert!(s.calls.iter().any(|c| c.0 == "users" && c.2 == asked), "{asked}");
+    }
 }
 
 #[tokio::test]
