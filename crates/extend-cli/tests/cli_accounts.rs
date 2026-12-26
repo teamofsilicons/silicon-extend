@@ -78,8 +78,8 @@ fn discovery_answers_in_an_empty_home_with_nothing_written() {
     let v = json_out(&o);
     let golden = json!({
         "app_id": "extend",
-        "accounts_url": "https://accounts.teamofsilicons.com",
-        "api_url": "https://api.extend.teamofsilicons.com",
+        "accounts_url": "https://backend.accounts.teamofsilicons.com",
+        "api_url": "https://backend.extend.teamofsilicons.com",
         "version": env!("CARGO_PKG_VERSION"),
         "client_id": "extend",
         "device_flow": true,
@@ -363,7 +363,7 @@ fn a_token_is_never_spent_where_the_sign_in_could_not_work_or_be_saved() {
         e["error"]["hint"]
             .as_str()
             .unwrap()
-            .contains("ACCOUNTS_URL=https://accounts.teamofsilicons.com"),
+            .contains("SILICON_ACCOUNTS_BACKEND_URL=https://backend.accounts.teamofsilicons.com"),
         "{e}"
     );
     assert!(
@@ -392,7 +392,8 @@ fn a_token_is_never_spent_where_the_sign_in_could_not_work_or_be_saved() {
     }
 
     // Plain http to another machine.
-    let cli = Cli::new("insecure", "http://127.0.0.1:9").env("ACCOUNTS_URL", "http://accounts.example.com");
+    let cli =
+        Cli::new("insecure", "http://127.0.0.1:9").env("SILICON_ACCOUNTS_BACKEND_URL", "http://accounts.example.com");
     let o = cli.run(&["login", "--slt", "slt_good_one"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(stderr(&o).contains("unencrypted"), "{}", stderr(&o));

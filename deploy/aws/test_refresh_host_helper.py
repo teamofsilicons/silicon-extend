@@ -30,7 +30,7 @@ class Extraction(unittest.TestCase):
     def test_the_renderer_is_extend_4s(self):
         script = refresh.helper_script("extend-render-env")
         self.assertIn("'EXTEND_APP_SECRET', 'EXTEND_ACCOUNTS_WEBHOOK_SECRET'", script)
-        self.assertNotIn("'EXTEND_TING_URL': 'https://", script)
+        self.assertNotIn("'SILICON_TING_BACKEND_URL': 'https://", script)
         required = re.search(r"required = \((.*?)\)", script, re.S).group(1)
         self.assertNotIn("IAM", required)
         self.assertNotIn("HONEYCOMB", required)

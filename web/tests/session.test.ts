@@ -7,12 +7,12 @@ import {
   accountFrom, clearSession, readPending, readSession, safeReturnPath, sameOriginProblem, sealSession, sessionCookieName, sessionFromCookie,
   signinCookieName, writePending, writeSession, type StoredSession,
 } from "../lib/server/session";
-import { SECRET, applyTestEnv } from "./env";
+import { ACCOUNTS_BACKEND, SECRET, applyTestEnv } from "./env";
 
 applyTestEnv();
 
 const ACCOUNT = { uuid: "nln", kind: "carbon" as const, id: "c:ada", display_name: "Ada", pfp_url: null, custodian: null };
-const session = (overrides: Partial<StoredSession> = {}): StoredSession => ({ v: 1, at: "eyJ.a.b", rt: "sar_1", ae: Date.now() + 30 * 60_000, re: Date.now() + 86_400_000, scope: "profile", acct: ACCOUNT, ...overrides });
+const session = (overrides: Partial<StoredSession> = {}): StoredSession => ({ v: 1, at: "eyJ.a.b", rt: "sar_1", ae: Date.now() + 30 * 60_000, re: Date.now() + 86_400_000, scope: "profile", from: ACCOUNTS_BACKEND, acct: ACCOUNT, ...overrides });
 
 test("return paths stay on this site and off the sign-in routes", () => {
   assert.equal(safeReturnPath("/items/itm_1?tab=sharing#top"), "/items/itm_1?tab=sharing#top");
@@ -36,6 +36,20 @@ test("the session cookie holds a sealed session and nothing readable", () => {
   assert.equal(sessionFromCookie("v1.forged"), null);
 });
 
+test("a session belongs to the Accounts backend that issued it", () => {
+  const sealed = sealSession(session());
+  const before: Partial<ReturnType<typeof session>> = session();
+  delete before.from;
+  assert.equal(sessionFromCookie(seal(before, "session", SECRET)), null, "a cookie from before sessions named their Accounts asks for a new sign-in");
+  applyTestEnv({ SILICON_ACCOUNTS_BACKEND_URL: "https://backend.accounts.example.org" });
+  try {
+    assert.equal(sessionFromCookie(sealed), null, "another Accounts never sees its tokens");
+  } finally {
+    applyTestEnv();
+  }
+  assert.equal(sessionFromCookie(sealed)?.rt, "sar_1");
+});
+
 test("cookies are httpOnly, SameSite=Lax, named after the app, and __Host- over https", () => {
   assert.equal(sessionCookieName(), "webkit_session");
   assert.equal(signinCookieName(), "webkit_signin");
@@ -53,7 +67,7 @@ test("cookies are httpOnly, SameSite=Lax, named after the app, and __Host- over 
   clearSession(cleared);
   assert.match(cleared.headers.get("set-cookie") ?? "", /webkit_session=;.*Max-Age=0/i);
 
-  applyTestEnv({ PUBLIC_URL: "https://webkit.example" });
+  applyTestEnv({ SILICON_EXTEND_URL: "https://webkit.example" });
   try {
     assert.equal(sessionCookieName(), "__Host-webkit_session");
     const secure = NextResponse.next();

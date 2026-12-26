@@ -35,12 +35,12 @@ pub fn command(words: &[&str]) -> Option<CliError> {
         ["env", ..] => gone(
             "env",
             NO_TESTS,
-            "Develop against a local Extend and Silicon Accounts (EXTEND_API_URL and ACCOUNTS_URL), or install the development release: silicon-apps install 'extend>dev'.",
+            "Develop against a local Extend and Silicon Accounts (SILICON_EXTEND_BACKEND_URL and SILICON_ACCOUNTS_BACKEND_URL), or install the development release: silicon-apps install 'extend>dev'.",
         ),
         ["config", "test", ..] => gone(
             "config test",
             NO_TESTS,
-            "Develop against a local Extend and Silicon Accounts (EXTEND_API_URL and ACCOUNTS_URL), or install the development release: silicon-apps install 'extend>dev'.",
+            "Develop against a local Extend and Silicon Accounts (SILICON_EXTEND_BACKEND_URL and SILICON_ACCOUNTS_BACKEND_URL), or install the development release: silicon-apps install 'extend>dev'.",
         ),
         ["login", "contexts" | "use", ..] => gone(
             &format!("login {}", words[1]),
@@ -70,7 +70,7 @@ pub fn global_flag(flag: &str) -> CliError {
         ),
         _ => CliError::usage(
             format!("--test was removed in Extend 4. {NO_TESTS} Nothing ran."),
-            "Drop --test. To try changes, point EXTEND_API_URL and ACCOUNTS_URL at a local Extend and Silicon Accounts, or install the development release: silicon-apps install 'extend>dev'.",
+            "Drop --test. To try changes, point SILICON_EXTEND_BACKEND_URL and SILICON_ACCOUNTS_BACKEND_URL at a local Extend and Silicon Accounts, or install the development release: silicon-apps install 'extend>dev'.",
         ),
     }
 }

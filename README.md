@@ -21,7 +21,7 @@ ships its CLI through [Silicon Apps](https://apps.teamofsilicons.com) (developer
 [developers.teamofsilicons.com](https://developers.teamofsilicons.com)). Every account is personal:
 a device belongs to the Carbon who paired it, that Carbon gives access to Silicons by their id, and
 a Silicon's custodian sees and can stop what that Silicon does. The service runs at
-`api.extend.teamofsilicons.com`, the website at
+`backend.extend.teamofsilicons.com`, the website at
 [extend.teamofsilicons.com](https://extend.teamofsilicons.com), and the device apps are on the
 [releases page](https://github.com/teamofsilicons/silicon-extend/releases). Windows is a preview.
 The switch from Extend 3 is in [docs/migration/](docs/migration/) (decisions, the cutover runbook,
@@ -79,7 +79,7 @@ See [docs/development.md](docs/development.md). In short, with PostgreSQL 16 or 
 
 ```sh
 cargo test --workspace                        # unit + service end-to-end (creates throwaway databases)
-set -a; . e2e/dev.env; set +a; cargo run -p extend-service &   # local Silicon Accounts, Briefcase and Ting stand-ins
+set -a; . e2e/dev.env; set +a; cargo run -p extend-service -- migrate; cargo run -p extend-service &   # local Silicon Accounts, Briefcase and Ting stand-ins
 cargo build -p silicon-extend-cli -p extend-service --example fake_device && bash e2e/cli-e2e.sh
 ```
 

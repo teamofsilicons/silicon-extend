@@ -9,9 +9,12 @@ These files are Extend's part of that machine, read from it on 2026-12-26. Nothi
 | File here | On the machine |
 |---|---|
 | `extend.service` | `/etc/systemd/system/extend.service` (the same bytes) |
-| `Caddyfile` | Extend's two sites in `/etc/caddy/Caddyfile`, which also holds other products' sites |
+| `Caddyfile` | Extend's site in `/etc/caddy/Caddyfile`, which also holds other products' sites |
 
-Both addresses, `api.extend` and `backend.extend`, go to the same service.
+Extend's backend is `backend.extend` and nothing else. On 2026-12-26 the machine still had a second site,
+`api.extend`, for the same service. It is gone from the file here. When the version that uses only `backend.extend`
+goes live, remove that site from `/etc/caddy/Caddyfile`, and rename the addresses in `/etc/extend/api.env` as
+[`docs/deployment.md`](../../docs/deployment.md) says: the service refuses to start with the old names.
 
 Also on the machine, and not in Git:
 

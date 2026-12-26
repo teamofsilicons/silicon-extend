@@ -160,12 +160,12 @@ class Discovery(unittest.TestCase):
                 self.run_stand_in(**{key.replace(" ", "_"): value for key, value in overrides.items()})
 
     def test_the_binary_sees_none_of_this_shells_settings(self):
-        os.environ["EXTEND_API_URL"] = "http://should-not-leak.invalid"
+        os.environ["SILICON_EXTEND_BACKEND_URL"] = "http://should-not-leak.invalid"
         try:
             self.assertTrue(self.run_stand_in(login_status_json=(
-                'test -z "$EXTEND_API_URL" && test "$HOME" = "$SILICON_HOME" && echo \'{"authenticated":false}\'')))
+                'test -z "$SILICON_EXTEND_BACKEND_URL" && test "$HOME" = "$SILICON_HOME" && echo \'{"authenticated":false}\'')))
         finally:
-            del os.environ["EXTEND_API_URL"]
+            del os.environ["SILICON_EXTEND_BACKEND_URL"]
 
     def test_another_systems_binary_is_noted_or_refused(self):
         other = "windows-x86_64"

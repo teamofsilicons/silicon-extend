@@ -435,6 +435,7 @@ struct PageExtras {
 fn page_state(s: &AgentStatus, extras: &PageExtras) -> String {
     let mut v = serde_json::to_value(s).unwrap_or_default();
     v["autostart"] = serde_json::json!({"on": extras.autostart.on, "error": extras.autostart.error});
+    v["website"] = extend_protocol::endpoints::website_name().into();
     v["download_url"] = extras.download_url.clone().into();
     v["download_host"] = url::Url::parse(&extras.download_url)
         .ok()
@@ -1258,6 +1259,7 @@ mod tests {
         // entry on disk, not from the page.
         assert_eq!(v["download_url"], "https://downloads.example.org/extend/mac");
         assert_eq!(v["download_host"], "downloads.example.org");
+        assert_eq!(v["website"], "extend.teamofsilicons.com");
         assert_eq!(v["autostart"], serde_json::json!({"on": true, "error": null}));
     }
 

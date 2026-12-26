@@ -35,10 +35,12 @@ On the host:
   `EXTEND_APP_SECRET` (Extend's app secret from Silicon Apps), `EXTEND_ACCOUNTS_WEBHOOK_SECRET` (the
   signing secret of Extend's Silicon Accounts webhook), `EXTEND_DELEGATION_ENCRYPTION_KEY`,
   `EXTEND_POSTMARK_SERVER_TOKEN`, `EXTEND_REPORT_RECIPIENTS`. A missing one stops the release with its name.
-- **Optional:** `ACCOUNTS_URL` (default `https://accounts.teamofsilicons.com`), `ACCOUNTS_API_URL`,
-  `EXTEND_APP_ID` (default `extend`), `EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET` (during a rotation),
-  `EXTEND_TING_URL` (no default: notifications through Ting are off until it is set),
-  `EXTEND_BRIEFCASE_URL`, `EXTEND_BRIEFCASE_WEB_URL`, `EXTEND_WEBSITE_URL`, `EXTEND_DOCS_URL`,
+- **Addresses, optional:** `SILICON_ACCOUNTS_BACKEND_URL`, `SILICON_BRIEFCASE_BACKEND_URL`, `SILICON_BRIEFCASE_URL`,
+  `SILICON_CONTACTS_BACKEND_URL`, `SILICON_ORGANIZATIONS_BACKEND_URL`, `SILICON_EXTEND_URL`, and
+  `SILICON_TING_BACKEND_URL` (no default: notifications through Ting are off until it is set). The service has the
+  defaults of the others. A secret that sets an address only under its old name (`ACCOUNTS_URL`,
+  `EXTEND_BRIEFCASE_URL` and so on) stops the release and says the new name.
+- **Optional:** `EXTEND_APP_ID` (default `extend`), `EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET` (during a rotation),
   `EXTEND_REPOSITORY_URL`, `EXTEND_CORS_ORIGINS`,
   `EXTEND_DEVICE_APP_MIN_VERSION`, `EXTEND_LOG`, `EXTEND_MAX_PAIRS_PER_DEVICE`, and the API versioning
   pairs `EXTEND_DEPRECATED_API_VERSIONS`, `EXTEND_API_V{n}_CLI`, `EXTEND_API_V{n}_CLIENT_CRATE`.

@@ -34,6 +34,8 @@ export interface StoredSession {
   re: number;
   scope: string;
   acct: SessionAccount;
+  /** The Accounts backend that issued it. Another one never sees these tokens. */
+  from: string;
 }
 
 /** Refresh ahead of expiry: page loads (proxy.ts) at 2 minutes, the browser's session keeper at 5, /api/* only at 30 s. */
@@ -78,12 +80,13 @@ const SIGNIN_PURPOSE = "signin";
 
 const cookieOptions = (maxAge: number) => ({ httpOnly: true, secure: secureCookies(), sameSite: "lax" as const, path: "/", maxAge });
 
-/** The sign-in a session cookie's value holds, or null (also for Server Components, which read cookies themselves). */
+/** The sign-in a session cookie's value holds, or null: none, over, or from another Accounts (also for Server Components, which read cookies themselves). */
 export function sessionFromCookie(cookie: string | undefined | null, now = Date.now()): StoredSession | null {
   const value = unseal<StoredSession>(cookie, SESSION_PURPOSE);
   if (!value || value.v !== 1 || typeof value.at !== "string" || typeof value.rt !== "string" || typeof value.ae !== "number") return null;
   if (typeof value.re !== "number" || value.re <= now) return null;
   if (!value.acct || typeof value.acct.uuid !== "string") return null;
+  if (value.from !== serverEnv().accountsBackendUrl) return null;
   return value;
 }
 

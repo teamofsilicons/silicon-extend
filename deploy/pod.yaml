@@ -1,0 +1,85 @@
+name: extend
+group: app
+host: backend.extend.teamofsilicons.com
+also_hosts: [api.extend.teamofsilicons.com]   # app 1.2.0 and the CLI 4.x call this name
+serve: ["/server", "serve"]
+migrate: ["/server", "migrate"]
+port: 8080
+needs:
+  postgres: true
+  files:
+    - name: uploads
+      holds: Files a device sends, for the seconds until they are in Briefcase. Delete objects and unfinished uploads after a day
+      env: EXTEND_UPLOADS_BUCKET
+      browser: false
+  valkey: false
+  other: []
+env:
+  EXTEND_ENVIRONMENT: production. The image sets it
+  EXTEND_APP_ID: Extend's app id at Silicon Accounts
+  EXTEND_UPLOADS_BUCKET: The bucket for files on their way to Briefcase
+  AWS_REGION: The region of that bucket
+  SILICON_EXTEND_BACKEND_URL: This service's own address
+  SILICON_EXTEND_URL: The website, for links
+  SILICON_ACCOUNTS_BACKEND_URL: Where Accounts answers
+  SILICON_BRIEFCASE_BACKEND_URL: Where Briefcase answers
+  SILICON_BRIEFCASE_URL: Briefcase's website, for the links to files
+  SILICON_CONTACTS_BACKEND_URL: Where Contacts answers
+  SILICON_ORGANIZATIONS_BACKEND_URL: Where Organizations answers
+  SILICON_TING_BACKEND_URL: Where Ting answers. Without it Extend sends no Tings
+  EXTEND_TING_MODE: off turns Tings off
+  EXTEND_REPORT_RECIPIENTS: Who gets bug reports
+  EXTEND_CORS_ORIGINS: Pages that may call the API directly from a browser
+  EXTEND_MAX_PAIRS_PER_DEVICE: How many Carbons may pair one device
+  EXTEND_DEVICE_APP_MIN_VERSION: Oldest device app that may connect
+  EXTEND_DEPRECATED_API_VERSIONS: API versions on their way out
+  EXTEND_DATABASE_CONNECTIONS: Most database connections of one copy
+  EXTEND_THREADS: Worker threads of one copy
+  EXTEND_STOP_LIMIT_S: How long a stopping copy waits for commands that still run. The image sets it to 20, for one copy
+  EXTEND_LOG: What is logged
+secrets:
+  - EXTEND_DATABASE_URL
+  - EXTEND_APP_SECRET
+  - EXTEND_ACCOUNTS_WEBHOOK_SECRET
+  - EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET
+  - EXTEND_DELEGATION_ENCRYPTION_KEY     # must stay the value it is today, or saved Briefcase proofs can't be opened
+  - EXTEND_POSTMARK_SERVER_TOKEN
+optional:
+  - EXTEND_APP_ID
+  - SILICON_EXTEND_BACKEND_URL
+  - SILICON_EXTEND_URL
+  - SILICON_ACCOUNTS_BACKEND_URL
+  - SILICON_BRIEFCASE_BACKEND_URL
+  - SILICON_BRIEFCASE_URL
+  - SILICON_CONTACTS_BACKEND_URL
+  - SILICON_ORGANIZATIONS_BACKEND_URL
+  - SILICON_TING_BACKEND_URL   # Tings stay off without it
+  - EXTEND_TING_MODE
+  - EXTEND_REPORT_RECIPIENTS
+  - EXTEND_CORS_ORIGINS
+  - EXTEND_MAX_PAIRS_PER_DEVICE
+  - EXTEND_DEVICE_APP_MIN_VERSION
+  - EXTEND_DEPRECATED_API_VERSIONS
+  - EXTEND_DATABASE_CONNECTIONS
+  - EXTEND_THREADS
+  - EXTEND_STOP_LIMIT_S
+  - EXTEND_LOG
+  - EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET
+# On a practice copy of the database Extend must reach nothing real: with these replaced it can't open a stored
+# proof, refresh one, delete a file in Briefcase, send a Ting or mail anybody. deploy/pods/README.md says what form they need.
+practice_stand_ins:
+  - EXTEND_APP_SECRET
+  - EXTEND_ACCOUNTS_WEBHOOK_SECRET
+  - EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET
+  - EXTEND_DELEGATION_ENCRYPTION_KEY
+  - EXTEND_POSTMARK_SERVER_TOKEN
+calls: [accounts, organizations, contacts, briefcase, ting]
+size: { cpu: 100m, memory: 128Mi, memory_limit: 256Mi, tmp: 16Mi }
+scale: { min: 1, max: 1, cpu_percent: 70 }
+update: stop_first              # one copy until the two copies test has passed: deploy/pods/README.md says what is missing
+live_connections: true
+jobs: []
+data_today: rds
+max_request_mb: 1024            # a file a device sends
+max_request_seconds: 330        # a command runs up to 300 s; before it, it may wait for the one ahead of it
+stop_seconds: 30                # with one copy: up to 20 s for commands (EXTEND_STOP_LIMIT_S in the image), 5 for the timed work, 5 spare. With two: EXTEND_STOP_LIMIT_S 330 and 345 here

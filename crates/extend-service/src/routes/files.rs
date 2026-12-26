@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use extend_protocol::ErrorCode;
 use extend_protocol::model::{FileInfo, FileKind};
+use futures::StreamExt as _;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -355,7 +356,7 @@ pub async fn content(
 ) -> AppResult<Response> {
     let f = visible(&state, &auth, file_id).await?;
     // Read through Briefcase as the caller, so Briefcase's own sharing applies too.
-    let (bytes, stored_type) = match state.files.read(&auth.p, file_id).await {
+    let file = match state.files.open(&auth.p, file_id).await {
         Ok(found) => found,
         Err(e)
             if auth.p.is_carbon()
@@ -371,20 +372,21 @@ pub async fn content(
         Err(e) => return Err(e),
     };
     let content_type = if f.content_type.trim().is_empty() {
-        stored_type
+        file.content_type
     } else {
         f.content_type.clone()
     };
-    let total = bytes.len() as u64;
+    let total = file.size.unwrap_or(f.size_bytes.unsigned_abs());
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map_or(ByteRange::Full, |v| byte_range(v, total));
-    let (status, body, content_range) = match range {
-        ByteRange::Full => (StatusCode::OK, bytes, None),
+    let (status, first, length, content_range) = match range {
+        ByteRange::Full => (StatusCode::OK, 0, total, None),
         ByteRange::Part(first, last) => (
             StatusCode::PARTIAL_CONTENT,
-            bytes[first as usize..=last as usize].to_vec(),
+            first,
+            last - first + 1,
             Some(format!("bytes {first}-{last}/{total}")),
         ),
         ByteRange::Unsatisfiable => {
@@ -401,7 +403,7 @@ pub async fn content(
             return Ok(resp);
         }
     };
-    let length = body.len();
+    let body = axum::body::Body::from_stream(part(file.stream, first, length));
     let mut resp = (status, body).into_response();
     let h = resp.headers_mut();
     h.insert(
@@ -426,6 +428,34 @@ pub async fn content(
     Ok(resp)
 }
 
+/// The `length` bytes of `stream` from `first` on, piece by piece.
+fn part(
+    stream: crate::uploads::ByteStream,
+    first: u64,
+    length: u64,
+) -> impl futures::Stream<Item = std::io::Result<bytes::Bytes>> {
+    futures::stream::unfold(Some((stream, first, length)), |state| async move {
+        let (mut stream, mut skip, left) = state?;
+        if left == 0 {
+            return None;
+        }
+        loop {
+            let mut chunk = match stream.next().await? {
+                Ok(chunk) => chunk,
+                Err(e) => return Some((Err(e), None)),
+            };
+            let skipped = usize::try_from(skip).unwrap_or(usize::MAX).min(chunk.len());
+            let _ = chunk.split_to(skipped);
+            skip -= skipped as u64;
+            chunk.truncate(usize::try_from(left).unwrap_or(usize::MAX));
+            if !chunk.is_empty() {
+                let left = left - chunk.len() as u64;
+                return Some((Ok(chunk), Some((stream, skip, left))));
+            }
+        }
+    })
+}
+
 /// Serves a file kept on local disk (development and tests only).
 pub async fn local_file(State(state): State<Shared>, Path(file_id): Path<Uuid>) -> Response {
     match state.files.read_local(file_id).await {
@@ -443,6 +473,23 @@ pub async fn local_file(State(state): State<Shared>, Path(file_id): Path<Uuid>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_part_of_a_stream_has_exactly_its_bytes() {
+        let whole: Vec<u8> = (0..=99).collect();
+        for (first, length) in [(0u64, 100u64), (0, 1), (7, 7), (13, 40), (99, 1), (0, 0)] {
+            let pieces: Vec<_> = whole.chunks(7).map(|c| Ok(bytes::Bytes::copy_from_slice(c))).collect();
+            let got: Vec<u8> = part(futures::stream::iter(pieces).boxed(), first, length)
+                .map(|c: std::io::Result<bytes::Bytes>| c.unwrap().to_vec())
+                .concat()
+                .await;
+            assert_eq!(
+                got,
+                whole[first as usize..(first + length) as usize],
+                "{first} {length}"
+            );
+        }
+    }
 
     #[test]
     fn reads_one_byte_range() {

@@ -36,7 +36,7 @@ async fn postmark(state: &AppState, report: &ReportInput, id: Uuid, member: &str
     });
     let resp = state
         .http
-        .post("https://api.postmarkapp.com/email")
+        .post(format!("{}/email", state.cfg.postmark_url))
         .header("X-Postmark-Server-Token", token)
         .header("Accept", "application/json")
         .json(&body)
@@ -49,6 +49,61 @@ async fn postmark(state: &AppState, report: &ReportInput, id: Uuid, member: &str
         Ok(())
     } else {
         Err(v.to_string())
+    }
+}
+
+/// How often a report's mail is tried again: after 30 s, then 5 and 30 minutes later.
+const MAIL_TRIES: i32 = 3;
+
+/// Mails the reports Postmark didn't take at first. Part of the timed work, so one copy does it,
+/// and a restart forgets nothing. A mail is taken off the list before it is tried and comes back when
+/// that fails: a copy that dies in that moment means a mail less, never two. The report stays stored.
+pub async fn mail_again(state: &AppState, world: &crate::db::World) -> AppResult<()> {
+    #[derive(sqlx::FromRow)]
+    struct Due {
+        report_id: Uuid,
+        shown: String,
+        tries: i32,
+        message: String,
+        pr: Option<String>,
+        client_version: String,
+        context: Option<serde_json::Value>,
+    }
+    loop {
+        let due: Option<Due> = sqlx::query_as(sql!(
+            "WITH due AS (
+                 DELETE FROM extend_global.report_mails WHERE report_id =
+                        (SELECT report_id FROM extend_global.report_mails WHERE next_at <= now() ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+                 RETURNING report_id, shown, tries)
+             SELECT due.report_id, due.shown, due.tries, r.message, r.pr, r.client_version, r.context
+               FROM due JOIN {} r ON r.report_id = due.report_id",
+            world.t("reports")
+        ))
+        .fetch_optional(&state.pool)
+        .await?;
+        let Some(d) = due else { return Ok(()) };
+        let report = ReportInput {
+            message: d.message,
+            pr: d.pr,
+            client_version: d.client_version,
+            context: d.context.unwrap_or_default(),
+        };
+        let Err(e) = postmark(state, &report, d.report_id, &d.shown).await else {
+            continue;
+        };
+        let tries = d.tries + 1;
+        tracing::warn!(report_id = %d.report_id, tries, error = %e, "mailing a bug report failed again; the report stays stored");
+        if tries < MAIL_TRIES {
+            sqlx::query(
+                "INSERT INTO extend_global.report_mails (report_id, shown, tries, next_at)
+                 VALUES ($1, $2, $3, now() + CASE $3 WHEN 1 THEN interval '5 minutes' ELSE interval '30 minutes' END)",
+            )
+            .bind(d.report_id)
+            .bind(&d.shown)
+            .bind(tries)
+            .execute(&state.pool)
+            .await?;
+        }
     }
 }
 
@@ -77,55 +132,64 @@ pub async fn report(
     let member = auth.p.uuid().to_owned();
     // The report email names the reporter by id, with the uuid that stays the same.
     let shown = format!("{} ({})", auth.p.public_id(), auth.p.uuid());
-    idempotent(&state, &auth.world, auth.p.uuid(), "reports", &headers, &hash, || async move {
-        // A replay is not a new report and must not consume the hourly quota.
-        st
-            .rate_limit(
+    idempotent(
+        &state,
+        &auth.world,
+        auth.p.uuid(),
+        "reports",
+        &headers,
+        &hash,
+        || async move {
+            // A replay is not a new report and must not consume the hourly quota.
+            st.rate_limit(
                 format!("report:{}", member),
                 10,
                 Duration::from_secs(3600),
                 "bug reports",
             )
             .await?;
-        let id = Uuid::now_v7();
-        let notification = if st.cfg.postmark_token.is_none() {
-            tracing::warn!(report_id = %id, "no Postmark token; report stored but not emailed");
-            "simulated"
-        } else {
-            match postmark(&st, &input, id, &shown).await {
-                Ok(()) => "sent",
-                Err(e) => {
-                    tracing::warn!(report_id = %id, error = %e, "Postmark failed; retrying in the background");
-                    let st2 = st.clone();
-                    let input2 = input.clone();
-                    let member2 = shown.clone();
-                    tokio::spawn(async move {
-                        for wait in [30u64, 300, 1800] {
-                            tokio::time::sleep(Duration::from_secs(wait)).await;
-                            if postmark(&st2, &input2, id, &member2).await.is_ok() {
-                                break;
-                            }
-                        }
-                    });
-                    "queued"
+            let id = Uuid::now_v7();
+            let notification = if st.cfg.postmark_token.is_none() {
+                tracing::warn!(report_id = %id, "no Postmark token; report stored but not emailed");
+                "simulated"
+            } else {
+                match postmark(&st, &input, id, &shown).await {
+                    Ok(()) => "sent",
+                    Err(e) => {
+                        tracing::warn!(report_id = %id, error = %e, "Postmark failed; the timed work tries again");
+                        "queued"
+                    }
                 }
-            }
-        };
-        sqlx::query(sql!(
-            "INSERT INTO {} (report_id, member_id, message, pr, client_version, context, notification) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            world.t("reports")
-        ))
-        .bind(id)
-        .bind(&member)
-        .bind(&input.message)
-        .bind(&input.pr)
-        .bind(&input.client_version)
-        .bind(&input.context)
-        .bind(notification)
-        .execute(&st.pool)
-        .await?;
-        let receipt = ReportReceipt { report_id: id, notification: notification.into(), repository_url: st.cfg.repository_url.clone() };
-        Ok((StatusCode::ACCEPTED, "report", serde_json::to_value(receipt).map_err(AppError::internal)?))
-    })
+            };
+            sqlx::query(sql!(
+                "WITH report AS (
+                 INSERT INTO {} (report_id, member_id, message, pr, client_version, context, notification)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING report_id, notification)
+             INSERT INTO extend_global.report_mails (report_id, shown, next_at)
+             SELECT report_id, $8, now() + interval '30 seconds' FROM report WHERE notification = 'queued'",
+                world.t("reports")
+            ))
+            .bind(id)
+            .bind(&member)
+            .bind(&input.message)
+            .bind(&input.pr)
+            .bind(&input.client_version)
+            .bind(&input.context)
+            .bind(notification)
+            .bind(&shown)
+            .execute(&st.pool)
+            .await?;
+            let receipt = ReportReceipt {
+                report_id: id,
+                notification: notification.into(),
+                repository_url: st.cfg.repository_url.clone(),
+            };
+            Ok((
+                StatusCode::ACCEPTED,
+                "report",
+                serde_json::to_value(receipt).map_err(AppError::internal)?,
+            ))
+        },
+    )
     .await
 }

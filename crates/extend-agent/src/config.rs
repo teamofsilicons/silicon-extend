@@ -9,7 +9,9 @@
 //! ```
 //!
 //! Environment variables win over the file, and command-line flags win over both:
-//! `EXTEND_API_URL`, `EXTEND_AGENT_CREDENTIAL_STORE` (`auto`, `keyring`, `file`),
+//! `SILICON_EXTEND_BACKEND_URL` (`service_url` in the file), `SILICON_EXTEND_URL` (`website_url`
+//! in the file: the Extend website the app names and downloads from; the defaults of both are in
+//! `extend_protocol::endpoints`), `EXTEND_AGENT_CREDENTIAL_STORE` (`auto`, `keyring`, `file`),
 //! `EXTEND_ENGINE` (path to the device engine's `bin/extend-engine.mjs` or an executable),
 //! `EXTEND_NODE` (the node binary), `EXTEND_DOWNLOAD_URL` (`download_url` in the file: where
 //! "Download the update" goes when Extend needs a newer app; by default the website's download
@@ -18,19 +20,16 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
+use extend_protocol::endpoints;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const DEFAULT_SERVICE_URL: &str = "https://api.extend.teamofsilicons.com";
-const LEGACY_SERVICE_URL: &str = "https://backend.extend.teamofsilicons.com";
 /// Directory name under home.
 pub const STATE_DIR_NAME: &str = ".extend-agent";
-/// The Extend website, whose `/download/<platform>` pages have the apps (`web/src/config.ts`).
-pub const DEFAULT_WEBSITE_URL: &str = "https://extend.teamofsilicons.com";
 
 /// The website's download page for this OS: `{website}/download/mac|windows|linux`.
-pub fn default_download_url() -> String {
+pub fn default_download_url(website: &str) -> String {
     let platform = if cfg!(target_os = "macos") {
         "mac"
     } else if cfg!(windows) {
@@ -38,7 +37,7 @@ pub fn default_download_url() -> String {
     } else {
         "linux"
     };
-    format!("{DEFAULT_WEBSITE_URL}/download/{platform}")
+    format!("{}/download/{platform}", endpoints::trimmed(website))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -66,8 +65,12 @@ impl std::str::FromStr for CredentialStoreKind {
 /// `{state}/config.json`. Every field is optional.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FileConfig {
+    /// Extend's backend.
     #[serde(default)]
     pub service_url: Option<String>,
+    /// Extend's website.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website_url: Option<String>,
     #[serde(default)]
     pub credential_store: Option<CredentialStoreKind>,
     /// Full command that runs the device engine, e.g. `["node", "/path/bin/extend-engine.mjs"]`.
@@ -85,7 +88,10 @@ pub struct FileConfig {
 pub struct Config {
     pub home: PathBuf,
     pub state_dir: PathBuf,
+    /// Extend's backend, which the app connects to.
     pub service_url: Url,
+    /// Extend's website, which the app names in its texts. It is never called.
+    pub website_url: String,
     pub credential_store: CredentialStoreKind,
     /// The command that runs the device engine, when found.
     pub agent_device: Option<Vec<String>>,
@@ -99,6 +105,7 @@ pub struct Config {
 #[derive(Debug, Clone, Default)]
 pub struct Overrides {
     pub service_url: Option<String>,
+    pub website_url: Option<String>,
     pub credential_store: Option<CredentialStoreKind>,
     pub home: Option<PathBuf>,
     pub download_url: Option<String>,
@@ -119,34 +126,36 @@ impl Config {
             .or_else(home_dir)
             .context("couldn't find a home directory; set SILICON_HOME")?;
         let state_dir = home.join(STATE_DIR_NAME);
-        // Even a keyring-backed pair has state here. Preserve an older installation's
-        // origin before changing defaults; no credential is read or sent during this step.
-        let had_state = state_dir.try_exists()?;
         ensure_private_dir(&state_dir)?;
-        let origin_path = state_dir.join("service-origin.json");
-        let pinned_origin: String = match std::fs::read(&origin_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).context("invalid saved service origin")?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let origin = if had_state {
-                    LEGACY_SERVICE_URL
-                } else {
-                    DEFAULT_SERVICE_URL
-                };
-                write_private_file(&origin_path, &serde_json::to_vec(origin)?)?;
-                origin.to_owned()
-            }
-            Err(error) => return Err(error.into()),
-        };
+        // 1.2 kept the backend it was installed with here. There is one default now, and the pairs
+        // saved under the other one move to it (`credential::adopt_earlier_address`).
+        let _ = std::fs::remove_file(state_dir.join("service-origin.json"));
         adopt_old_engine_state(&state_dir);
         let file = read_file_config(&state_dir.join("config.json"))?;
 
-        let service_raw = overrides
-            .service_url
-            .clone()
-            .or_else(|| std::env::var("EXTEND_API_URL").ok().filter(|v| !v.trim().is_empty()))
-            .or(file.service_url.clone())
-            .unwrap_or(pinned_origin);
-        let service_url = parse_service_url(&service_raw)?;
+        let set = |flag: &Option<String>, variable: &str, saved: &Option<String>| {
+            flag.clone()
+                .or_else(|| std::env::var(variable).ok().filter(|v| !v.trim().is_empty()))
+                .or_else(|| saved.clone())
+        };
+        let service_raw = set(&overrides.service_url, endpoints::EXTEND_BACKEND_VAR, &file.service_url);
+        // An address set under a name that is no longer read: connecting to the default backend
+        // instead would show this computer as unpaired.
+        let renamed = endpoints::renamed_client_variable(|name| match name {
+            endpoints::EXTEND_BACKEND_VAR => service_raw.clone(),
+            "EXTEND_API_URL" => std::env::var(name).ok(),
+            _ => None,
+        });
+        if let Some(r) = renamed {
+            anyhow::bail!("{r}. Set {} and remove {}.", r.new, r.old);
+        }
+        let service_url = parse_service_url(service_raw.as_deref().unwrap_or(endpoints::EXTEND_BACKEND))?;
+        let website_raw = set(&overrides.website_url, endpoints::EXTEND_WEBSITE_VAR, &file.website_url);
+        let website_url = parse_address(
+            "the website URL",
+            website_raw.as_deref().unwrap_or(endpoints::EXTEND_WEBSITE),
+        )?;
+        let website_url = endpoints::trimmed(website_url.as_str()).to_owned();
 
         let credential_store = match overrides.credential_store {
             Some(k) => k,
@@ -171,13 +180,14 @@ impl Config {
                     .filter(|v| !v.trim().is_empty())
             })
             .or(file.download_url.clone())
-            .unwrap_or_else(default_download_url);
+            .unwrap_or_else(|| default_download_url(&website_url));
         let download_url = parse_download_url(&download_raw)?;
 
         Ok(Self {
             home,
             state_dir,
             service_url,
+            website_url,
             credential_store,
             agent_device,
             agent_device_problem,
@@ -193,10 +203,11 @@ impl Config {
             home: dir.to_path_buf(),
             state_dir,
             service_url: parse_service_url(service_url).expect("service url"),
+            website_url: endpoints::EXTEND_WEBSITE.to_owned(),
             credential_store: CredentialStoreKind::File,
             agent_device: None,
             agent_device_problem: Some("not used in tests".into()),
-            download_url: parse_download_url(&default_download_url()).expect("download url"),
+            download_url: parse_download_url(&default_download_url(endpoints::EXTEND_WEBSITE)).expect("download url"),
         }
     }
 
@@ -222,12 +233,32 @@ impl Config {
     }
 }
 
-pub fn parse_service_url(raw: &str) -> Result<Url> {
-    let mut url = Url::parse(raw.trim()).with_context(|| format!("service URL {raw:?} isn't a URL"))?;
+/// An address: https, or http for this machine only.
+fn parse_address(what: &str, raw: &str) -> Result<Url> {
+    let url = Url::parse(raw.trim()).with_context(|| format!("{what} {raw:?} isn't a URL"))?;
+    let this_machine = match url.host() {
+        Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
     anyhow::ensure!(
-        matches!(url.scheme(), "http" | "https"),
-        "service URL must start with http:// or https://, got {raw:?}"
+        url.scheme() == "https" || (url.scheme() == "http" && this_machine),
+        "{what} must start with https:// (http:// only for localhost, 127.0.0.1 and [::1], because this \
+         computer's pairing keys would travel unencrypted), got {raw:?}"
     );
+    Ok(url)
+}
+
+/// Whether `saved` is the address the default backend had for apps up to 1.2, and `current` is the
+/// default backend: what was saved for the one belongs to the other.
+pub fn is_earlier_address(saved: &str, current: &Url) -> bool {
+    endpoints::trimmed(saved) == endpoints::EXTEND_BACKEND_BEFORE
+        && endpoints::trimmed(current.as_str()) == endpoints::EXTEND_BACKEND
+}
+
+pub fn parse_service_url(raw: &str) -> Result<Url> {
+    let mut url = parse_address("the service URL", raw)?;
     if !url.path().ends_with('/') {
         let p = format!("{}/", url.path());
         url.set_path(&p);
@@ -443,35 +474,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn service_origin_is_pinned_for_existing_and_fresh_devices() {
-        let legacy = tempfile::tempdir().unwrap();
-        let state = legacy.path().join(STATE_DIR_NAME);
-        std::fs::create_dir(&state).unwrap();
-        let credential = b"opaque legacy credential fixture";
-        std::fs::write(state.join("credential.json"), credential).unwrap();
-        let overrides = Overrides {
-            home: Some(legacy.path().to_owned()),
-            ..Default::default()
-        };
-        let config = Config::load(&overrides).unwrap();
-        assert_eq!(config.service_url.as_str(), format!("{LEGACY_SERVICE_URL}/"));
-        assert_eq!(std::fs::read(state.join("credential.json")).unwrap(), credential);
-        assert_eq!(Config::load(&overrides).unwrap().service_url, config.service_url);
+    fn every_installation_uses_the_one_backend_unless_told_otherwise() {
+        // Fresh, from before 1.2 (state, no origin file), and either origin 1.2 could have kept.
+        for origin in [
+            None,
+            Some(None),
+            Some(Some(endpoints::EXTEND_BACKEND)),
+            Some(Some(endpoints::EXTEND_BACKEND_BEFORE)),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let state = home.path().join(STATE_DIR_NAME);
+            if let Some(origin) = origin {
+                std::fs::create_dir(&state).unwrap();
+                std::fs::write(state.join("credential.json"), b"opaque credential fixture").unwrap();
+                if let Some(origin) = origin {
+                    std::fs::write(state.join("service-origin.json"), serde_json::to_vec(origin).unwrap()).unwrap();
+                }
+            }
+            let overrides = Overrides {
+                home: Some(home.path().to_owned()),
+                ..Default::default()
+            };
+            let config = Config::load(&overrides).unwrap();
+            assert_eq!(
+                config.service_url.as_str(),
+                "https://backend.extend.teamofsilicons.com/",
+                "{origin:?}"
+            );
+            assert_eq!(config.website_url, "https://extend.teamofsilicons.com");
+            if origin.is_some() {
+                assert_eq!(
+                    std::fs::read(state.join("credential.json")).unwrap(),
+                    b"opaque credential fixture"
+                );
+            }
+        }
+    }
 
-        let fresh = tempfile::tempdir().unwrap();
+    #[test]
+    fn addresses_come_from_the_flag_or_config_json() {
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join(STATE_DIR_NAME);
+        std::fs::create_dir(&state).unwrap();
+        std::fs::write(
+            state.join("config.json"),
+            r#"{"service_url":"https://backend.extend.example.org","website_url":"https://extend.example.org/"}"#,
+        )
+        .unwrap();
         let overrides = Overrides {
-            home: Some(fresh.path().to_owned()),
+            home: Some(home.path().to_owned()),
             ..Default::default()
         };
-        let config = Config::load(&overrides).unwrap();
-        assert_eq!(config.service_url.as_str(), format!("{DEFAULT_SERVICE_URL}/"));
-        assert_eq!(Config::load(&overrides).unwrap().service_url, config.service_url);
-        let explicit = Config::load(&Overrides {
+        let c = Config::load(&overrides).unwrap();
+        assert_eq!(c.service_url.as_str(), "https://backend.extend.example.org/");
+        assert_eq!(c.website_url, "https://extend.example.org");
+        if std::env::var_os("EXTEND_DOWNLOAD_URL").is_none() {
+            assert!(
+                c.download_url
+                    .as_str()
+                    .starts_with("https://extend.example.org/download/"),
+                "{}",
+                c.download_url
+            );
+        }
+        let c = Config::load(&Overrides {
             service_url: Some("https://chosen.example".into()),
+            website_url: Some("https://site.example".into()),
             ..overrides
         })
         .unwrap();
-        assert_eq!(explicit.service_url.as_str(), "https://chosen.example/");
+        assert_eq!(c.service_url.as_str(), "https://chosen.example/");
+        assert_eq!(c.website_url, "https://site.example");
     }
 
     #[test]
@@ -484,11 +557,21 @@ mod tests {
         );
         assert!(parse_service_url("ftp://x").is_err());
         assert!(parse_service_url("nope").is_err());
+        assert!(parse_service_url("http://localhost:8480").is_ok());
+        // Another machine: the pairing keys would travel unencrypted.
+        for other in [
+            "http://192.168.1.20:8480",
+            "http://extend.example.org",
+            "http://localhost.evil.example",
+        ] {
+            let e = parse_service_url(other).unwrap_err().to_string();
+            assert!(e.contains("must start with https://"), "{other}: {e}");
+        }
     }
 
     #[test]
     fn download_urls_come_from_configuration() {
-        let d = default_download_url();
+        let d = default_download_url(endpoints::EXTEND_WEBSITE);
         assert!(d.starts_with("https://extend.teamofsilicons.com/download/"), "{d}");
         assert!(["mac", "windows", "linux"].iter().any(|p| d.ends_with(p)), "{d}");
         assert_eq!(

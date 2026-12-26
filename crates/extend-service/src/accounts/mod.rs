@@ -1,7 +1,7 @@
 //! Silicon Accounts: who is calling, and what Extend knows about every account it has seen.
 //!
 //! - Every account route takes `Authorization: Bearer <access token>`: an EdDSA JWT Silicon
-//!   Accounts issued to Extend (`aud` = Extend's app id, `iss` = `ACCOUNTS_URL`). It is verified
+//!   Accounts issued to Extend (`aud` = Extend's app id, `iss` = its issuer). It is verified
 //!   locally against the cached JWKS, which is fetched again (at most every 10 s) when a token names
 //!   a key Extend doesn't have yet ([`Accounts::authenticate`]).
 //! - Every authenticated request checks the live access-token type, app and subject at Accounts.
@@ -100,7 +100,7 @@ struct JwksCache {
 
 pub struct Accounts {
     pub app_id: String,
-    /// `ACCOUNTS_URL`: the `iss` every accepted token carries.
+    /// The `iss` every accepted token carries: the name of the trusted Accounts, not its address.
     pub issuer: String,
     api: Arc<dyn AccountsApi>,
     /// The stand-in, in local mode (tests mint tokens with it).

@@ -20,7 +20,8 @@
 //! ```no_run
 //! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
 //! use silicon_extend_client::auth::SignIn;
-//! let sign_in = SignIn::new("https://accounts.teamofsilicons.com")?;
+//! use silicon_extend_client::endpoints;
+//! let sign_in = SignIn::new(endpoints::ACCOUNTS_BACKEND)?;
 //! // A Silicon: the token comes from `silicon-accounts login --app extend -q`.
 //! let tokens = sign_in.exchange_slt("slt_…").await?;
 //! let account = tokens.account.as_ref().expect("token responses carry the account");
@@ -36,8 +37,8 @@ use serde::{Deserialize, Serialize};
 use silicon_accounts_client::{AccountKind, AccountsClient, DevicePoll as AccountsPoll, TokenResponse};
 use time::OffsetDateTime;
 
-/// Production Silicon Accounts.
-pub const DEFAULT_ACCOUNTS_URL: &str = "https://accounts.teamofsilicons.com";
+/// Production Silicon Accounts' backend, where sign-ins happen.
+pub const DEFAULT_ACCOUNTS_URL: &str = extend_protocol::endpoints::ACCOUNTS_BACKEND;
 /// The grant a short-lived token is exchanged with.
 pub const SLT_GRANT: &str = "urn:silicon:params:oauth:grant-type:slt";
 /// What a Silicon runs to get a short-lived token for Extend.
@@ -312,6 +313,13 @@ pub fn check_url(url: &str, what: &str) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
+fn accounts_url_hint() -> String {
+    format!(
+        "Set {} to the backend of the Silicon Accounts to sign in at (production: {DEFAULT_ACCOUNTS_URL}).",
+        extend_protocol::endpoints::ACCOUNTS_BACKEND_VAR
+    )
+}
+
 /// Signs in to Extend (or another app's own tool, with [`SignIn::for_app`]) at one Silicon Accounts.
 #[derive(Debug, Clone)]
 pub struct SignIn {
@@ -330,13 +338,8 @@ impl SignIn {
     /// The sign-in of the app `app_id` (its `device_flow` or `public_client` must be on), with a
     /// product token for the User-Agent (`extend-cli/4.0.0`).
     pub fn for_app(accounts_url: &str, app_id: &str, user_agent: Option<&str>) -> Result<Self, AuthError> {
-        let base = check_url(accounts_url, "The Silicon Accounts URL").map_err(|m| {
-            AuthError::new(
-                "invalid_accounts_url",
-                m,
-                format!("Set ACCOUNTS_URL to the Silicon Accounts to sign in at (production: {DEFAULT_ACCOUNTS_URL})."),
-            )
-        })?;
+        let base = check_url(accounts_url, "The Silicon Accounts URL")
+            .map_err(|m| AuthError::new("invalid_accounts_url", m, accounts_url_hint()))?;
         let product = user_agent.map_or_else(
             || concat!("silicon-extend-client/", env!("CARGO_PKG_VERSION")).to_owned(),
             |ua| format!("{ua} silicon-extend-client/{}", env!("CARGO_PKG_VERSION")),
@@ -348,15 +351,7 @@ impl SignIn {
             .user_agent(product.clone())
             .timeout(TIMEOUT)
             .build()
-            .map_err(|e| {
-                AuthError::new(
-                    "invalid_accounts_url",
-                    e.message(),
-                    format!(
-                        "Set ACCOUNTS_URL to the Silicon Accounts to sign in at (production: {DEFAULT_ACCOUNTS_URL})."
-                    ),
-                )
-            })?;
+            .map_err(|e| AuthError::new("invalid_accounts_url", e.message(), accounts_url_hint()))?;
         let http = reqwest::Client::builder()
             .user_agent(product)
             .timeout(TIMEOUT)
@@ -382,6 +377,21 @@ impl SignIn {
 
     pub fn app_id(&self) -> &str {
         &self.app_id
+    }
+
+    /// The `iss` of the tokens this Silicon Accounts issues. It is the name of an Accounts, not the
+    /// address it is reached at: production's is known, and another one says its own in
+    /// `GET /.well-known/openid-configuration`.
+    pub async fn issuer(&self) -> Result<String, AuthError> {
+        if self.base == DEFAULT_ACCOUNTS_URL {
+            return Ok(extend_protocol::endpoints::ACCOUNTS_ISSUER.to_owned());
+        }
+        let d = self
+            .accounts
+            .oidc_discovery()
+            .await
+            .map_err(|e| self.accounts_error(e, Step::Discovery))?;
+        Ok(extend_protocol::endpoints::trimmed(&d.issuer).to_owned())
     }
 
     /// `POST /v1/device/authorize` with `client_id` alone: starts a Carbon's sign-in. `label` names
@@ -606,7 +616,7 @@ impl SignIn {
             ("invalid_client", _) => AuthError::new(
                 "unknown_app",
                 format!("The Silicon Accounts at {} doesn't know the app `{app}`: {description}", self.base),
-                "Check ACCOUNTS_URL: it must be the Silicon Accounts this Extend uses.",
+                "Check the address of Silicon Accounts (SILICON_ACCOUNTS_BACKEND_URL): it must be the one this Extend uses.",
             ),
             ("temporarily_unavailable" | "server_error", _) => AuthError {
                 transient: true,
@@ -647,7 +657,7 @@ impl SignIn {
                 ..AuthError::new(
                     "accounts_unreachable",
                     format!("Could not reach Silicon Accounts at {}: {message}", self.base),
-                    "Check the network, or ACCOUNTS_URL if it is set.",
+                    "Check the network, or the Silicon Accounts address if you set one (SILICON_ACCOUNTS_BACKEND_URL).",
                 )
             },
             E::Decode { message, .. } => unexpected(&self.base, 0, &message),
@@ -658,6 +668,7 @@ impl SignIn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
+    Discovery,
     DeviceStart,
     DevicePoll,
     Slt,
@@ -693,7 +704,7 @@ fn unreachable(base: &str, e: &reqwest::Error) -> AuthError {
         ..AuthError::new(
             "accounts_unreachable",
             format!("Could not reach Silicon Accounts at {base}: {source}"),
-            "Check the network, or ACCOUNTS_URL if it is set.",
+            "Check the network, or the Silicon Accounts address if you set one (SILICON_ACCOUNTS_BACKEND_URL).",
         )
     }
 }
@@ -704,7 +715,7 @@ fn unexpected(base: &str, status: u16, detail: &str) -> AuthError {
         ..AuthError::new(
             "unexpected_response",
             format!("Silicon Accounts at {base} answered something this client can't read: {detail}"),
-            "Check ACCOUNTS_URL points at Silicon Accounts; if it does, report it.",
+            "Check that the address (SILICON_ACCOUNTS_BACKEND_URL) is Silicon Accounts' backend; if it is, report it.",
         )
     }
 }

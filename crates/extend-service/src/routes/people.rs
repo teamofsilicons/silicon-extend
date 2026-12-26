@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::{Body, ok};
 use crate::accounts::Principal;
+use crate::config::Config;
 use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Auth, Shared};
 
@@ -138,7 +139,7 @@ pub struct Person {
     blocked: bool,
 }
 impl Person {
-    fn from_account(a: &Value) -> AppResult<Self> {
+    fn from_account(cfg: &Config, a: &Value) -> AppResult<Self> {
         let field = |key: &str| a[key].as_str().filter(|s| !s.is_empty());
         let uuid = field("uuid").ok_or_else(|| AppError::unavailable("Silicon Contacts", "missing account UUID"))?;
         let id = field("id").unwrap_or("");
@@ -150,14 +151,14 @@ impl Person {
                 .unwrap_or(if id.starts_with("si:") { "silicon" } else { "carbon" })
                 .into(),
             display_name: field("display_name").unwrap_or(id).into(),
-            pfp_url: field("pfp_url").map(String::from),
+            pfp_url: cfg.photo_link(field("pfp_url").map(String::from)),
             contact_photo_url: None,
             trust: 0,
             blocked: false,
         })
     }
-    fn from_contact(c: &Value) -> AppResult<Self> {
-        let mut p = Self::from_account(&c["account"])?;
+    fn from_contact(cfg: &Config, c: &Value) -> AppResult<Self> {
+        let mut p = Self::from_account(cfg, &c["account"])?;
         if let Some(name) = c["name"].as_str().filter(|n| !n.is_empty()) {
             p.display_name = name.into();
         }
@@ -190,7 +191,7 @@ async fn saved_page(state: &AppState, p: &Principal, offset: u32, limit: u16) ->
         .as_array()
         .ok_or_else(bad)?
         .iter()
-        .map(Person::from_contact)
+        .map(|c| Person::from_contact(&state.cfg, c))
         .collect::<AppResult<_>>()?;
     Ok((items, data["total"].as_u64().ok_or_else(bad)?))
 }
@@ -244,7 +245,7 @@ pub async fn save(State(state): State<Shared>, auth: Auth, Body(input): Body<Sav
         Err(e) => return Err(e),
     }
     let saved = upstream(&state, &auth.p, &["contacts"], &[], Some(&data)).await?;
-    Ok(ok("contact", Person::from_contact(&saved)?))
+    Ok(ok("contact", Person::from_contact(&state.cfg, &saved)?))
 }
 pub async fn photo(State(state): State<Shared>, auth: Auth, Path(id): Path<Uuid>) -> AppResult<Response> {
     require_connection(&state, &auth.p).await?;
@@ -284,7 +285,7 @@ async fn exact(state: &AppState, p: &Principal, id: &str, with_contacts: bool) -
     let row = state.accounts.directory.resolve(id, None).await?;
     if with_contacts {
         match upstream(state, p, &["contacts", &row.uuid], &[], None).await {
-            Ok(c) => return Person::from_contact(&c),
+            Ok(c) => return Person::from_contact(&state.cfg, &c),
             Err(e) if e.1 == Some(404) => (),
             Err(e) => return Err(e),
         }
@@ -293,14 +294,14 @@ async fn exact(state: &AppState, p: &Principal, id: &str, with_contacts: bool) -
     if row.pfp_url.as_deref().unwrap_or("").is_empty()
         && let Ok(a) = upstream(state, p, &["lookup"], &[("q", row.uuid.clone())], None).await
     {
-        return Person::from_account(&a);
+        return Person::from_account(&state.cfg, &a);
     }
     Ok(Person {
         id: row.id.clone(),
         kind: row.kind,
         uuid: row.uuid,
         display_name: row.display_name.filter(|s| !s.is_empty()).unwrap_or(row.id),
-        pfp_url: row.pfp_url,
+        pfp_url: state.cfg.photo_link(row.pfp_url),
         contact_photo_url: None,
         trust: 0,
         blocked: false,
@@ -339,7 +340,7 @@ pub async fn people(State(state): State<Shared>, auth: Auth, Query(q): Query<Sea
                 display_name: name.unwrap_or_else(|| id.clone()),
                 id,
                 kind,
-                pfp_url,
+                pfp_url: state.cfg.photo_link(pfp_url),
                 contact_photo_url: None,
                 trust: 0,
                 blocked: false,

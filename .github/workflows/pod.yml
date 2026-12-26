@@ -1,0 +1,127 @@
+name: Pod
+# The backend as it goes live: builds the image once and runs all backend tests against it
+# (deploy/pods/test.sh). It publishes nothing and holds no secret.
+on:
+  push:
+    branches: [main, next/pods]
+  # No paths: filter here or above. A required check that never starts blocks a pull request forever;
+  # the job always starts, and ends after its first steps when nothing of the backend changed.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: pod-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  pod:
+    name: Pod
+    # The pull request of next/pods itself: the push to that branch already runs this.
+    if: github.event_name != 'pull_request' || github.head_ref != 'next/pods'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      # Only the branch where the pod is made runs the server's own tests here; elsewhere ci.yml does.
+      OWN_TESTS: ${{ github.ref == 'refs/heads/next/pods' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0, filter: 'blob:none'}
+      - name: Did the backend change?
+        id: backend
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          changed=yes
+          if [ "$OWN_TESTS" != true ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BEFORE...HEAD" -- crates Cargo.toml Cargo.lock rust-toolchain.toml Dockerfile \
+              .dockerignore deploy/pods deploy/pod.yaml web/public/reference/api.yaml .github/workflows/pod.yml ':!*.md')
+            if [ -z "$files" ]; then changed=no; fi
+          fi
+          echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.backend.outputs.changed == 'yes'
+        uses: Swatinem/rust-cache@v2
+        with: {cache-on-failure: true}
+      # First what the pod needs to go live. Every step runs even when one before it failed: one run
+      # shows everything there is to fix. say.sh puts the error lines on the run's first page.
+      - name: The other half of the tests
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
+        run: bash deploy/pods/say.sh cargo build --locked -p extend-service --example pod_test
+      - name: The server that ran before, for the upgrade
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
+        run: |
+          mkdir "$RUNNER_TEMP/before"
+          git archive 5a67f49 | tar -x -C "$RUNNER_TEMP/before"
+          export CARGO_TARGET_DIR="$PWD/target/before" RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d' ' -f1)"
+          bash deploy/pods/say.sh cargo build --locked --manifest-path "$RUNNER_TEMP/before/Cargo.toml" -p extend-service --bin extend-service
+      - name: Prepare the image builder
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
+        uses: docker/setup-buildx-action@v4
+      - name: The image
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          tags: extend-pods-test
+          load: true
+          cache-from: type=gha,scope=extend-pod
+          cache-to: type=gha,scope=extend-pod,mode=max
+      - name: All backend tests against it
+        if: steps.backend.outputs.changed == 'yes' && !cancelled()
+        env:
+          TEST_BIN: target/debug/examples/pod_test
+          OLD_BIN: target/before/debug/extend-service
+        run: bash deploy/pods/say.sh bash deploy/pods/test.sh extend-pods-test
+
+      - if: env.OWN_TESTS == 'true' && !cancelled()
+        run: bash deploy/pods/say.sh cargo fmt --all -- --check
+      - name: Postgres and S3 for the server's own tests
+        if: env.OWN_TESTS == 'true' && !cancelled()
+        run: |
+          made_up=$(openssl rand -hex 16)
+          echo "::add-mask::$made_up"
+          docker run -d --name tests-postgres -e POSTGRES_USER=extend -e "POSTGRES_PASSWORD=$made_up" -e POSTGRES_DB=extend \
+            -p 127.0.0.1:5440:5432 postgres:18-alpine -c max_connections=300
+          docker run -d --name tests-s3 -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=extend-test \
+            -p 127.0.0.1:9095:9090 adobe/s3mock
+          timeout 90 sh -c 'until docker exec tests-postgres pg_isready -q -h 127.0.0.1 && curl -s -o /dev/null http://127.0.0.1:9095/; do sleep 1; done'
+          {
+            echo EXTEND_TEST_ADMIN_URL=postgres://extend:$made_up@127.0.0.1:5440/postgres
+            echo EXTEND_TEST_S3_ENDPOINT=http://127.0.0.1:9095
+            echo AWS_REGION=us-east-1
+            echo "AWS_ACCESS_KEY_ID=$made_up"
+            echo "AWS_SECRET_ACCESS_KEY=$made_up"
+          } >>"$GITHUB_ENV"
+      - if: env.OWN_TESTS == 'true' && !cancelled()
+        run: bash deploy/pods/say.sh cargo test --locked -p extend-service --lib --test missing_data
+      - if: env.OWN_TESTS == 'true' && !cancelled()
+        run: bash deploy/pods/say.sh cargo clippy --locked -p extend-service --all-targets -- -D warnings
+      # What the change touched: starting, relaying, pairing, webhooks, limits, files, migrations.
+      - if: env.OWN_TESTS == 'true' && !cancelled()
+        run: >-
+          bash deploy/pods/say.sh cargo test --locked -p extend-service --no-fail-fast
+          --test accounts_webhook --test carried_online_freshness --test carried_reconnect_removal --test contracts
+          --test core_gaps --test cross_app_stub --test devices_gaps --test e2e --test idempotency_concurrency
+          --test migration --test multi_carbon --test request_concurrency --test waking
+      # Not needed to go live: deploy/pod.yaml asks for one copy until these two pass.
+      - name: Two copies, the server's own test
+        if: env.OWN_TESTS == 'true' && !cancelled()
+        continue-on-error: true
+        run: bash deploy/pods/say.sh cargo test --locked -p extend-service --test two_copies
+      - name: Two copies of the image
+        if: env.OWN_TESTS == 'true' && !cancelled()
+        continue-on-error: true
+        env: {TEST_BIN: target/debug/examples/pod_test}
+        run: bash deploy/pods/say.sh bash deploy/pods/test.sh extend-pods-test two-copies
+      # The lists of runs show only the newest lines, so all reasons once more, in one place.
+      - name: What failed
+        if: ${{ !cancelled() }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/failed" ]; then exit 0; fi
+          cat "$RUNNER_TEMP/failed"
+          text=$(tr '\n' ' ' <"$RUNNER_TEMP/failed" | tr -s ' ')
+          for part in 2 1 0; do
+            some=$(printf '%s' "$text" | cut -c$((part * 1450 + 1))-$((part * 1450 + 1450)))
+            if [ -n "$some" ]; then echo "::error::$some"; fi
+          done

@@ -12,7 +12,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use serde_json::{Value, json};
 use silicon_extend_client::auth::{self, DeviceProgress, SignIn};
 use silicon_extend_client::protocol::model::MemberKind;
@@ -65,6 +65,14 @@ fn note_telemetry(st: &mut Stub, what: &str, headers: &HeaderMap) {
 
 fn form_of(body: &str) -> HashMap<String, String> {
     url::form_urlencoded::parse(body.as_bytes()).into_owned().collect()
+}
+
+/// This Accounts' issuer is a name of its own, not the address it answers at.
+async fn discovery(State(s): State<Shared>, headers: HeaderMap) -> Response {
+    note_telemetry(&mut s.lock().unwrap(), "discovery", &headers);
+    axum::Json(json!({"issuer": "https://accounts.example.org/", "authorization_endpoint": "https://accounts.example.org/authorize",
+        "token_endpoint": "https://accounts.example.org/v1/oauth/token", "jwks_uri": "https://accounts.example.org/.well-known/jwks.json"}))
+    .into_response()
 }
 
 async fn authorize(State(s): State<Shared>, headers: HeaderMap, body: String) -> Response {
@@ -167,6 +175,7 @@ async fn revoke(State(s): State<Shared>, headers: HeaderMap, body: String) -> Re
 async fn start(stub: Stub) -> (String, Shared) {
     let shared: Shared = Arc::new(Mutex::new(stub));
     let app = Router::new()
+        .route("/.well-known/openid-configuration", get(discovery))
         .route("/v1/device/authorize", post(authorize))
         .route("/v1/oauth/token", post(token))
         .route("/v1/oauth/revoke", post(revoke))
@@ -393,6 +402,21 @@ async fn revoke_sends_the_refresh_token_with_client_id() {
         Some("refresh_token")
     );
     assert_public_client(&s);
+}
+
+#[tokio::test]
+async fn an_accounts_names_its_own_issuer_and_the_default_one_is_known() {
+    let (base, s) = start(stub(vec![])).await;
+    let issuer = SignIn::new(&base).unwrap().issuer().await.unwrap();
+    assert_eq!(issuer, "https://accounts.example.org");
+    assert!(s.lock().unwrap().telemetry_not_off.is_empty());
+    // The default Accounts isn't asked: its issuer never changes with its address.
+    let default = SignIn::new(auth::DEFAULT_ACCOUNTS_URL).unwrap();
+    assert_eq!(
+        auth::DEFAULT_ACCOUNTS_URL,
+        "https://backend.accounts.teamofsilicons.com"
+    );
+    assert_eq!(default.issuer().await.unwrap(), "https://accounts.teamofsilicons.com");
 }
 
 #[tokio::test]

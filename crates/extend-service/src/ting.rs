@@ -8,7 +8,7 @@
 //!   ([`Notifier::send_frozen`]): Extend notifies as itself, never as one of the people involved;
 //! - recipients are addressed by Silicon Accounts uuid, with their current public id.
 //!
-//! Delivery is off unless `EXTEND_TING_URL` is set ([`OffNotifier`]). Extend works the same
+//! Delivery is off unless `SILICON_TING_BACKEND_URL` is set ([`OffNotifier`]). Extend works the same
 //! without it: requests and wake requests are on the website, in the CLI and on the device, and
 //! the start-up log, `GET /api/v2/accounts` and `GET /api/v2/ting-registration` say so.
 //!
@@ -42,7 +42,7 @@ pub const WAKE_DECLINED: &str = types::WAKE_DECLINED.event;
 pub const ALL_TYPES: [TingType; 4] = types::ALL_TYPES;
 
 /// Why nothing was sent while Ting is off.
-pub const OFF: &str = "Not sent: notifications through Ting are off on this Extend server (EXTEND_TING_URL is unset). \
+pub const OFF: &str = "Not sent: notifications through Ting are off on this Extend server (SILICON_TING_BACKEND_URL is unset). \
                        The recipient sees it on the website, in the CLI and on the device.";
 
 /// A request for a device in use, as a Ting carries it.

@@ -113,7 +113,7 @@ impl WakeRow {
 pub async fn host_of(state: &AppState, world: &World, d: &DeviceRow) -> Option<HostDevice> {
     let host = d.host_device_id.as_deref()?;
     let h = domain::load_device(state, world, host).await.ok()??;
-    let online = domain::is_online(state, world, &h).await;
+    let online = domain::is_online(state, world, &h);
     Some(HostDevice::new(h.device_id.parse().ok()?, h.name.clone(), online))
 }
 
@@ -412,7 +412,7 @@ pub async fn resolve_woken(state: &AppState, world: &World, instance: Uuid, how:
         WokenHow::Carbon { .. } => WakeEndReason::ConfirmedByCarbon,
     };
     let rows: Vec<WakeRow> = sqlx::query_as(sql!(
-        "UPDATE {} SET state = 'woken', ended_at = now(), end_reason = $2, answer_ting = 'pending', answer_ting_next_at = now(),
+        "UPDATE {} SET state = 'woken', ended_at = now(), end_reason = $2, answer_ting = 'pending', answer_ting_next_at = now() + $3,
                 ting_delivery = CASE WHEN ting_delivery IN ('pending', 'deferred') THEN 'failed' ELSE ting_delivery END,
                 ting_last_error = CASE WHEN ting_delivery IN ('pending', 'deferred') THEN 'The request ended before delivery.'
                                        ELSE ting_last_error END,
@@ -422,6 +422,7 @@ pub async fn resolve_woken(state: &AppState, world: &World, instance: Uuid, how:
     ))
     .bind(instance)
     .bind(reason.as_str())
+    .bind(delivery::FIRST_TRY)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
@@ -461,7 +462,7 @@ pub async fn decline(
     carbon: &Principal,
 ) -> Vec<WakeRow> {
     let rows: Vec<WakeRow> = sqlx::query_as(sql!(
-        "UPDATE {} SET state = 'declined', ended_at = now(), end_reason = 'declined', answer_ting = 'pending', answer_ting_next_at = now(),
+        "UPDATE {} SET state = 'declined', ended_at = now(), end_reason = 'declined', answer_ting = 'pending', answer_ting_next_at = now() + $3,
                 ting_delivery = CASE WHEN ting_delivery IN ('pending', 'deferred') THEN 'failed' ELSE ting_delivery END,
                 ting_next_at = NULL
          WHERE device_id = $1 AND state = 'open' AND ($2::uuid[] IS NULL OR wake_id = ANY($2)) RETURNING {WAKE_COLUMNS}",
@@ -469,6 +470,7 @@ pub async fn decline(
     ))
     .bind(device_id)
     .bind(wake_ids)
+    .bind(delivery::FIRST_TRY)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();

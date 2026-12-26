@@ -23,20 +23,20 @@ use crate::state::{AppState, Auth, Shared};
 use crate::wake::{self, WAKE_COLUMNS, WakeRow, Withdraw};
 
 /// Carbon wake Tings sent to `carbon` in the last hour, across their pairs.
-pub async fn carbon_tings_last_hour(state: &AppState, world: &World, carbon: &str) -> AppResult<i64> {
+pub async fn carbon_tings_last_hour<'c>(db: impl sqlx::PgExecutor<'c>, world: &World, carbon: &str) -> AppResult<i64> {
     Ok(sqlx::query_scalar(sql!(
         "SELECT count(*) FROM {} WHERE to_id = $1 AND ting_sent_at > now() - interval '1 hour'",
         world.t("wake_requests")
     ))
     .bind(carbon)
-    .fetch_one(&state.pool)
+    .fetch_one(db)
     .await?)
 }
 
 /// The request whose Carbon Ting went (or is going) for this pair in the last 15 minutes, if any:
 /// a later ask's Ting is covered by it.
-pub async fn covering(
-    state: &AppState,
+pub async fn covering<'c>(
+    db: impl sqlx::PgExecutor<'c>,
     world: &World,
     device_id: &str,
     except: Option<Uuid>,
@@ -51,7 +51,7 @@ pub async fn covering(
     .bind(device_id)
     .bind(except)
     .bind(WAKE_TING_EVERY_S as f64)
-    .fetch_optional(&state.pool)
+    .fetch_optional(db)
     .await?)
 }
 
@@ -182,12 +182,13 @@ async fn ask(
     reason: String,
 ) -> AppResult<(StatusCode, &'static str, serde_json::Value)> {
     let me = p.uuid();
-    let online = domain::is_online(state, world, d).await;
+    let online = domain::is_online(state, world, d);
     let connected = state.hub.is_connected(&d.route(world)).await;
+    let ctx = crate::organizations::context_for(state, p, d).await?;
     let mut tx = state.pool.begin().await?;
     let group = domain::lock_group(&mut *tx, world, d.instance_id).await?;
     domain::lock_instances(&mut tx, world, &group.members).await?;
-    if !crate::organizations::usable_locked(state, p, &d.device_id, &mut tx).await? {
+    if !crate::organizations::usable_locked(ctx.as_ref(), p, &d.device_id, &mut tx).await? {
         return Err(AppError::new(
             ErrorCode::NoAccess,
             format!("{} has no access to {} any more.", p.public_id(), d.name),
@@ -320,7 +321,7 @@ async fn ask(
     let mut cover = if still_pending {
         None
     } else {
-        covering(state, world, &d.device_id, None).await?
+        covering(&mut *tx, world, &d.device_id, None).await?
     };
     // A refresh whose own Ting went less than 15 minutes ago keeps it, and sends nothing new.
     let keep = still_pending || (open.is_some() && cover == open.as_ref().map(|w| w.wake_id));
@@ -333,7 +334,7 @@ async fn ask(
         open.as_ref().and_then(|w| w.ting_delivery.as_deref())
     } else if cover.is_some() {
         None
-    } else if carbon_tings_last_hour(state, world, &d.owner_id).await?
+    } else if carbon_tings_last_hour(&mut *tx, world, &d.owner_id).await?
         >= extend_protocol::WAKE_TINGS_PER_CARBON_PER_HOUR
     {
         Some("deferred")
@@ -349,7 +350,7 @@ async fn ask(
                         device_notice_note = NULL, wake_detectable = $6,
                         ting_delivery = $7, ting_covered_by = $8,
                         ting_body = CASE WHEN $9 THEN ting_body ELSE NULL END,
-                        ting_next_at = CASE WHEN $9 THEN ting_next_at ELSE NULL END
+                        ting_next_at = CASE WHEN $9 THEN ting_next_at WHEN $7 = 'pending' THEN now() + $10 END
                  WHERE wake_id = $1 RETURNING {WAKE_COLUMNS}",
                 world.t("wake_requests")
             ))
@@ -362,14 +363,16 @@ async fn ask(
             .bind(ting)
             .bind(cover)
             .bind(keep)
+            .bind(delivery::FIRST_TRY)
             .fetch_one(&mut *tx)
             .await?
         }
         None => {
             sqlx::query_as(sql!(
                 "INSERT INTO {} (wake_id, device_id, instance_id, from_id, to_id, reason, created_at, last_asked_at,
-                                 expires_at, wake_detectable, device_notice, ting_delivery, ting_covered_by)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10, $11, $12) RETURNING {WAKE_COLUMNS}",
+                                 expires_at, wake_detectable, device_notice, ting_delivery, ting_covered_by, ting_next_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10, $11, $12,
+                         CASE WHEN $11 = 'pending' THEN now() + $13 END) RETURNING {WAKE_COLUMNS}",
                 world.t("wake_requests")
             ))
             .bind(Uuid::now_v7())
@@ -384,6 +387,7 @@ async fn ask(
             .bind(notice.as_str())
             .bind(ting)
             .bind(cover)
+            .bind(delivery::FIRST_TRY)
             .fetch_one(&mut *tx)
             .await?
         }

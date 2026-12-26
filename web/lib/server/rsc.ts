@@ -76,7 +76,7 @@ function queryString(query: ApiFetchInit["query"]): string {
 }
 
 /**
- * Calls the app's service as the signed-in account: `{APP_API_URL}{path}` with `Authorization: Bearer`. Resolves with
+ * Calls the app's service as the signed-in account: `{SILICON_EXTEND_BACKEND_URL}{path}` with `Authorization: Bearer`. Resolves with
  * the parsed JSON (null for 204); rejects with ApiError. `path` is the service's own path, starting with "/".
  */
 export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
@@ -91,7 +91,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   const optOut = appConfig.api?.telemetryOptOut;
   const outgoing: Record<string, string> = { Accept: "application/json", ...clientHeaders({ headers: await headers() }), ...init.headers, ...(optOut ? { [optOut]: "off" } : {}), Authorization: `Bearer ${live.at}` };
   if (init.body !== undefined) outgoing["Content-Type"] = "application/json";
-  const url = `${env.appApiUrl}${path}${queryString(init.query)}`;
+  const url = `${env.extendBackendUrl}${path}${queryString(init.query)}`;
   let response: Response;
   try {
     response = await fetch(url, {

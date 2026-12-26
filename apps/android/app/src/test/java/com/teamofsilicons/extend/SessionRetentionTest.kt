@@ -91,8 +91,14 @@ class SessionRetentionTest {
         assertEquals(SessionRetention.OFFLINE_AFTER_S, constant("OFFLINE_AFTER_S"))
         assertEquals(SessionRetention.SESSION_OFFLINE_GRACE_S, constant("SESSION_OFFLINE_GRACE_S"))
         val scheduler = File(root, "crates/extend-service/src/scheduler.rs").readText()
-        val tick = Regex("""interval\(Duration::from_secs\((\d+)\)\)""").find(scheduler)?.groupValues?.get(1)?.toLong()
-        assertNotNull("Extend's scheduler interval moved", tick)
-        assertTrue("Extend's scheduler runs every $tick s", tick!! + 1 <= SessionRetention.SCHEDULER_S)
+        // The scheduler sleeps until an offline session is due, plus this many seconds.
+        val late = Regex("""Duration::from_secs\(left\.unsigned_abs\(\) \+ (\d+)\)""").find(scheduler)?.groupValues?.get(1)?.toLong()
+        assertNotNull("Extend's scheduler no longer wakes when an offline session is due", late)
+        assertTrue("Extend's scheduler wakes $late s late", late!! + 1 <= SessionRetention.SCHEDULER_S)
+        // It only sees that a device is offline when it looks, so it must look before the grace is over.
+        val config = File(root, "crates/extend-service/src/config.rs").readText()
+        val look = Regex("""look_every: std::time::Duration::from_secs\((\d+)\)""").find(config)?.groupValues?.get(1)?.toLong()
+        assertNotNull("Extend's longest pause between two looks moved", look)
+        assertTrue("Extend's scheduler looks every $look s", look!! < SessionRetention.SESSION_OFFLINE_GRACE_S)
     }
 }

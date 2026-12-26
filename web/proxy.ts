@@ -13,15 +13,16 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { appConfig } from "./lib/app.config";
+import { IRIS_IMAGES } from "./lib/endpoints";
+import { accountsSite } from "./lib/server/accounts";
 import { EnvError, serverEnv, type ServerEnv } from "./lib/server/env";
 import { freshSession } from "./lib/server/fresh";
 import { clearSession, clientHeaders, readSession, sealSession, sessionCookieName, writeSession } from "./lib/server/session";
 
 const isDev = process.env.NODE_ENV === "development";
-const IRIS = "https://iris.teamofsilicons.com";
 
-function contentSecurityPolicy(nonce: string, env: ServerEnv): string {
-  const images = [...new Set([env.accountsUrl, IRIS, ...env.extraImgOrigins])].join(" ");
+function contentSecurityPolicy(nonce: string, env: ServerEnv, accounts: string | null): string {
+  const images = [...new Set([...(accounts ? [accounts] : []), new URL(env.accountsBackendUrl).origin, ...IRIS_IMAGES, ...env.extraImgOrigins])].join(" ");
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
@@ -66,7 +67,7 @@ export async function proxy(request: NextRequest) {
     response = NextResponse.redirect(new URL(`/auth/sign-in?return_to=${encodeURIComponent(here)}`, request.url), 307);
   } else {
     const nonce = btoa(crypto.randomUUID());
-    const csp = contentSecurityPolicy(nonce, env);
+    const csp = contentSecurityPolicy(nonce, env, await accountsSite(env));
     // The render sees the refreshed (or cleared) session as if the browser had sent it.
     if (state.kind === "fresh" && state.rotated) request.cookies.set(sessionCookieName(), sealSession(state.session));
     if (state.kind === "signed_out" && state.clear) request.cookies.delete(sessionCookieName());

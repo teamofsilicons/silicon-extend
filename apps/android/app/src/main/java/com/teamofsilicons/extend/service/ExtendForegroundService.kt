@@ -14,6 +14,7 @@ import com.teamofsilicons.extend.Extend
 import com.teamofsilicons.extend.R
 import com.teamofsilicons.extend.adb.DebuggingAfterRestart
 import com.teamofsilicons.extend.config.DeviceInfo
+import com.teamofsilicons.extend.config.Endpoints
 import com.teamofsilicons.extend.core.InUseIndicator
 import com.teamofsilicons.extend.core.Link
 import com.teamofsilicons.extend.core.Phase
@@ -128,7 +129,7 @@ class ExtendForegroundService : Service() {
         val app = DeviceInfo.appName(state.isTv)
         val (title, text) = when (state.phase) {
             Phase.STARTING -> app to "Starting…"
-            Phase.UNPAIRED -> "Waiting to be paired" to (state.pairing.code?.let { "Pairing code $it — enter it on extend.teamofsilicons.com" } ?: "Getting a pairing code…")
+            Phase.UNPAIRED -> "Waiting to be paired" to (state.pairing.code?.let { "Pairing code $it — enter it on ${Endpoints.website(state.serviceUrl)}" } ?: "Getting a pairing code…")
             Phase.PAIRED -> when (state.link) {
                 Link.CONNECTED -> "Connected to $app$env" to pairedLine(state)
                 Link.CONNECTING -> "Connecting to $app…$env" to "Paired"

@@ -41,7 +41,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
   const back = safeReturnPath(one(query.return_to) ?? appConfig.home);
   const session = await getSession();
   const start = `/auth/sign-in${back !== "/" ? `?return_to=${encodeURIComponent(back)}` : ""}`;
-  const accounts = accountsOrigin();
+  const accounts = await accountsOrigin();
 
   const cancelled = error === "access_denied";
   const message = error ? ERRORS[error] ?? "The sign-in did not finish. Start it again." : null;

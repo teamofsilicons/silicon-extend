@@ -1160,6 +1160,10 @@ const NOT_API_CALLS: &[(&str, &str)] = &[
         "Authed::telemetry is a deprecated no-op that sends nothing: Extend records no telemetry",
     ),
     (
+        "issuer",
+        "auth::SignIn talks to Silicon Accounts, not Extend (tests/sign_in.rs)",
+    ),
+    (
         "start_device",
         "auth::SignIn talks to Silicon Accounts, not Extend (tests/sign_in.rs)",
     ),

@@ -143,10 +143,7 @@ impl ApiError {
             code,
             message: message.into(),
             hint: None,
-            docs_url: Some(format!(
-                "https://extend.teamofsilicons.com/docs/cli#error-{}",
-                code.as_str()
-            )),
+            docs_url: Some(format!("{}/cli#error-{}", crate::endpoints::docs(), code.as_str())),
             request_id: String::new(),
             details: serde_json::Value::Null,
         }

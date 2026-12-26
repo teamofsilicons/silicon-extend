@@ -4,7 +4,7 @@ info:
   version: 2.1.0
   description: |
     A standalone interface uses the Accounts token in apps["extend"].access_token.
-    Send Authorization: Bearer TOKEN to https://api.extend.teamofsilicons.com.
+    Send Authorization: Bearer TOKEN to https://backend.extend.teamofsilicons.com.
     Account API v2 covers personal devices and organization devices shared with teams.
     Device agents keep their separate pairing and device credentials on API v1.
     Integration guide: https://extend.teamofsilicons.com/docs/interfaces
@@ -60,7 +60,7 @@ info:
       `unsupported_on_device` and a failed command's answer add "<name> isn't awake (<state> since <time>). Its Carbon can
       wake it: extend device wake <id> --reason \"...\"". Awake never refuses anything by itself.
 servers:
-  - url: https://api.extend.teamofsilicons.com
+  - url: https://backend.extend.teamofsilicons.com
 security:
   - bearerAuth: []
 tags:
@@ -1762,7 +1762,7 @@ paths:
           the Silicon using the device or its session. A Silicon is never reached from outside its circle unasked.
         Every Ting is sent by Extend itself (an App verification proof). The same reason from the same Silicon for the same
         device and session within 60 s returns the first request (200) and sends nothing. While Ting is off on the server
-        (`EXTEND_TING_URL` unset), the request is recorded as `failed` with why, and stays visible to its recipient on the
+        (`SILICON_TING_BACKEND_URL` unset), the request is recorded as `failed` with why, and stays visible to its recipient on the
         website, in the CLI and on the device. Undelivered requests are retried (30 s, then 1, 2, 4 and 8 minutes, then every
         8 minutes) and fail after 6 attempts or 24 hours, with `last_error`.
       parameters:
@@ -2046,7 +2046,7 @@ paths:
         account. `status` is `on`, `off` (Ting refused a delivery after Extend had enrolled them: they turned Extend off in
         Ting) or `pending` (not enrolled yet; Extend enrols an account at its next use of Extend). `missing_types` lists
         Extend's types Ting reported unknown; Ting registers an app's types, and a later delivery clears the observation.
-        `delivery_enabled` is false while this server sends no notifications through Ting (`EXTEND_TING_URL` unset).
+        `delivery_enabled` is false while this server sends no notifications through Ting (`SILICON_TING_BACKEND_URL` unset).
       responses:
         '200':
           description: The caller's enrolment
@@ -2237,7 +2237,7 @@ paths:
 
         One byte range is honoured: `Range: bytes=F-L`, `bytes=F-` or `bytes=-N` answers 206; a range that starts past
         the end answers 416. Several ranges, other units, malformed ranges, or L before F are ignored and the whole file
-        is served. The service holds the whole file in memory while it answers (files are at most 1 GiB).
+        is served. The bytes pass through as they come from Briefcase (files are at most 1 GiB).
 
         Refusals: `404 file_not_found` for a file that is unknown, not visible to the caller, or already
         self-destructed. Briefcase's own refusals keep their codes (`403 no_access`, `404 file_not_found`,
@@ -2576,7 +2576,7 @@ paths:
       description: |
         No sign-in. The CLI reads it to sign in: Carbons with the Silicon Accounts device flow at `accounts_url`,
         Silicons with a short-lived token (`silicon-accounts login --app extend -q | extend login --slt-stdin`).
-        `ting_enabled` is false while this server sends no notifications through Ting (`EXTEND_TING_URL` unset):
+        `ting_enabled` is false while this server sends no notifications through Ting (`SILICON_TING_BACKEND_URL` unset):
         requests and wake requests are then only on the website, in the CLI and on the device.
       security: []
       responses:
@@ -2754,7 +2754,7 @@ components:
       bearerFormat: JWT
       description: |
         A Silicon Accounts access token for the app `extend`: an EdDSA-signed JWT whose `aud` is `extend` and whose
-        `iss` is the Silicon Accounts this server trusts (`ACCOUNTS_URL`), verified with its published keys. Carbons get
+        `iss` is the Silicon Accounts this server trusts, verified with its published keys. Carbons get
         one with the Silicon Accounts device flow (the CLI) or the authorization-code flow (the website's server),
         Silicons by exchanging a short-lived token from `silicon-accounts login --app extend -q`. Tokens issued before
         a sign-out, removed access or deleted account are refused.

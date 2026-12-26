@@ -1,8 +1,13 @@
 target
-web/node_modules
+**/target
+**/node_modules
 web/dist
 apps
 e2e/.state
 vendor/extend-engine
-**/node_modules
 .git
+**/.env*
+!**/.env.example
+**/data
+**/*.db
+**/*.log

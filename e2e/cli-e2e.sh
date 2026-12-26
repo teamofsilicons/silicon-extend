@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # End-to-end test of the `extend` CLI against a running Extend service and a fake device.
 #
-#   e2e/cli-e2e.sh [api_url]      (default http://127.0.0.1:8480)
+#   e2e/cli-e2e.sh [backend]      (default http://127.0.0.1:8480)
 #
 # The service must run with its local stand-ins, as e2e/dev.env sets them up
 # (EXTEND_ACCOUNTS_MODE=local, EXTEND_FILES_MODE=local, EXTEND_TING_MODE=local). Every account
 # signs in the way it signs in to Silicon Accounts: the stand-in mints a short-lived token
 # (POST /dev/accounts/slt, as `silicon-accounts login --app extend -q` would) and
-# `extend login --slt-stdin` exchanges it, with ACCOUNTS_URL pointing at the stand-in. The accounts:
+# `extend login --slt-stdin` exchanges it, with SILICON_ACCOUNTS_BACKEND_URL pointing at the stand-in. The accounts:
 # the Carbons c:alice and c:bob; si:chef and si:sous, whose custodian is c:alice; si:scout, whose
 # custodian is c:bob.
 #
@@ -23,7 +23,7 @@ EXTEND="$TARGET/debug/extend"
 FAKE="$TARGET/debug/examples/fake_device"
 WORK=$(mktemp -d)
 trap '{ kill $(jobs -p) || true; wait; } 2>/dev/null; rm -rf "$WORK"' EXIT
-export EXTEND_API_URL=$API ACCOUNTS_URL=$API/dev/accounts
+export SILICON_EXTEND_BACKEND_URL=$API SILICON_ACCOUNTS_BACKEND_URL=$API/dev/accounts
 unset EXTEND_TEST_SECRET EXTEND_SESSION NO_COLOR
 
 pass=0
@@ -62,7 +62,7 @@ expect_exit 2 as nobody boot; grep -q "doesn't relay" "$WORK/err" && ok "a devic
 expect_exit 2 as nobody config home /definitely/not/here; grep -q "not a directory" "$WORK/err" && grep -q "hint:" "$WORK/err" && ok "config home rejects a non-directory, with a hint"
 expect_exit 2 as nobody device ls --onlinee; grep -q "Did you mean --online?" "$WORK/err" && ok "an unknown flag is refused with the valid choices"
 expect_exit 2 as nobody config set color purple; grep -q "one of auto, always, never" "$WORK/err" && ok "config values are checked"
-expect_exit 2 as nobody config get bogus; grep -q "Settings: api_url, accounts_url" "$WORK/err" && ok "an unknown setting lists the settings"
+expect_exit 2 as nobody config get bogus; grep -q "Settings: extend-backend-url, accounts-backend-url" "$WORK/err" && ok "an unknown setting lists the settings"
 as nobody version | grep -q "Status: current" && ok "version reads the compatibility matrix: current"
 expect_exit 2 as nobody --team acme device ls; grep -q -- "--team" "$WORK/err" && ok "a removed flag (--team) exits 2 and says what replaced it"
 expect_exit 2 as nobody team ls; ok "a removed command (team) exits 2"

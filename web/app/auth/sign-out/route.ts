@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   const session = readSession(request);
   if (session) {
     let response: Response;
-    try { response = await fetch(`${env.appApiUrl}/api/v2/auth/logout`, {method:"POST",headers:{"Authorization":`Bearer ${session.at}`,"Content-Type":"application/json"},body:JSON.stringify({type:"logout",data:{refresh_token:session.rt}}),signal:AbortSignal.timeout(15000)}); }
+    try { response = await fetch(`${env.extendBackendUrl}/api/v2/auth/logout`, {method:"POST",headers:{"Authorization":`Bearer ${session.at}`,"Content-Type":"application/json"},body:JSON.stringify({type:"logout",data:{refresh_token:session.rt}}),signal:AbortSignal.timeout(15000)}); }
     catch { return json(503,errorBody("sign_out_failed","Extend could not be reached, so device sessions have not ended.","Try signing out again.")); }
     if (!response.ok && response.status !== 401) return json(503,errorBody("sign_out_failed","Extend could not end the active device sessions.","Try signing out again."));
     try { await revokeSession(session, clientHeaders(request)); }

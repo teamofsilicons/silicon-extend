@@ -144,7 +144,7 @@ impl LocalAccounts {
     /// The key set Extend verifies the stand-in's tokens with.
     pub fn jwks_value(&self) -> Jwks {
         let x = URL_SAFE_NO_PAD.encode(self.signing.verifying_key().as_bytes());
-        Jwks::new(vec![Jwk::ed25519(LOCAL_KID, x)])
+        Jwks::new(self.issuer.clone(), vec![Jwk::ed25519(LOCAL_KID, x)])
     }
 
     /// Creates the account (`c:…` or `si:…`) if it is new, and returns it. A Silicon gets

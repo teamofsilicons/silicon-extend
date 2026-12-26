@@ -86,7 +86,7 @@ impl From<silicon_extend_client::Error> for CliError {
                 ErrorCode::ServiceUnavailable,
                 format!("Could not reach Silicon Extend at {url}: {source}"),
             )
-            .hint("Check your network, or the api_url setting (`extend config get api_url`, or EXTEND_API_URL)."),
+            .hint("Check your network, or the address (`extend config get extend-backend-url`, or SILICON_EXTEND_BACKEND_URL)."),
             silicon_extend_client::Error::Decode { status, detail } => {
                 let mut e = Self::new(
                     ErrorCode::Internal,
@@ -98,7 +98,7 @@ impl From<silicon_extend_client::Error> for CliError {
             }
             silicon_extend_client::Error::Invalid(m) => Self::usage(
                 m,
-                "Check the value named above; `extend config ls` shows the settings and EXTEND_API_URL overrides api_url.",
+                "Check the value named above; `extend config ls` shows the settings, and SILICON_EXTEND_BACKEND_URL overrides extend-backend-url.",
             ),
         }
     }

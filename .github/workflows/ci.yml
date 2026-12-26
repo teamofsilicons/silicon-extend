@@ -2,15 +2,18 @@ name: CI
 on:
   push:
     branches: [main]
+  # A draft doesn't run the full suite; marking it ready does.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
   rust:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17.9-bookworm
+        image: postgres:18-alpine
         env: {POSTGRES_USER: extend, POSTGRES_PASSWORD: extend, POSTGRES_DB: extend}
         ports: ['5440:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-retries 20
@@ -46,10 +49,12 @@ jobs:
         run: |
           cargo build --locked -p silicon-extend-cli -p extend-service --bins --example fake_device
           set -a; . e2e/dev.env; set +a
+          ./target/debug/extend-service migrate
           ./target/debug/extend-service &
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:8480/ready >/dev/null && break; sleep 1; done
           bash e2e/cli-e2e.sh
   web:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     defaults: {run: {working-directory: web}}
     steps:
@@ -69,6 +74,7 @@ jobs:
       # Real Accounts + native-device browser E2E is the migration/release gate; see web/README.md.
   # The device engine (vendor/extend-engine) and the desktop packaging that stamps and wraps it.
   fork:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -90,6 +96,7 @@ jobs:
       - name: Desktop runtime entry, runtime stamp and packaging checks
         run: node --test apps/desktop/*.test.mjs
   android:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     defaults: {run: {working-directory: apps/android}}
     steps:
@@ -99,6 +106,7 @@ jobs:
       # JVM tests only (the app's 226 and libadb's 10); the instrumented tests need an emulator.
       - run: ./gradlew --no-daemon :app:testDebugUnitTest :libadb:testDebugUnitTest
   contracts:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

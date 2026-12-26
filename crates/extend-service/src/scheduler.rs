@@ -1,17 +1,19 @@
-//! Background work: idle sessions, offline devices, pair expiry, pairing-code rotation, file
-//! self-destruct, Ting retries for requests and wake requests, wake request expiry, and stale
-//! enrollments.
+//! Timed work: idle sessions, offline devices, pair expiry, file self-destruct, Ting retries for
+//! requests and wake requests, wake request expiry, and tidying up. One of the running copies does
+//! it. (A pairing code is renewed by the copy its app is connected to, `routes/enroll.rs`.)
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use extend_protocol::SESSION_OFFLINE_GRACE_S;
-use extend_protocol::frames::EnrollmentFrame;
 use extend_protocol::model::EndReason;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 use crate::db::World;
 use crate::domain;
+use crate::hub::{Event, Phase};
+use crate::lease::Lease;
 use crate::state::{AppState, Shared};
 
 /// How many counted attempts Extend makes to hand a request to Ting before marking it failed.
@@ -19,98 +21,156 @@ pub const REQUEST_ATTEMPTS: i32 = 6;
 /// How long a request may wait for Ting before it is marked failed, whatever its attempts.
 pub const REQUEST_GIVE_UP: time::Duration = time::Duration::hours(24);
 
-pub fn spawn(state: Shared) {
+/// Runs the timed work on one of the running copies: the one that holds the lease. It sleeps until
+/// the next thing is due. The task ends when the copy is told to stop, and hands the work over at
+/// once; when a copy dies, another one takes over after the lease ran out.
+pub fn spawn(state: Shared) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(2));
-        let mut n: u64 = 0;
-        let mut deletions = Backoff::default();
-        let world = World::production();
+        let mut phases = state.hub.phases();
+        let mut events = state.hub.events();
         loop {
-            tick.tick().await;
-            n += 1;
-            if let Err(e) = rotate_codes(&state).await {
-                tracing::warn!(error = %e, "rotating pairing codes failed");
+            if *phases.borrow_and_update() != Phase::Running {
+                return;
             }
-            if let Err(e) = sessions(&state, &world).await {
+            let wait = match Lease::try_take(&state.pool, state.hub.copy_id, "timed-work").await {
+                Ok(Ok(lease)) => {
+                    lead(&state, &lease, &mut phases, &mut events).await;
+                    lease.release().await;
+                    if *phases.borrow() != Phase::Running {
+                        state.hub.look_for_work().await;
+                        return;
+                    }
+                    Duration::from_secs(1)
+                }
+                Ok(Err(left)) => left.clamp(Duration::from_secs(1), Duration::from_secs(30)),
+                Err(sqlx_closed) if state.pool.is_closed() => {
+                    tracing::debug!(error = %sqlx_closed, "timed work ends with the database pool");
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "taking the timed work failed");
+                    Duration::from_secs(5)
+                }
+            };
+            sleep_or_woken(wait, &mut phases, &mut events).await;
+        }
+    })
+}
+
+/// Sleeps for `wait`, unless this copy is told to stop or another one says there is work.
+async fn sleep_or_woken(wait: Duration, phases: &mut watch::Receiver<Phase>, events: &mut broadcast::Receiver<Event>) {
+    let woken = async {
+        loop {
+            match events.recv().await {
+                Ok(Event::Work) | Err(broadcast::error::RecvError::Closed) => return,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            }
+        }
+    };
+    tokio::select! {
+        () = tokio::time::sleep(wait) => {}
+        () = woken => {}
+        _ = phases.changed() => {}
+    }
+}
+
+async fn lead(
+    state: &AppState,
+    lease: &Lease,
+    phases: &mut watch::Receiver<Phase>,
+    events: &mut broadcast::Receiver<Event>,
+) {
+    let world = World::production();
+    let mut deletions = Backoff::default();
+    let mut slow_at: Option<Instant> = None;
+    while lease.held() && *phases.borrow_and_update() == Phase::Running {
+        let next = match sessions(state, &world).await {
+            Ok(next) => next,
+            Err(e) => {
                 tracing::warn!(error = %e, "session upkeep failed");
+                Duration::from_secs(2)
             }
-            if n.is_multiple_of(15)
-                && let Err(e) = slow(&state, &world, &mut deletions).await
-            {
+        };
+        if slow_at.is_none_or(|t| t.elapsed() + Duration::from_secs(1) >= state.cfg.tuning.look_every) {
+            slow_at = Some(Instant::now());
+            if let Err(e) = slow(state, &world, &mut deletions).await {
                 tracing::warn!(error = %e, "device upkeep failed");
             }
-            if n.is_multiple_of(30) {
-                let _ = sqlx::query(
-                    "DELETE FROM extend_global.enrollments
-                     WHERE (paired_device_id IS NULL AND last_seen_at < now() - interval '1 hour')
-                        OR (paired_device_id IS NOT NULL AND last_seen_at < now() - interval '10 minutes')",
-                )
-                .execute(&state.pool)
-                .await;
+            if let Err(e) = tidy(state).await {
+                tracing::warn!(error = %e, "tidying up failed");
             }
         }
-    });
+        sleep_or_woken(next, phases, events).await;
+    }
 }
 
-/// Pushes a fresh code to every enrollment whose code expired while it's still waiting.
-async fn rotate_codes(state: &AppState) -> crate::error::AppResult<()> {
-    let due: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT enrollment_id FROM extend_global.enrollments WHERE code_expires_at <= now() AND paired_device_id IS NULL
-           AND last_seen_at > now() - interval '15 minutes'",
+/// Ends the sessions that are due, and says how long until the next one is.
+async fn sessions(state: &AppState, world: &World) -> crate::error::AppResult<Duration> {
+    let actor = domain::system_member();
+    // The devices of a copy that is gone were last heard of when it was.
+    sqlx::query(
+        "WITH gone AS (
+             DELETE FROM extend_global.connections c USING extend_global.copies p
+              WHERE p.copy_id = c.copy_id AND p.beat_at <= now() - make_interval(secs => $1)
+             RETURNING c.device_id, c.attached, p.beat_at)
+         UPDATE extend.devices d SET last_seen_at = GREATEST(d.last_seen_at, gone.beat_at)
+           FROM gone WHERE d.device_id = gone.device_id OR (d.device_id = ANY(gone.attached) AND d.host_device_id = gone.device_id)",
     )
+    .bind(f64::from(crate::hub::COPY_GONE_S))
+    .execute(&state.pool)
+    .await?;
+    // One look at every running session: what ends it, and when.
+    let running: Vec<(String, String, bool, Option<f64>)> = sqlx::query_as(sql!(
+        "SELECT session_id, device_id, COALESCE(idle_ends_at <= now(), false), EXTRACT(EPOCH FROM idle_ends_at - now())::float8
+           FROM {} WHERE state <> 'ended'",
+        world.t("sessions")
+    ))
     .fetch_all(&state.pool)
     .await?;
-    for (id,) in due {
-        if !state.hub.enrollment_connected(id).await {
+    let mut next = state.cfg.tuning.look_every;
+    for (sid, device_id, idle, idle_in) in running {
+        // Idle (and takeovers that ran out). A command in flight pushes idle_ends_at past its
+        // deadline, so a long command never counts as idle.
+        if idle {
+            domain::end_session(state, world, &sid, EndReason::IdleTimeout, &actor).await?;
             continue;
         }
-        if let Some((code, expires, true)) = crate::routes::enroll::rotate_if_due(state, id).await? {
-            state
-                .hub
-                .send_enrollment(
-                    id,
-                    EnrollmentFrame::Code {
-                        pairing_code: code,
-                        code_expires_at: expires,
-                    },
-                )
-                .await;
+        if let Some(s) = idle_in {
+            next = next.min(Duration::from_secs_f64(s.max(0.0)) + Duration::from_millis(50));
         }
-    }
-    Ok(())
-}
-
-async fn sessions(state: &AppState, world: &World) -> crate::error::AppResult<()> {
-    let actor = domain::system_member();
-    // Idle (and takeovers that ran out). A command in flight pushes idle_ends_at past its deadline,
-    // so a long command never counts as idle.
-    let idle: Vec<(String,)> = sqlx::query_as(sql!(
-        "SELECT session_id FROM {} WHERE state <> 'ended' AND idle_ends_at <= now()",
-        world.t("sessions")
-    ))
-    .fetch_all(&state.pool)
-    .await?;
-    for (sid,) in idle {
-        domain::end_session(state, world, &sid, EndReason::IdleTimeout, &actor).await?;
-    }
-    // Devices that stayed offline during a session.
-    let running: Vec<(String, String)> = sqlx::query_as(sql!(
-        "SELECT session_id, device_id FROM {} WHERE state <> 'ended'",
-        world.t("sessions")
-    ))
-    .fetch_all(&state.pool)
-    .await?;
-    for (sid, device_id) in running {
+        // Devices that stayed offline during a session.
         let Some(d) = domain::load_device(state, world, &device_id).await? else {
             continue;
         };
-        if domain::is_online(state, world, &d).await {
+        if domain::is_online(state, world, &d) {
             continue;
         }
         let seen = d.last_seen_at.unwrap_or(d.paired_at);
-        if (domain::now() - seen).whole_seconds() > SESSION_OFFLINE_GRACE_S {
+        let left = SESSION_OFFLINE_GRACE_S - (domain::now() - seen).whole_seconds();
+        if left < 0 {
             domain::end_session(state, world, &sid, EndReason::DeviceOffline, &actor).await?;
+        } else {
+            next = next.min(Duration::from_secs(left.unsigned_abs() + 1));
         }
+    }
+    Ok(next.max(Duration::from_millis(200)))
+}
+
+/// Rows nobody needs any more: pairing screens that went away, and what stopped copies left.
+async fn tidy(state: &AppState) -> crate::error::AppResult<()> {
+    for sql in [
+        "DELETE FROM extend_global.enrollments
+          WHERE (paired_device_id IS NULL AND last_seen_at < now() - interval '1 hour')
+             OR (paired_device_id IS NOT NULL AND last_seen_at < now() - interval '10 minutes')",
+        "DELETE FROM extend_global.relay WHERE expires_at < now()",
+        "DELETE FROM extend_global.waits WHERE expires_at < now()",
+        "DELETE FROM extend_global.limits WHERE forget_at < now()",
+        "DELETE FROM extend_global.connections WHERE left_at < now() - interval '1 minute'",
+        "DELETE FROM extend_global.turns t USING extend_global.copies p
+          WHERE p.copy_id = t.copy_id AND p.beat_at < now() - interval '10 minutes'",
+        "DELETE FROM extend_global.copies WHERE beat_at < now() - interval '1 hour'",
+    ] {
+        sqlx::query(sql).execute(&state.pool).await?;
     }
     Ok(())
 }
@@ -131,15 +191,32 @@ async fn slow(state: &AppState, world: &World, deletions: &mut Backoff) -> crate
     self_destruct(state, world, deletions).await?;
     retry_requests(state, world).await?;
     wake_upkeep(state, world).await?;
-    // Uploads nobody claimed.
-    let stale: Vec<(Uuid,)> = sqlx::query_as(sql!(
-        "DELETE FROM {} WHERE expires_at < now() - interval '10 minutes' RETURNING upload_id",
+    crate::routes::ops::mail_again(state, world).await?;
+    // Uploads nobody claimed. The file goes first: a row without its file is only untidy, a file
+    // without its row is never deleted.
+    sqlx::query(sql!(
+        "DELETE FROM {} WHERE expires_at < now() - interval '10 minutes'",
+        world.t("uploads")
+    ))
+    .execute(&state.pool)
+    .await?;
+    let stale: Vec<(Uuid, String)> = sqlx::query_as(sql!(
+        "SELECT o.upload_id, o.object FROM extend_global.upload_objects o
+          WHERE o.created_at < now() - interval '10 minutes'
+            AND NOT EXISTS (SELECT 1 FROM {} u WHERE u.upload_id = o.upload_id) LIMIT 200",
         world.t("uploads")
     ))
     .fetch_all(&state.pool)
     .await?;
-    for (u,) in stale {
-        let _ = tokio::fs::remove_file(state.cfg.data_dir.join("uploads").join(u.to_string())).await;
+    for (id, object) in stale {
+        // Storage that refuses is tried again at the next look; the row stays until the file is gone.
+        if !state.uploads.remove(&object).await {
+            break;
+        }
+        sqlx::query("DELETE FROM extend_global.upload_objects WHERE upload_id = $1")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
     }
     Ok(())
 }
@@ -373,12 +450,12 @@ pub async fn wake_upkeep(state: &AppState, world: &World) -> crate::error::AppRe
     .fetch_all(&state.pool)
     .await?;
     for w in deferred {
-        if crate::routes::wake::carbon_tings_last_hour(state, world, &w.to_id).await?
+        if crate::routes::wake::carbon_tings_last_hour(&state.pool, world, &w.to_id).await?
             >= extend_protocol::WAKE_TINGS_PER_CARBON_PER_HOUR
         {
             continue;
         }
-        if let Some(cover) = crate::routes::wake::covering(state, world, &w.device_id, Some(w.wake_id)).await? {
+        if let Some(cover) = crate::routes::wake::covering(&state.pool, world, &w.device_id, Some(w.wake_id)).await? {
             sqlx::query(sql!(
                 "UPDATE {} SET ting_delivery = NULL, ting_covered_by = $2 WHERE wake_id = $1",
                 world.t("wake_requests")

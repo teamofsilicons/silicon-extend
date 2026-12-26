@@ -18,7 +18,7 @@
          the device sleeps (core/Wakefulness.kt). Partial: it never turns the screen on. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- "apps (all)" lists every installed app, as the device engine does. The app is distributed
-         from extend.teamofsilicons.com, not a store with a package-visibility policy. -->
+         from Extend's website, not a store with a package-visibility policy. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />

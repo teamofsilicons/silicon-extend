@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix="extend-text-e2e-", dir=fixture_root) as
     peer = None
     peer_app = None
     remote_session = None
-    remote_env = {**os.environ, "EXTEND_API_URL": args.service_url, "ACCOUNTS_URL": args.service_url + "/dev/accounts",
+    remote_env = {**os.environ, "SILICON_EXTEND_BACKEND_URL": args.service_url, "SILICON_ACCOUNTS_BACKEND_URL": args.service_url + "/dev/accounts",
                   "SILICON_HOME": str(work / "cli-home")}
 
     def remote_cli(*command, stdin=None):

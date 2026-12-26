@@ -61,7 +61,7 @@ class SessionRetention(private val graceMs: Long = GRACE_MS) {
         const val OFFLINE_AFTER_S = 45L
         /** Seconds Extend keeps a session after it last had contact with its offline device. */
         const val SESSION_OFFLINE_GRACE_S = 120L
-        /** Extend checks offline sessions every 2 s and compares whole seconds (`> 120`). */
+        /** Extend ends an offline session a moment after its grace: it wakes up to 2 s later and compares whole seconds (`> 120`). */
         const val SCHEDULER_S = 3L
 
         /**

@@ -8,6 +8,7 @@ import "@/styles/tokens.css";
 import "@/styles/base.css";
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { appConfig } from "@/lib/app.config";
 import { publicOrigin } from "@/lib/server/site";
@@ -15,6 +16,8 @@ import { publicOrigin } from "@/lib/server/site";
 const allo = localFont({ src: "../assets/fonts/allo/allo-latin-v1.woff2", weight: "400 600", display: "swap", variable: "--font-allo" });
 
 export async function generateMetadata(): Promise<Metadata> {
+  // Every page is rendered per request, so no address is baked into the build.
+  await connection();
   const origin = publicOrigin();
   return {
     metadataBase: new URL(origin),

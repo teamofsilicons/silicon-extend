@@ -29,7 +29,7 @@ use extend_service::accounts::Principal;
 use extend_service::config::{Config, Tuning};
 use extend_service::db::World;
 use extend_service::error::{AppError, AppResult};
-use extend_service::files::{DynFiles, FileStore, LocalFiles, NewFile, Stored};
+use extend_service::files::{DynFiles, FileStore, LocalFiles, NewFile, Opened, Stored};
 use extend_service::scheduler::{self, Backoff};
 use extend_service::state::Shared;
 use futures::{SinkExt as _, StreamExt as _};
@@ -48,7 +48,7 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Builds the service's state; `files` may swap in another file store.
 async fn build(cfg: Config, files: Option<DynFiles>) -> Shared {
-    let state = extend_service::build(cfg).await.unwrap();
+    let state = extend_service::migrate_and_build(cfg).await.unwrap();
     let state = match files {
         None => state,
         Some(files) => {
@@ -1114,13 +1114,13 @@ impl FileStore for GatedFiles {
         }
         self.local.destroy(creator, file_id).await
     }
-    async fn read_bounded(&self, member: &Principal, file_id: Uuid, max_bytes: usize) -> AppResult<(Vec<u8>, String)> {
+    async fn open(&self, member: &Principal, file_id: Uuid) -> AppResult<Opened> {
         let gate = self.read_gate.lock().unwrap().clone();
         if let Some((entered, resume)) = gate {
             entered.notify_one();
             resume.notified().await;
         }
-        self.local.read_bounded(member, file_id, max_bytes).await
+        self.local.open(member, file_id).await
     }
     async fn read_local(&self, file_id: Uuid) -> Option<(Vec<u8>, String)> {
         self.local.read_local(file_id).await

@@ -11,6 +11,7 @@ mod macros;
 
 pub mod account;
 pub mod capability;
+pub mod endpoints;
 pub mod envelope;
 pub mod error;
 pub mod frames;

@@ -77,7 +77,9 @@ impl Svc {
         let url = database().await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let state = extend_service::build(config(url, addr, device_app_min)).await.unwrap();
+        let state = extend_service::migrate_and_build(config(url, addr, device_app_min))
+            .await
+            .unwrap();
         common::seed_accounts(&state);
         let pool = state.pool.clone();
         let versions = Registry::start_with_clock(pool.clone(), policy, clock).await.unwrap();

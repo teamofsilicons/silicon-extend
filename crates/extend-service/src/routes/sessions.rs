@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
 use extend_protocol::capability::{self, Origin, RESERVED_FLAGS};
-use extend_protocol::frames::{CommandFrame, CommandOutcome, ServiceFrame};
+use extend_protocol::frames::{CommandFrame, ServiceFrame};
 use extend_protocol::model::{
     CommandError, CommandRequest, CommandResult, EndReason, FileInfo, FileKind, SessionCreate, Takeover, TakeoverCreate,
 };
@@ -18,15 +18,17 @@ use extend_protocol::{
 use rand::Rng as _;
 use serde::Deserialize;
 use time::OffsetDateTime;
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use super::{Body, decode_cursor, encode_cursor, hash_json, idempotent, limit, no_content, ok};
 use crate::db::World;
 use crate::domain::{self, Access, SESSION_COLUMNS, SessionRow};
 use crate::error::{AppError, AppResult};
-use crate::files::{NewFile, Recipient};
-use crate::hub::SendError;
+use crate::files::{Content, NewFile, Recipient};
+use crate::hub::{Event, SendError};
 use crate::state::{AppState, Auth, Shared};
+use crate::uploads::Received;
 
 /// The `device_in_use` refusal a Silicon gets. The holder is named, as in 1.0, only when it is the
 /// caller itself, or runs through the same pair (the same Carbon gave both access) and is in the
@@ -190,7 +192,7 @@ pub async fn start(
         &hash,
         || async move {
             // Replay an already-created session before checking state changed by that creation.
-            let online = domain::is_online(&st, &world, &d).await;
+            let online = domain::is_online(&st, &world, &d);
             if !online {
                 let seen = d
                     .last_seen_at
@@ -225,12 +227,13 @@ pub async fn start(
             if d.in_use_session.is_some() {
                 return Err(in_use_error(&st, &d, p.uuid()).await);
             }
+            let ctx = crate::organizations::context_for(&st, &p, &d).await?;
             let mut tx = st.pool.begin().await?;
             // The lock order: the whole lock group's instances first, so a revoke (which takes the
             // instance first too) either sees this session or this start sees no grant.
             let group = domain::lock_group(&mut *tx, &world, d.instance_id).await?;
             domain::lock_instances(&mut tx, &world, &group.members).await?;
-            if !crate::organizations::usable_locked(&st, &p, &device_id, &mut tx).await? {
+            if !crate::organizations::usable_locked(ctx.as_ref(), &p, &device_id, &mut tx).await? {
                 return Err(AppError::new(
                     ErrorCode::NoAccess,
                     format!("{} has no access to {} ({device_id}).", p.public_id(), d.name),
@@ -313,10 +316,6 @@ pub async fn start(
             .fetch_optional(&mut *tx)
             .await?;
             tx.commit().await?;
-            st.session_principals
-                .write()
-                .await
-                .insert((world.schema.clone(), sid.clone()), p.clone());
             // Ting delivers other Silicons' requests for this device to the Silicon now using it once
             // it is enrolled (in the background; requests stay pending meanwhile).
             crate::delivery::register_silicon(&st, &world, &p);
@@ -877,7 +876,7 @@ pub async fn command(
 ) -> AppResult<Response> {
     let (s, d) = authorized_session(&state, &auth, &session_id).await?;
     let spec = check_args(&req)?;
-    let online = domain::is_online(&state, &auth.world, &d).await;
+    let online = domain::is_online(&state, &auth.world, &d);
     if !online {
         return Err(
             AppError::new(ErrorCode::DeviceOffline, format!("{} is offline right now.", d.name)).hint(offline_hint(&d)),
@@ -944,11 +943,9 @@ pub async fn command(
     }
     let _ = spec.origin == Origin::Extend;
 
-    let lock = state
-        .hub
-        .session_lock((auth.world.schema.clone(), session_id.clone()))
-        .await;
-    let _guard = lock.lock().await;
+    // One command at a time per session, whichever copies they arrive at.
+    let _turn = state.hub.turn(&session_id).await?;
+    let mut events = state.hub.events();
     // The session may have ended or been paused while this command waited for the one before it.
     let now = domain::load_session(&state, &auth.world, &session_id)
         .await?
@@ -981,27 +978,23 @@ pub async fn command(
             .unwrap_or_else(|| now.clone());
         refuse_unless_active(&state, &current, &d).await?;
     }
-    state
-        .session_principals
-        .write()
-        .await
-        .insert((auth.world.schema.clone(), session_id.clone()), auth.p.clone());
-
     let command_id = Uuid::now_v7();
     let upload_ids: Vec<Uuid> = (0..4).map(|_| Uuid::now_v7()).collect();
     let expires = OffsetDateTime::now_utc() + time::Duration::milliseconds(timeout_ms as i64 + 60_000);
-    for u in &upload_ids {
-        sqlx::query(sql!(
-            "INSERT INTO {} (upload_id, device_id, command_id, expires_at) VALUES ($1, $2, $3, $4)",
-            auth.world.t("uploads")
-        ))
-        .bind(u)
-        .bind(d.host_device_id.as_ref().unwrap_or(&d.device_id))
-        .bind(command_id)
-        .bind(expires)
-        .execute(&state.pool)
-        .await?;
-    }
+    let route = d.route(&auth.world);
+    sqlx::query(sql!(
+        "WITH w AS (INSERT INTO extend_global.waits (command_id, copy_id, world, device_id, expires_at) VALUES ($3, $5, $6, $2, $4))
+         INSERT INTO {} (upload_id, device_id, command_id, expires_at) SELECT u, $2, $3, $4 FROM unnest($1::uuid[]) u",
+        auth.world.t("uploads")
+    ))
+    .bind(&upload_ids)
+    .bind(&route.1)
+    .bind(command_id)
+    .bind(expires)
+    .bind(state.hub.copy_id)
+    .bind(&route.0)
+    .execute(&state.pool)
+    .await?;
     // A command in flight holds the idle timer (TECHNICAL.md section 5): until its deadline, plus
     // the idle window. The answer resets the window to 300 s from then.
     let held = OffsetDateTime::now_utc()
@@ -1015,7 +1008,6 @@ pub async fn command(
     .bind(held)
     .execute(&state.pool)
     .await?;
-    let route = d.route(&auth.world);
     let started = OffsetDateTime::now_utc();
     let frame = ServiceFrame::Command(CommandFrame {
         id: command_id,
@@ -1037,7 +1029,7 @@ pub async fn command(
         tokio::select! {
             biased;
             outcome = &mut answer => Ok(outcome),
-            ended = ended_while_running(&state, &auth.world, &session_id) => Err(ended),
+            ended = ended_while_running(&state, &auth.world, &session_id, &mut events) => Err(ended),
         }
     };
     let duration_ms = (OffsetDateTime::now_utc() - started).whole_milliseconds() as i64;
@@ -1102,7 +1094,7 @@ pub async fn command(
             // Tell the device to drop the command (apps also cancel on session_ended), and stop
             // waiting for an answer nobody will read.
             let _ = state.hub.send(&route, ServiceFrame::Cancel { id: command_id }).await;
-            state.hub.resolve(&route, abandoned(command_id)).await;
+            state.hub.abandon(command_id);
             log_command("unknown", vec![], Some("session_ended".into()), vec![]).await;
             return Err(ended_mid_command(
                 &session_id,
@@ -1166,18 +1158,28 @@ pub async fn command(
             ));
             continue;
         }
-        let path = state.cfg.data_dir.join("uploads").join(f.upload_id.to_string());
-        let Ok(bytes) = tokio::fs::read(&path).await else {
-            tracing::warn!(upload_id = %f.upload_id, name = f.name, "device listed a file it never uploaded");
-            warnings.push(format!(
-                "{} was not stored: {} made it but never uploaded it (the upload failed or was cut off). \
-                 Run the command again; if it keeps happening, report it with `extend report`.",
-                f.name, d.name
-            ));
-            continue;
+        let (received, content) = match uploaded(&state, f.upload_id).await {
+            Ok(Some(kept)) => kept,
+            Ok(None) => {
+                tracing::warn!(upload_id = %f.upload_id, name = f.name, "device listed a file it never uploaded");
+                warnings.push(format!(
+                    "{} was not stored: {} made it but never uploaded it (the upload failed or was cut off). \
+                     Run the command again; if it keeps happening, report it with `extend report`.",
+                    f.name, d.name
+                ));
+                continue;
+            }
+            Err(e) => {
+                tracing::error!(upload_id = %f.upload_id, name = f.name, error = %e.0.message, "a file that arrived can't be read");
+                warnings.push(format!(
+                    "{} was not stored: {} sent it, but Extend can't read it back at the moment. That is a fault at Extend. \
+                     Run the command again in a minute; if it keeps happening, report it with `extend report`.",
+                    f.name, d.name
+                ));
+                continue;
+            }
         };
-        let _ = tokio::fs::remove_file(&path).await;
-        let size = bytes.len() as i64;
+        let size = received.size as i64;
         let stored = state
             .files
             .store(
@@ -1186,7 +1188,7 @@ pub async fn command(
                     operation_id: f.upload_id,
                     name: &f.name,
                     content_type: &f.content_type,
-                    bytes,
+                    bytes: content,
                     owner_carbon: d.organization_id().is_none().then_some(Recipient {
                         uuid: &d.owner_id,
                         id: &owner_id,
@@ -1194,6 +1196,8 @@ pub async fn command(
                 },
             )
             .await;
+        // Stored or refused: a second try uploads again under a new id.
+        forget_upload(&state, f.upload_id, received.object);
         let stored = match stored {
             Ok(s) => s,
             Err(e) => {
@@ -1302,35 +1306,87 @@ pub async fn command(
     ))
 }
 
-/// Resolves once the session has ended (checked in memory every 200 ms, and in the database every
-/// 2 s). `None` when the session row is gone (its test environment was cleaned or removed).
-async fn ended_while_running(state: &AppState, world: &World, session_id: &str) -> Option<SessionRow> {
-    let key = (world.schema.clone(), session_id.to_owned());
-    let mut ticks = 0u32;
-    loop {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        ticks += 1;
-        // `end_session` forgets the session's principal right after it commits the end.
-        let forgotten = !state.session_principals.read().await.contains_key(&key);
-        if forgotten || ticks.is_multiple_of(10) {
-            match domain::load_session(state, world, session_id).await {
-                Ok(Some(s)) if s.state == "ended" => return Some(s),
-                Ok(None) => return None,
-                _ => {}
+/// A file the device sent, on whichever copy it arrived: where it is kept, and its bytes. `None`:
+/// it never arrived. An error: it did, or may have, but can't be read now.
+async fn uploaded(state: &AppState, upload_id: Uuid) -> AppResult<Option<(Received, Content)>> {
+    let row: Option<(String, String, i64)> =
+        sqlx::query_as("SELECT object, sha256, size_bytes FROM extend_global.upload_objects WHERE upload_id = $1")
+            .bind(upload_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((object, sha256, size)) = row else {
+        return Ok(None);
+    };
+    let received = Received {
+        object,
+        sha256,
+        size: size.unsigned_abs(),
+    };
+    let mut tries = 0;
+    let stream = loop {
+        tries += 1;
+        match state.uploads.open(&received.object).await {
+            Ok(Some(stream)) => break stream,
+            Ok(None) => {
+                return Err(AppError::internal(anyhow::anyhow!(
+                    "a file that arrived is not where it was kept"
+                )));
             }
+            Err(e) if tries == 4 => return Err(e),
+            Err(_) => tokio::time::sleep(Duration::from_secs(tries)).await,
         }
-    }
+    };
+    let content = Content::Stream {
+        stream,
+        size: received.size,
+        sha256: received.sha256.clone(),
+    };
+    Ok(Some((received, content)))
 }
 
-/// Clears the hub's wait for a command whose session ended (the waiter is already gone).
-fn abandoned(id: Uuid) -> CommandOutcome {
-    CommandOutcome {
-        id,
-        ok: false,
-        output: serde_json::Value::Null,
-        text: None,
-        error: None,
-        files: vec![],
+fn forget_upload(state: &Shared, upload_id: Uuid, object: String) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        // If it can't be deleted now, its row stays and the timed work deletes both.
+        if !state.uploads.remove(&object).await {
+            return;
+        }
+        let _ = sqlx::query("DELETE FROM extend_global.upload_objects WHERE upload_id = $1")
+            .bind(upload_id)
+            .execute(&state.pool)
+            .await;
+    });
+}
+
+/// How long a running command goes without looking at its session when nothing is announced.
+const SESSION_LOOK_EVERY: Duration = Duration::from_secs(5);
+
+/// Resolves once the session has ended: every copy announces the ends it makes, and the database
+/// is read every [`SESSION_LOOK_EVERY`] in case an announcement got lost. `None` when the session
+/// row is gone (its test environment was cleaned or removed).
+async fn ended_while_running(
+    state: &AppState,
+    world: &World,
+    session_id: &str,
+    events: &mut broadcast::Receiver<Event>,
+) -> Option<SessionRow> {
+    loop {
+        let announced = async {
+            loop {
+                match events.recv().await {
+                    Ok(Event::SessionEnded(s)) if s == session_id => return,
+                    Ok(Event::Look) | Err(broadcast::error::RecvError::Lagged(_)) => return,
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+                }
+            }
+        };
+        let _ = tokio::time::timeout(SESSION_LOOK_EVERY, announced).await;
+        match domain::load_session(state, world, session_id).await {
+            Ok(Some(s)) if s.state == "ended" => return Some(s),
+            Ok(None) => return None,
+            _ => {}
+        }
     }
 }
 

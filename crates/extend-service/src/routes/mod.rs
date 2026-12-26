@@ -18,7 +18,7 @@ pub mod enroll;
 mod files;
 mod idempotency;
 pub use idempotency::idempotent;
-mod ops;
+pub mod ops;
 mod people;
 pub mod sessions;
 mod silicons;
@@ -28,7 +28,7 @@ mod webhook;
 
 use std::sync::Arc;
 
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -46,6 +46,8 @@ use crate::versions::Registry;
 
 /// The exact hint every retired `/api/v1` account route gives.
 pub const UPDATE_HINT: &str = "silicon-apps update extend";
+
+const MAX_BODY_BYTES: usize = 16 << 20;
 
 /// Every route, behind the version layer. Each API major is mounted under its own `/api/v{n}`
 /// prefix (see crate::versions).
@@ -151,6 +153,10 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .route("/dev/accounts/v1/oauth/token", post(dev::oauth_token))
         .route("/dev/accounts/v1/oauth/revoke", post(dev::oauth_revoke))
         .route("/dev/accounts/.well-known/jwks.json", get(dev::jwks))
+        .route(
+            "/dev/accounts/.well-known/openid-configuration",
+            get(dev::openid_configuration),
+        )
         .route("/dev/ting", get(dev::tings))
         .route("/dev/ting/missing", post(dev::ting_missing))
         .fallback(any(fallback))
@@ -159,11 +165,12 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
             versions.clone(),
             crate::versions::layer,
         ))
-        .layer(axum::extract::DefaultBodyLimit::max(
-            extend_protocol::MAX_ARTIFACT_BYTES as usize + 1024,
-        ));
+        // The largest body besides a device's file, which is counted as it passes through: a
+        // command with 8 MiB of attachments in base64.
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), keep_pairings));
 
-    let mut app = Router::new()
+    let app = Router::new()
         .route(
             "/openapi.json",
             get(|| async {
@@ -173,16 +180,12 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 )
             }),
         )
+        .route("/healthz", get(system::healthz))
+        .route("/readyz", get(system::readyz))
         .route("/live", get(system::live))
         .route("/ready", get(system::ready))
         .route("/api/version", get(system::negotiate))
         .merge(api);
-    if let Some(dir) = state.cfg.web_dir.clone() {
-        let index = dir.join("index.html");
-        app = app.fallback_service(
-            tower_http::services::ServeDir::new(dir).fallback(tower_http::services::ServeFile::new(index)),
-        );
-    }
     // Browsers reach the API through the website's server, which adds the access token; only the
     // origins in EXTEND_CORS_ORIGINS may call it from a page directly.
     let origins: Vec<HeaderValue> = state
@@ -215,6 +218,33 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 .max_age(std::time::Duration::from_secs(600)),
         )
         .with_state(state)
+}
+
+/// Installed apps forget their pairing for good after one 401, 403 or 404 to a device call. A copy
+/// that isn't ready (`/readyz`: stopping, or without its database) can't know, so it never gives one.
+async fn keep_pairings(State(state): State<Shared>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let device =
+        path == "/api/v1/device" || path.starts_with("/api/v1/device/") || path.starts_with("/api/v1/enrollments/");
+    let answer = next.run(req).await;
+    if !device || !matches!(answer.status().as_u16(), 401 | 403 | 404) {
+        return answer;
+    }
+    match system::not_ready(&state).await {
+        None => answer,
+        Some(why) => {
+            tracing::warn!(
+                why,
+                status = answer.status().as_u16(),
+                "a device was not told this: this copy isn't ready"
+            );
+            AppError::new(
+                ErrorCode::ServiceUnavailable,
+                "This copy of Extend can't answer right now. Try again in a moment; the device stays paired.",
+            )
+            .into_response()
+        }
+    }
 }
 
 /// Every `/api/v1` route that isn't the device wire: it belonged to the Silicon IAM sign-in, which

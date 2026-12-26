@@ -8,7 +8,7 @@ use anyhow::Result;
 use extend_protocol::model::InUseIndicator;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, write_private_file};
+use crate::config::{Config, is_earlier_address, write_private_file};
 
 pub(crate) const COMPUTER: &str = "computer";
 
@@ -36,6 +36,12 @@ impl Preferences {
         let saved = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
+            .map(|mut s| {
+                if is_earlier_address(&s.service_url, &config.service_url) {
+                    s.service_url = config.service_url.to_string();
+                }
+                s
+            })
             .filter(|s| s.service_url == config.service_url.as_str())
             .unwrap_or_else(|| Saved {
                 service_url: config.service_url.to_string(),

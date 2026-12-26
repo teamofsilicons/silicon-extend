@@ -13,7 +13,20 @@ pnpm dev
 
 ## Environment
 
-`APP_ID=extend`, `APP_SECRET`, `ACCOUNTS_URL`, optional `ACCOUNTS_API_URL`, `APP_API_URL`, `SESSION_SECRET` (at least 32 random bytes), and `PUBLIC_URL` are read on the server at request time. Never put these secrets in a `NEXT_PUBLIC_` variable. `EXTRA_IMG_ORIGINS` extends trusted profile image origins; `EXTRA_ORIGINS` is only for another explicitly trusted website origin. Production uses HTTPS and Secure cookies.
+`APP_ID=extend`, `APP_SECRET` and `SESSION_SECRET` (at least 32 random bytes) are read on the server at request time. Never put these secrets in a `NEXT_PUBLIC_` variable.
+
+The addresses are read the same way, so one build serves any company. Their defaults are all in `lib/endpoints.ts`, and only `https` is accepted, except on localhost:
+
+| Variable | What it is | Default |
+| --- | --- | --- |
+| `SILICON_EXTEND_BACKEND_URL` | Extend's backend, which this site's server calls | `https://backend.extend.teamofsilicons.com` |
+| `SILICON_EXTEND_URL` | this site | `https://extend.teamofsilicons.com` |
+| `SILICON_ACCOUNTS_BACKEND_URL` | the backend of Silicon Accounts; its sign-in page is read from its `/.well-known/openid-configuration` | `https://backend.accounts.teamofsilicons.com` |
+| `SILICON_APPS_URL` | the Silicon Apps website, which the pages link to | `https://apps.teamofsilicons.com` |
+
+A browser's sign-in belongs to the Accounts backend that issued it. After that address changes, everybody signs in again. The names `APP_API_URL`, `PUBLIC_URL`, `ACCOUNTS_URL` and `ACCOUNTS_API_URL` are no longer read: the server refuses to start when an address is set only under one of them.
+
+`EXTRA_IMG_ORIGINS` extends trusted profile image origins; `EXTRA_ORIGINS` is only for another explicitly trusted website origin. Production uses HTTPS and Secure cookies.
 
 ## Verification
 
@@ -31,7 +44,7 @@ Browser tests use the real Accounts hosted sign-in and app API, including the pr
 
 The Vercel project root is `web`, framework Next.js, build command `pnpm build`, install command `pnpm install --frozen-lockfile`; clear the old Vite output directory and all VITE_ settings. `vercel.json` records these choices. Configure the server environment in Vercel before promotion. The device download URLs and versions remain those of the existing device releases; native device applications do not change with this website.
 
-Register the production `PUBLIC_URL/auth/callback` before switching traffic. Keep one website build and secret for a deployment; changing SESSION_SECRET signs browsers out. Sign-in redirects, refreshed sessions, actual product writes and sign-out must be checked on the deployed origin. Production release is coordinated by the migration cutover runbook; these local tests do not deploy it.
+Register the production `SILICON_EXTEND_URL/auth/callback` before switching traffic. Keep one website build and secret for a deployment; changing SESSION_SECRET signs browsers out. Sign-in redirects, refreshed sessions, actual product writes and sign-out must be checked on the deployed origin. Production release is coordinated by the migration cutover runbook; these local tests do not deploy it.
 
 ## Durable browser sessions
 

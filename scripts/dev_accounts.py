@@ -12,7 +12,7 @@
     stores and reads files with, and verifies every proof Extend sends at Silicon Accounts with Briefcase's own app
     credentials (every call is logged, without tokens, to <dir>/briefcase-calls.jsonl);
   - extend-service on 127.0.0.1:<base+1>: Silicon Accounts sign-in (EXTEND_ACCOUNTS_MODE=sdk with Extend's app
-    secret), files in the Briefcase stand-in, notifications through Ting off (EXTEND_TING_URL unset, as at cutover);
+    secret), files in the Briefcase stand-in, notifications through Ting off (SILICON_TING_BACKEND_URL unset, as at cutover);
 and points Extend's app webhook at Silicon Accounts to http://127.0.0.1:<base+1>/webhooks/accounts with Extend's own
 app credentials (PUT /v1/apps/extend/webhook, every update). What was there before is kept in
 <dir>/webhook-previous.json and put back by `down` (a webhook that had no URL is deleted again). The signing secret
@@ -23,10 +23,9 @@ replaced and the service restarted. The proof refresh tokens Extend keeps are se
 in <dir>/delegation-key (0600).
 
 Configuration (environment):
-  EXTEND_TEST_STACK    JSON file describing the stack (the migration testkit's shape): accounts_public_url,
-                       accounts_api_url, apps.extend.app_secret, apps.briefcase.app_secret
-  ACCOUNTS_URL         Silicon Accounts public URL, the token issuer (default: stack file, else http://localhost:9590)
-  ACCOUNTS_API_URL     where Extend calls Silicon Accounts (default: stack file, else ACCOUNTS_URL)
+  EXTEND_TEST_STACK    JSON file describing the stack (the migration testkit's shape): accounts_api_url, apps.extend.app_secret, apps.briefcase.app_secret
+  SILICON_ACCOUNTS_BACKEND_URL  Silicon Accounts' backend; it names its issuer and sign-in page itself
+                       (default: stack file, else http://127.0.0.1:9589)
   EXTEND_APP_SECRET    extend's app secret at that stack (default: stack file)
   EXTEND_DEV_BRIEFCASE_SECRET  briefcase's app secret there, for the stand-in's proof checks (default: stack file)
   EXTEND_DEV_BASE      port block base (default 4220: website 4220, service 4221, Briefcase stand-in 4222)
@@ -138,13 +137,11 @@ class Config:
     def __init__(self, environ=os.environ):
         stack = read_stack(environ)
         apps = stack.get("apps") or {}
-        self.accounts_url = (environ.get("ACCOUNTS_URL") or stack.get("accounts_public_url")
-                             or "http://localhost:9590").rstrip("/")
-        self.accounts_api_url = (environ.get("ACCOUNTS_API_URL") or stack.get("accounts_api_url")
-                                 or self.accounts_url).rstrip("/")
-        for name, url in (("ACCOUNTS_URL", self.accounts_url), ("ACCOUNTS_API_URL", self.accounts_api_url)):
-            if urlparse(url).hostname not in LOOPBACK:
-                raise Failure(f"{name}={url} is not on this machine; this script only runs against a local stack.")
+        self.accounts_api_url = (environ.get("SILICON_ACCOUNTS_BACKEND_URL") or stack.get("accounts_api_url")
+                                 or "http://127.0.0.1:9589").rstrip("/")
+        if urlparse(self.accounts_api_url).hostname not in LOOPBACK:
+            raise Failure(f"SILICON_ACCOUNTS_BACKEND_URL={self.accounts_api_url} is not on this machine; this script "
+                          "only runs against a local stack.")
         self.app_secret = environ.get("EXTEND_APP_SECRET") or (apps.get(APP_ID) or {}).get("app_secret") or ""
         if not self.app_secret:
             raise Failure("Extend's app secret is unknown: set EXTEND_TEST_STACK to the stack file, or EXTEND_APP_SECRET.")
@@ -217,26 +214,24 @@ class Config:
             "EXTEND_ENVIRONMENT": "development",
             "EXTEND_DATABASE_URL": self.database_url,
             "EXTEND_BIND": f"127.0.0.1:{self.api_port}",
-            "EXTEND_PUBLIC_URL": self.api_url,
+            "SILICON_EXTEND_BACKEND_URL": self.api_url,
             "EXTEND_DATA_DIR": str(self.dir / "data"),
-            "EXTEND_WEBSITE_URL": f"http://localhost:{self.web_port}",
-            "EXTEND_DOCS_URL": f"http://localhost:{self.web_port}/docs",
+            "SILICON_EXTEND_URL": f"http://localhost:{self.web_port}",
             "EXTEND_LOG": self.log_filter,
             "NO_COLOR": "1",
-            "ACCOUNTS_URL": self.accounts_url,
-            "ACCOUNTS_API_URL": self.accounts_api_url,
+            "SILICON_ACCOUNTS_BACKEND_URL": self.accounts_api_url,
             "EXTEND_ACCOUNTS_MODE": "sdk",
             "EXTEND_APP_ID": APP_ID,
             "EXTEND_APP_SECRET": self.app_secret,
             "EXTEND_ACCOUNTS_WEBHOOK_SECRET": self.webhook_secret(),
             "EXTEND_DELEGATION_ENCRYPTION_KEY": self.delegation_key(),
             "EXTEND_FILES_MODE": self.files,
-            # Notifications through Ting stay off, as at cutover (EXTEND_TING_URL unset).
+            # Notifications through Ting stay off, as at cutover (SILICON_TING_BACKEND_URL unset).
             "EXTEND_TING_MODE": "off",
         })
         if self.files == "briefcase":
-            env["EXTEND_BRIEFCASE_URL"] = self.briefcase_url
-            env["EXTEND_BRIEFCASE_WEB_URL"] = self.briefcase_web_url
+            env["SILICON_BRIEFCASE_BACKEND_URL"] = self.briefcase_url
+            env["SILICON_BRIEFCASE_URL"] = self.briefcase_web_url
         return env
 
 

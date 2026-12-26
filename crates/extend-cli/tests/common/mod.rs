@@ -240,6 +240,13 @@ fn serve(stream: TcpStream, routes: &Handler, seen: &Mutex<Vec<Req>>, version: &
                     json!({"app_id": "extend", "accounts_url": me, "api_base_url": me, "website_url": "https://w",
                            "docs_url": "https://d", "repository_url": "https://r", "ting_enabled": true}),
                 )
+            } else if req.method == "GET" && req.path_only() == "/.well-known/openid-configuration" {
+                // As a Silicon Accounts, the fake names itself.
+                raw_json(
+                    200,
+                    json!({"issuer": me, "authorization_endpoint": format!("{me}/authorize"),
+                           "token_endpoint": format!("{me}/v1/oauth/token"), "jwks_uri": format!("{me}/.well-known/jwks.json")}),
+                )
             } else {
                 err(
                     404,
@@ -347,8 +354,8 @@ impl Cli {
             .current_dir(cwd)
             .env("SILICON_HOME", &self.home)
             .env("HOME", &self.home)
-            .env("EXTEND_API_URL", &self.url)
-            .env("ACCOUNTS_URL", &self.accounts)
+            .env("SILICON_EXTEND_BACKEND_URL", &self.url)
+            .env("SILICON_ACCOUNTS_BACKEND_URL", &self.accounts)
             .env_remove("EXTEND_SESSION")
             .env_remove("EXTEND_TEST_SECRET")
             .env_remove("NO_COLOR");

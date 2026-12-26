@@ -110,8 +110,8 @@ pub fn config(database_url: String, bind: SocketAddr, data_dir: PathBuf, tuning:
         docs_url: "http://localhost:4220/docs".into(),
         repository_url: "https://github.com/teamofsilicons/silicon-extend".into(),
         data_dir,
-        accounts_url: format!("{base}/dev/accounts"),
-        accounts_api_url: format!("{base}/dev/accounts"),
+        accounts_backend_url: format!("{base}/dev/accounts"),
+        accounts_issuer: Some(format!("{base}/dev/accounts")),
         app_id: "extend".into(),
         accounts: AccountsMode::Local,
         webhook_secret: Some(WEBHOOK_SECRET.into()),
@@ -122,12 +122,17 @@ pub fn config(database_url: String, bind: SocketAddr, data_dir: PathBuf, tuning:
         files: FilesMode::Local,
         ting: TingMode::Local,
         postmark_token: None,
+        // Nobody listens there: no test mails anybody.
+        postmark_url: "http://127.0.0.1:9".into(),
         report_recipients: vec!["bugs@example.test".into()],
         device_app_min_version: "1.0.0".into(),
-        web_dir: None,
         trusted_proxies: vec![],
         cors_origins: vec![],
-        tuning,
+        // The tests change rows directly, which nobody announces.
+        tuning: Tuning {
+            look_every: std::time::Duration::from_secs(2),
+            ..tuning
+        },
         obsolete: vec![],
     }
 }
@@ -137,7 +142,13 @@ pub async fn start() -> Env {
 }
 
 pub async fn start_with(tuning: Tuning) -> Env {
-    start_config(|c| c.tuning = tuning).await
+    start_config(|c| {
+        c.tuning = Tuning {
+            look_every: c.tuning.look_every,
+            ..tuning
+        }
+    })
+    .await
 }
 
 /// Starts a service whose configuration `change` adjusts first.
@@ -148,7 +159,7 @@ pub async fn start_config(change: impl FnOnce(&mut Config)) -> Env {
     let base = format!("http://{addr}");
     let mut cfg = config(url, addr, data, Tuning::default());
     change(&mut cfg);
-    let state = extend_service::build(cfg).await.unwrap();
+    let state = extend_service::migrate_and_build(cfg).await.unwrap();
     seed_accounts(&state);
     let pool = state.pool.clone();
     tokio::spawn(extend_service::serve_on(listener, state.clone()));
@@ -164,7 +175,7 @@ pub async fn start_config(change: impl FnOnce(&mut Config)) -> Env {
 /// The state alone, without serving (no scheduler): for driving passes by hand.
 pub async fn state_only() -> Shared {
     let (url, data) = database("v11s").await;
-    let state = extend_service::build(config(url, "127.0.0.1:9".parse().unwrap(), data, Tuning::default()))
+    let state = extend_service::migrate_and_build(config(url, "127.0.0.1:9".parse().unwrap(), data, Tuning::default()))
         .await
         .unwrap();
     seed_accounts(&state);

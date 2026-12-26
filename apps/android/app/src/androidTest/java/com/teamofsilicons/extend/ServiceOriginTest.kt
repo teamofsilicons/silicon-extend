@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.teamofsilicons.extend.config.Config
+import com.teamofsilicons.extend.config.Endpoints
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,32 +22,27 @@ class ServiceOriginTest {
         }
     }
 
-    @Test fun pairedUpgradeKeepsLegacyOriginAndState() {
-        val ctx = isolated()
-        val settings = ctx.getSharedPreferences("extend_config", Context.MODE_PRIVATE)
-        settings.edit().putString("pair_ids", "legacy-pair").commit()
-        val vault = ctx.getSharedPreferences("extend_secrets", Context.MODE_PRIVATE)
-        vault.edit().putString("credential", "opaque-encrypted-fixture").commit()
-        val before = vault.all
-        assertEquals("https://backend.extend.teamofsilicons.com", Config(ctx).serviceUrl)
-        assertEquals(listOf("legacy-pair"), Config(ctx).pairIds)
-        assertEquals(before, vault.all)
-        assertEquals("https://backend.extend.teamofsilicons.com", settings.getString("service_url", null))
+    /** From before 1.2 (no address, or `backend.`) and from a fresh 1.2 install (`api.`). */
+    @Test fun anUpdateKeepsThePairsAtTheOneBackend() {
+        for (saved in listOf(null, "https://backend.extend.teamofsilicons.com", "https://api.extend.teamofsilicons.com")) {
+            val ctx = isolated()
+            val settings = ctx.getSharedPreferences("extend_config", Context.MODE_PRIVATE)
+            settings.edit().putString("pair_ids", "saved-pair").putString("service_url", saved).commit()
+            val vault = ctx.getSharedPreferences("extend_secrets", Context.MODE_PRIVATE)
+            vault.edit().putString("credential", "opaque-encrypted-fixture").commit()
+            val before = vault.all
+            assertEquals("https://backend.extend.teamofsilicons.com", Config(ctx).serviceUrl)
+            assertEquals(listOf("saved-pair"), Config(ctx).pairIds)
+            assertEquals(before, vault.all)
+        }
     }
 
-    @Test fun credentialOnlyUpgradeAndExplicitOriginArePreserved() {
+    @Test fun aChosenBackendStays() {
         val ctx = isolated()
-        ctx.getSharedPreferences("extend_secrets", Context.MODE_PRIVATE).edit()
-            .putString("credential", "opaque-encrypted-fixture").commit()
-        assertEquals("https://backend.extend.teamofsilicons.com", Config(ctx).serviceUrl)
-        Config(ctx).serviceUrl = "https://chosen.example"
+        assertEquals(Endpoints.DEFAULT_BACKEND, Config(ctx).serviceUrl)
+        Config(ctx).serviceUrl = "https://chosen.example/"
         assertEquals("https://chosen.example", Config(ctx).serviceUrl)
-    }
-
-    @Test fun freshStatePinsAccountsAcrossRestart() {
-        val ctx = isolated()
-        assertEquals(BuildConfig.DEFAULT_SERVICE_URL, Config(ctx).serviceUrl)
-        Config(ctx).pairIds = listOf("new-pair")
-        assertEquals(BuildConfig.DEFAULT_SERVICE_URL, Config(ctx).serviceUrl)
+        Config(ctx).resetServiceUrl()
+        assertEquals(Endpoints.DEFAULT_BACKEND, Config(ctx).serviceUrl)
     }
 }

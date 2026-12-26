@@ -8,7 +8,6 @@
 //! ([`World::production`]). A request that still sends `X-Testing-Application-Secret` is refused
 //! ([`no_test_environments`]) rather than run somewhere it didn't mean.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, Request};
@@ -16,9 +15,8 @@ use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
-use extend_protocol::{ErrorCode, TESTING_SECRET_HEADER, ids};
+use extend_protocol::{ErrorCode, TESTING_SECRET_HEADER, endpoints, ids};
 use sqlx::PgPool;
-use tokio::sync::RwLock;
 
 use crate::accounts::{Accounts, Principal};
 use crate::config::Config;
@@ -40,64 +38,94 @@ pub struct AppState {
     pub hub: Hub,
     pub http: reqwest::Client,
     pub integration_http: reqwest::Client,
-    /// The Silicon behind each running session: `ended_while_running` watches it, and the
-    /// session's files are stored as it.
-    pub session_principals: RwLock<HashMap<(String, String), Principal>>,
-    /// Sliding-window counters for rate limits (pairing guesses, enrollments, reports).
-    pub limits: tokio::sync::Mutex<HashMap<String, Vec<std::time::Instant>>>,
+    /// Files devices sent that are on their way to Briefcase.
+    pub uploads: crate::uploads::Uploads,
 }
 
 pub type Shared = Arc<AppState>;
 
+fn too_many(max: usize, window: std::time::Duration, what: &str, wait: i64) -> AppError {
+    AppError::new(
+        ErrorCode::RateLimited,
+        format!(
+            "Too many {what}; the limit is {max} per {} minutes.",
+            window.as_secs() / 60
+        ),
+    )
+    .hint(format!("Retry in {wait} seconds."))
+    .details(serde_json::json!({"retry_after_s": wait}))
+}
+
+/// Records one event under `key`, unless `max` already happened within `window`: then it says in
+/// how many seconds there is room again. Counts over all running copies: one row per key, changed
+/// in one statement, so parallel tries can't slip through together.
+pub async fn count_event(
+    pool: &sqlx::PgPool,
+    key: &str,
+    max: usize,
+    window: std::time::Duration,
+) -> AppResult<Result<(), i64>> {
+    let mark = uuid::Uuid::new_v4();
+    let (allowed, wait): (bool, i64) = sqlx::query_as(
+            "INSERT INTO extend_global.limits AS l (key, hits, mark, forget_at)
+             VALUES ($1, ARRAY[now()], $4, now() + make_interval(secs => $3))
+             ON CONFLICT (key) DO UPDATE SET
+                 hits = (SELECT CASE WHEN count(*) < $2 THEN COALESCE(array_agg(h ORDER BY h), '{}') || now()
+                                     ELSE array_agg(h ORDER BY h) END
+                           FROM unnest(l.hits) h WHERE h > now() - make_interval(secs => $3)),
+                 mark = CASE WHEN (SELECT count(*) FROM unnest(l.hits) h WHERE h > now() - make_interval(secs => $3)) < $2
+                             THEN EXCLUDED.mark ELSE l.mark END,
+                 forget_at = GREATEST(l.forget_at, EXCLUDED.forget_at)
+             RETURNING mark = $4, CEIL(EXTRACT(EPOCH FROM hits[1] + make_interval(secs => $3) - now()))::bigint",
+        )
+        .bind(key)
+        .bind(max as i64)
+        .bind(window.as_secs_f64())
+        .bind(mark)
+        .fetch_one(pool)
+        .await?;
+    Ok(if allowed { Ok(()) } else { Err(wait.max(1)) })
+}
+
+/// The limits people meet, over all running copies.
 impl AppState {
     /// Records one event under `key` and fails when more than `max` happened within `window`.
     pub async fn rate_limit(&self, key: String, max: usize, window: std::time::Duration, what: &str) -> AppResult<()> {
-        let mut limits = self.limits.lock().await;
-        if limits.len() > 100_000 {
-            limits.retain(|_, v| v.last().is_some_and(|t| t.elapsed() < window));
-        }
-        let hits = limits.entry(key).or_default();
-        hits.retain(|t| t.elapsed() < window);
-        if hits.len() >= max {
-            let wait = window.saturating_sub(hits[0].elapsed()).as_secs() + 1;
-            return Err(AppError::new(
-                ErrorCode::RateLimited,
-                format!(
-                    "Too many {what}; the limit is {max} per {} minutes.",
-                    window.as_secs() / 60
-                ),
-            )
-            .hint(format!("Retry in {wait} seconds."))
-            .details(serde_json::json!({"retry_after_s": wait})));
-        }
-        hits.push(std::time::Instant::now());
-        Ok(())
+        count_event(&self.pool, &key, max, window)
+            .await?
+            .map_err(|wait| too_many(max, window, what, wait))
     }
 
     /// Fails when `key` already had `max` events within `window`, without recording one.
     pub async fn rate_peek(&self, key: &str, max: usize, window: std::time::Duration, what: &str) -> AppResult<()> {
-        let limits = self.limits.lock().await;
-        if let Some(hits) = limits.get(key) {
-            let recent: Vec<_> = hits.iter().filter(|t| t.elapsed() < window).collect();
-            if recent.len() >= max {
-                let wait = window.saturating_sub(recent[0].elapsed()).as_secs() + 1;
-                return Err(AppError::new(
-                    ErrorCode::RateLimited,
-                    format!(
-                        "Too many {what}; the limit is {max} per {} minutes.",
-                        window.as_secs() / 60
-                    ),
-                )
-                .hint(format!("Retry in {wait} seconds."))
-                .details(serde_json::json!({"retry_after_s": wait})));
-            }
+        let (recent, wait): (i64, Option<i64>) = sqlx::query_as(
+            "SELECT count(*), CEIL(EXTRACT(EPOCH FROM min(h) + make_interval(secs => $2) - now()))::bigint
+               FROM extend_global.limits l, unnest(l.hits) h WHERE l.key = $1 AND h > now() - make_interval(secs => $2)",
+        )
+        .bind(key)
+        .bind(window.as_secs_f64())
+        .fetch_one(&self.pool)
+        .await?;
+        if recent >= max as i64 {
+            return Err(too_many(max, window, what, wait.unwrap_or(1).max(1)));
         }
         Ok(())
     }
 
+    /// Takes back the last event recorded under `key`: it turned out not to count.
+    pub async fn rate_take_back(&self, key: &str) {
+        let _ = sqlx::query("UPDATE extend_global.limits SET hits = hits[1:cardinality(hits) - 1] WHERE key = $1")
+            .bind(key)
+            .execute(&self.pool)
+            .await;
+    }
+
     /// Clears a counter (a successful pairing forgives earlier wrong guesses).
     pub async fn rate_reset(&self, key: &str) {
-        self.limits.lock().await.remove(key);
+        let _ = sqlx::query("DELETE FROM extend_global.limits WHERE key = $1")
+            .bind(key)
+            .execute(&self.pool)
+            .await;
     }
 }
 
@@ -157,7 +185,10 @@ impl Auth {
                 ErrorCode::CarbonOnly,
                 format!("Only Carbons can do this; {} is a Silicon.", self.p.public_id()),
             )
-            .hint("Ask the Carbon who owns the device to do it on extend.teamofsilicons.com or with the extend CLI."))
+            .hint(format!(
+                "Ask the Carbon who owns the device to do it on {} or with the extend CLI.",
+                endpoints::website_name()
+            )))
         }
     }
 
@@ -181,10 +212,11 @@ impl FromRequestParts<Shared> for Auth {
     type Rejection = AppError;
     async fn from_request_parts(parts: &mut Parts, state: &Shared) -> AppResult<Self> {
         let token = bearer(&parts.headers).ok_or_else(|| {
-            AppError::new(ErrorCode::NotSignedIn, "No access token was sent.").hint(
+            AppError::new(ErrorCode::NotSignedIn, "No access token was sent.").hint(format!(
                 "Sign in with `extend login` (Carbons) or `silicon-accounts login --app extend -q | extend login --slt-stdin` \
-                 (Silicons), or at extend.teamofsilicons.com, then send Authorization: Bearer <access token>.",
-            )
+                 (Silicons), or at {}, then send Authorization: Bearer <access token>.",
+                endpoints::website_name()
+            ))
         })?;
         let p = state.accounts.authenticate(token).await?;
         let isi = header(parts, "x-silicon-isi")
@@ -232,7 +264,29 @@ impl FromRequestParts<Shared> for DeviceAuth {
     }
 }
 
-/// Finds the pair a device credential belongs to.
+/// Asked before a device is told that it isn't paired. Installed apps then forget their pairing for
+/// good, and a device that has a key was paired here: with no device at all in the database, removed
+/// ones included, it is the data that is missing, not the pairing.
+pub async fn data_is_there(state: &AppState) -> AppResult<()> {
+    let any: bool = sqlx::query_scalar(sql!(
+        "SELECT EXISTS (SELECT 1 FROM {})",
+        World::production().t("devices")
+    ))
+    .fetch_one(&state.pool)
+    .await?;
+    if any {
+        return Ok(());
+    }
+    tracing::error!("a paired device asks, and the database has no device at all: its data is missing");
+    Err(AppError::new(
+        ErrorCode::ServiceUnavailable,
+        "Extend can't check this device's pairing right now: its data isn't there yet. The device stays paired.",
+    )
+    .hint("Nothing to do: the Extend app connects again by itself."))
+}
+
+/// Finds the pair a device credential belongs to; `None` when it isn't paired. When that can't be
+/// known (see [`data_is_there`]), it is an error.
 pub async fn device_by_credential(state: &AppState, cred: &str) -> AppResult<Option<String>> {
     let digest = ids::secret_digest(cred);
     let world = World::production();
@@ -245,6 +299,7 @@ pub async fn device_by_credential(state: &AppState, cred: &str) -> AppResult<Opt
     .fetch_optional(&state.pool)
     .await?;
     let Some((id, current)) = found else {
+        data_is_there(state).await?;
         return Ok(None);
     };
     if !current {

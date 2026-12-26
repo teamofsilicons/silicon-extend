@@ -114,6 +114,10 @@ pub struct DeviceRow {
     /// For a carried device: its host pair's app version and name.
     pub host_app_version: Option<String>,
     pub host_name: Option<String>,
+    /// The copy of the service holding the connection this device is reached through, and whether
+    /// the device is online on it, as of this read ([`is_online`] says what that means).
+    pub conn_copy: Option<Uuid>,
+    pub conn_online: bool,
 }
 
 /// A running session on a device a computer carries (see [`DeviceRow::carried_busy`]).
@@ -293,13 +297,24 @@ pub fn device_select(world: &World) -> String {
                 ), '[]'::jsonb) END AS carried_busy,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('from', w.from_id, 'device_id', w.device_id))
                             FROM {wakes} w WHERE w.instance_id = d.instance_id AND w.state = 'open'), '[]'::jsonb) AS open_wakes,
-                hp.app_version AS host_app_version, hp.name AS host_name
+                hp.app_version AS host_app_version, hp.name AS host_name,
+                hc.copy_id AS conn_copy,
+                COALESCE(((hc.left_at IS NULL AND hcp.beat_at > now() - make_interval(secs => {gone}))
+                           OR hc.left_at > now() - make_interval(secs => {back}))
+                         AND (d.host_device_id IS NULL OR d.device_id = ANY(hc.attached)
+                              OR (d.device_id = ANY(hc.expected) AND hc.connected_at > now() - make_interval(secs => {back}))),
+                         false) AS conn_online
          FROM {devices} d
          JOIN {instances} i ON i.instance_id = d.instance_id
          LEFT JOIN {devices} hp ON hp.device_id = d.host_device_id
          LEFT JOIN {locks} l ON l.instance_id = d.instance_id
          LEFT JOIN {sessions} s ON s.session_id = l.session_id
-         LEFT JOIN {devices} sd ON sd.device_id = s.device_id",
+         LEFT JOIN {devices} sd ON sd.device_id = s.device_id
+         LEFT JOIN extend_global.connections hc ON hc.world = '{schema}' AND hc.device_id = COALESCE(d.host_device_id, d.device_id)
+         LEFT JOIN extend_global.copies hcp ON hcp.copy_id = hc.copy_id",
+        schema = world.schema,
+        gone = crate::hub::COPY_GONE_S,
+        back = crate::hub::COMING_BACK_S,
         access = world.t("device_access"),
         devices = world.t("devices"),
         locks = world.t("device_locks"),
@@ -530,16 +545,14 @@ pub async fn owned_readable_device(
     require_owner(state, d, access).await
 }
 
-pub async fn is_online(state: &AppState, world: &World, d: &DeviceRow) -> bool {
-    let route = d.route(world);
-    if d.host_device_id.is_some() {
-        return state
-            .hub
-            .attached(&route, &d.key(world))
-            .await
-            .is_some_and(|a| a.online);
+/// Whether a device is online: its connection (or, for a carried device, what its computer's
+/// connection reported) is known to this copy, or was to another one when `d` was read.
+pub fn is_online(state: &AppState, world: &World, d: &DeviceRow) -> bool {
+    let child = d.host_device_id.as_ref().map(|_| d.key(world));
+    match state.hub.here(&d.route(world), child.as_ref()) {
+        Some(online) => online,
+        None => d.conn_online && d.conn_copy != Some(state.hub.copy_id),
     }
-    state.hub.is_connected(&route).await
 }
 
 /// Who a device view is for.
@@ -632,7 +645,7 @@ pub async fn device_view(state: &AppState, world: &World, d: &DeviceRow, viewer:
     let os = d.os();
     // A removed device's host may still be connected; the device itself is gone.
     let removed = d.is_removed();
-    let online = !removed && is_online(state, world, d).await;
+    let online = !removed && is_online(state, world, d);
     let owner_view = viewer.access == Access::Owner;
     let directory = &state.accounts.directory;
     let account = d.organization_paired_by.as_deref().unwrap_or(&d.owner_id);
@@ -1205,11 +1218,8 @@ pub async fn end_session_with(
     let Some(row) = row else {
         return Ok(None);
     };
-    state
-        .session_principals
-        .write()
-        .await
-        .remove(&(world.schema.clone(), session_id.to_owned()));
+    // A command still waiting for its answer, on any copy, hears it at once.
+    state.hub.session_ended(session_id).await;
     let device = load_device(state, world, &row.device_id).await?;
     if let Some(d) = &device {
         let target = d.host_device_id.as_ref().and_then(|_| d.device_id.parse().ok());

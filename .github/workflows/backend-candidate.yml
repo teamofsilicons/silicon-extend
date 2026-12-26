@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build exact source
-        run: docker build --build-arg GIT_COMMIT_SHA="$GITHUB_SHA" --label org.opencontainers.image.revision="$GITHUB_SHA" --tag silicon-extend:candidate .
+        run: docker build --build-arg GIT_COMMIT_SHA="$GITHUB_SHA" --label org.opencontainers.image.revision="$GITHUB_SHA" --tag silicon-extend:candidate --file deploy/aws/Dockerfile .
       - name: Export candidate
         run: |
           mkdir -p release

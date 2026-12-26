@@ -43,12 +43,13 @@ extend-agent exec [--session a3f] [--timeout-ms N] [--out DIR] [--end-session] <
                                   # run one command through the local driver, without Extend
 ```
 
-Global flags are `--service-url`, `--credential-store auto|keyring|file`, `--home`,
+Global flags are `--extend-backend-url`, `--extend-url`, `--credential-store auto|keyring|file`, `--home`,
 `--download-url` and `-v`.
 
 | Setting | Where | Default |
 |---|---|---|
-| Service URL | `--service-url`, `EXTEND_API_URL`, `config.json` `service_url` | `https://api.extend.teamofsilicons.com` |
+| Extend's backend | `--extend-backend-url`, `SILICON_EXTEND_BACKEND_URL`, `config.json` `service_url` (https; http only for this computer) | `https://backend.extend.teamofsilicons.com` |
+| Extend's website, which links open | `--extend-url`, `SILICON_EXTEND_URL`, `config.json` `website_url` | `https://extend.teamofsilicons.com` |
 | Home | `--home`, `SILICON_HOME` | the OS home |
 | Credential store | `--credential-store`, `EXTEND_AGENT_CREDENTIAL_STORE`, `config.json` | `auto` |
 | Device engine | `EXTEND_ENGINE` (1.0's `EXTEND_AGENT_DEVICE` still works; path to `bin/extend-engine.mjs` or an executable), `config.json` `engine` (argv; 1.0's key `agent_device` is still read), the copy bundled with the app (`engine/`), then `vendor/extend-engine` in a source checkout. When none is found the probe says "Silicon Extend's device engine is missing. Reinstall Silicon Extend." | — |
