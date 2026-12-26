@@ -18,7 +18,7 @@ pub mod enroll;
 mod files;
 mod idempotency;
 pub use idempotency::idempotent;
-mod ops;
+pub mod ops;
 mod people;
 pub mod sessions;
 mod silicons;
