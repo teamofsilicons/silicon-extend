@@ -1,8 +1,9 @@
 pluginManagement {
     repositories {
+        // Every plugin comes from these two. Gradle's own portal has other copies of the same files, so with
+        // it a short outage of Maven Central looks like a file somebody changed.
         google()
         mavenCentral()
-        gradlePluginPortal()
     }
 }
 

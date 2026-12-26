@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.2.0
+
+Silicon Accounts moved: 4.1.1 and older sign in at an address that no longer answers. Update.
+
+- Signs in at `https://backend.accounts.teamofsilicons.com` and calls
+  `https://backend.extend.teamofsilicons.com`.
+- `auth::SignIn::issuer` says which name that Silicon Accounts puts in its tokens. It is a name, not
+  the address to call.
+- `endpoints` is exported again from `silicon-extend-protocol` 2.2.0.
+- Built on `silicon-accounts-client` 0.10.0.
+
 ## 4.1.1
 
 Sign-in and every call work as in 4.1.0.
