@@ -486,13 +486,10 @@ impl Balancer {
         }
     }
     fn pick(&self) -> usize {
-        for _ in 0..2 {
-            let i = self.turn.fetch_add(1, Ordering::Relaxed) % 2;
-            if self.ready[i].load(Ordering::Relaxed) {
-                return i;
-            }
-        }
-        0
+        // It counts once per pick: with two, another caller can count in between, and this one gets
+        // the copy that isn't ready twice.
+        let i = self.turn.fetch_add(1, Ordering::Relaxed) % 2;
+        if self.ready[i].load(Ordering::Relaxed) { i } else { 1 - i }
     }
     async fn see(&self, t: &Test) {
         for i in 0..2 {
