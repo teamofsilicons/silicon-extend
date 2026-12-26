@@ -493,7 +493,7 @@ Resources:
 
             cat > /etc/systemd/system/extend.service <<'UNIT'
             [Unit]
-            Description=Silicon Extend service (exactly one instance; in-process WebSocket hub)
+            Description=Silicon Extend service
             Requires=docker.service
             After=docker.service network-online.target
             Wants=network-online.target
@@ -503,8 +503,14 @@ Resources:
             EnvironmentFile=/etc/extend/image.env
             ExecStartPre=-/usr/bin/docker rm -f extend-service
             ExecStartPre=-/usr/bin/docker network create --driver bridge --subnet 172.30.87.0/24 extend
-            # Device artifact uploads (up to 1 GiB) are buffered whole in memory by the service, so
-            # the limit lets the container spill into the 2 GiB swapfile instead of being OOM-killed.
+            # Creates and updates the tables; `serve` never does.
+            ExecStartPre=/usr/bin/docker run --rm --name extend-migrate --network extend \
+              --env-file /etc/extend/runtime.env \
+              -v /var/lib/extend/data:/var/lib/extend/data \
+              -v /opt/extend/rds-global-bundle.pem:/etc/ssl/rds/global-bundle.pem:ro \
+              --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+              --cap-drop ALL --security-opt no-new-privileges:true --memory 512m \
+              $EXTEND_IMAGE migrate
             ExecStart=/usr/bin/docker run --rm --name extend-service --network extend \
               --env-file /etc/extend/runtime.env \
               -v /var/lib/extend/data:/var/lib/extend/data \

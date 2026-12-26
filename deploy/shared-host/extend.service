@@ -1,5 +1,5 @@
 [Unit]
-Description=Silicon Extend (exactly one instance; in-process WebSocket hub)
+Description=Silicon Extend
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -7,10 +7,11 @@ User=extend
 Group=extend
 WorkingDirectory=/var/lib/extend
 EnvironmentFile=/etc/extend/api.env
+ExecStartPre=/opt/extend/extend-service migrate
 ExecStart=/opt/extend/extend-service serve
 Restart=always
 RestartSec=3
-TimeoutStopSec=20
+TimeoutStopSec=330
 UMask=0077
 MemoryMax=768M
 LimitNOFILE=65536

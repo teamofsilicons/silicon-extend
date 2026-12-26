@@ -79,7 +79,7 @@ See [docs/development.md](docs/development.md). In short, with PostgreSQL 16 or 
 
 ```sh
 cargo test --workspace                        # unit + service end-to-end (creates throwaway databases)
-set -a; . e2e/dev.env; set +a; cargo run -p extend-service &   # local Silicon Accounts, Briefcase and Ting stand-ins
+set -a; . e2e/dev.env; set +a; cargo run -p extend-service -- migrate; cargo run -p extend-service &   # local Silicon Accounts, Briefcase and Ting stand-ins
 cargo build -p silicon-extend-cli -p extend-service --example fake_device && bash e2e/cli-e2e.sh
 ```
 

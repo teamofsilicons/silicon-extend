@@ -14,7 +14,8 @@ device engine), Python 3.9+ (packaging and the end-to-end lanes), and for device
 docker run -d --name silicon-extend-postgres -e POSTGRES_USER=extend -e POSTGRES_PASSWORD=extend \
   -e POSTGRES_DB=extend -p 127.0.0.1:5440:5432 postgres:16.9-bookworm
 set -a; . e2e/dev.env; set +a
-cargo run -p extend-service          # http://127.0.0.1:8480, migrations run at start
+cargo run -p extend-service -- migrate  # creates and updates the tables; `serve` never does
+cargo run -p extend-service          # http://127.0.0.1:8480
 ```
 
 Any other PostgreSQL works: point `EXTEND_DATABASE_URL` (the running service) and

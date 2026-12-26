@@ -1,19 +1,30 @@
 # Operations
 
-## One instance
+## Several copies
 
-Each pair keeps one WebSocket to the service (a device several Carbons paired keeps one per pair,
-at most `EXTEND_MAX_PAIRS_PER_DEVICE`), and a command waits in the process that holds that socket. A second instance would accept sockets and commands that can't see each other.
-Scale-out needs a shared relay (PostgreSQL `LISTEN/NOTIFY` or a small broker) that forwards frames
-to whichever instance holds the device's socket. Until then, run exactly one instance and let the
-orchestrator restart it; devices reconnect with backoff (1–60 s) and the in-use indicator is
-re-sent on reconnect.
+Any copy of the service answers any request. Each pair keeps one WebSocket to the service (a device
+several Carbons paired keeps one per pair, at most `EXTEND_MAX_PAIRS_PER_DEVICE`), and that socket is on
+one copy. What the copies share is in PostgreSQL (`crates/extend-service/src/hub.rs`):
+
+- Which copy holds a device's connection, and which connection is the newest.
+- Commands, answers and other frames on their way from one copy to another: sealed with a key made from
+  `EXTEND_DELEGATION_ENCRYPTION_KEY` (so every copy needs the same one), deleted when read, in tables that
+  are never in a backup. `NOTIFY` only says "look".
+- Turns, so the commands of one session run one after another; the limits (pairing guesses, enrollments,
+  reports); and the leases for work only one copy does at a time.
+
+A copy that dies is noticed after 25 s; its devices reconnect to another one within a second or so. A
+command that ran on it is answered with "it may have run" and never sent again. A copy told to stop closes
+idle sockets at once (the apps reconnect to another copy) and stays until the commands that still run are
+answered, at most `EXTEND_STOP_LIMIT_S`.
 
 ## What happens on its own
 
-A scheduler in the service runs every 2 seconds:
+One of the copies does the timed work. It sleeps until the next thing is due, and looks at least every
+30 seconds; when it stops, another copy takes over at once, and when it dies, within 30 seconds:
 
-- Pairing codes rotate every 5 minutes while the app waits on its enrollment socket.
+- Pairing codes rotate every 5 minutes while the app waits on its enrollment socket (the copy holding
+  that socket does it).
 - Sessions end after 5 idle minutes (`idle_timeout`), when a takeover runs past 30 minutes, and when
   a device stays offline for 2 minutes (`device_offline`).
 - Every 30 seconds: pairs that went unused longer than their owner allowed end (`pair_expired`);

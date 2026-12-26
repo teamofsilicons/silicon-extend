@@ -25,7 +25,7 @@ cargo build -q -p extend-service -p silicon-extend-cli --example fake_device
 if curl -fsS http://127.0.0.1:8480/ready >/dev/null 2>&1; then
   run cli-e2e bash e2e/cli-e2e.sh
 else
-  (set -a; . e2e/dev.env; set +a; ./target/debug/extend-service >"$LOG/service.log" 2>&1) & SVC=$!
+  (set -a; . e2e/dev.env; set +a; ./target/debug/extend-service migrate >"$LOG/service.log" 2>&1 && exec ./target/debug/extend-service >>"$LOG/service.log" 2>&1) & SVC=$!
   sleep 3
   run cli-e2e bash e2e/cli-e2e.sh
   kill $SVC 2>/dev/null
