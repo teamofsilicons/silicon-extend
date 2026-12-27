@@ -16,7 +16,7 @@ import { Files, RequestsList, Sessions } from "./records";
 import styles from "./form.module.css";
 
 export function Silicons() {
-  const silicons = useList<Silicon>("/api/v2/silicons");
+  const silicons = useList<Silicon>("/api/silicons");
   return (
     <Page title="Your Silicons">
       <Section title="Silicons" description="The ones you look after, and the ones you gave access to a device.">
@@ -36,7 +36,7 @@ export function Silicons() {
 }
 
 export function SiliconDetail({ id }: { id: string }) {
-  const path = `/api/v2/silicons/${encodeURIComponent(id)}`;
+  const path = `/api/silicons/${encodeURIComponent(id)}`;
   const silicon = useResource<Silicon>(path);
   const grants = useList<Grant>(`${path}/grants`);
   const action = useAction();
@@ -65,11 +65,11 @@ export function Requests() {
 
 export function Settings({ accountsUrl }: { accountsUrl: string }) {
   const account = useAccount();
-  const settings = useResource<{ ting_enabled: boolean }>("/api/v2/accounts");
+  const settings = useResource<{ ting_enabled: boolean }>("/api/accounts");
   const action = useAction();
   const [message, setMessage] = useState("");
   const report = async () => {
-    await call("/api/v2/reports", { method: "POST", body: { type: "report", data: { message, client_version: "web-4.0.0" } }, idempotencyKey: true });
+    await call("/api/reports", { method: "POST", body: { type: "report", data: { message, client_version: "web-4.0.0" } }, idempotencyKey: true });
     setMessage("");
   };
   const on = settings.data?.ting_enabled;
@@ -86,7 +86,7 @@ export function Settings({ accountsUrl }: { accountsUrl: string }) {
         {settings.data ? (
           <Rows>
             <Row lead={<Tile>{on ? <Bell strokeWidth={2} /> : <BellOff strokeWidth={2} />}</Tile>} title="Ting" detail={on ? "Extend can tell you about requests through Ting." : "Off for now. Requests still show here, in the command line and on the device."}>
-              {on ? <Button variant="secondary" size="sm" disabled={action.pending !== null} loading={action.pending === "Notifications enabled"} onClick={() => void action.run("Notifications enabled", () => call("/api/v2/ting-registration", { method: "PUT" }))}>Enable notifications</Button> : null}
+              {on ? <Button variant="secondary" size="sm" disabled={action.pending !== null} loading={action.pending === "Notifications enabled"} onClick={() => void action.run("Notifications enabled", () => call("/api/ting-registration", { method: "PUT" }))}>Enable notifications</Button> : null}
             </Row>
           </Rows>
         ) : settings.error ? null : <RowsSkeleton rows={1} />}

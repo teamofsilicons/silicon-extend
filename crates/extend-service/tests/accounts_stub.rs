@@ -320,7 +320,7 @@ async fn tokens_verify_with_published_keys_and_a_rotated_key_is_fetched_once() {
     let (env, stub, signer, issuer) = setup().await;
     let ada = signer.ensure("c:ada", None).unwrap();
     let token = signer.mint_with(&ada, 1800, "extend", &issuer, "k1");
-    let (s, me) = common::api(&env, "GET", "/api/v2/me", &token, None).await;
+    let (s, me) = common::api(&env, "GET", "/api/me", &token, None).await;
     assert_eq!(
         (s, me["data"]["id"].as_str(), me["data"]["display_name"].as_str()),
         (200, Some("c:ada"), Some("Ada")),
@@ -331,7 +331,7 @@ async fn tokens_verify_with_published_keys_and_a_rotated_key_is_fetched_once() {
     stub.lock().unwrap().jwks.push(jwk(&other, "k2"));
     let fetches = stub.lock().unwrap().jwks_fetches;
     let rotated = other.mint_with(&other.ensure("c:ada", None).unwrap(), 1800, "extend", &issuer, "k2");
-    let (s, me) = common::api(&env, "GET", "/api/v2/me", &rotated, None).await;
+    let (s, me) = common::api(&env, "GET", "/api/me", &rotated, None).await;
     assert_eq!(s, 200, "{me}");
     assert_eq!(
         stub.lock().unwrap().jwks_fetches,
@@ -340,7 +340,7 @@ async fn tokens_verify_with_published_keys_and_a_rotated_key_is_fetched_once() {
     );
     // A kid nobody published: refused, and not fetched again right away (rate limited).
     let unknown = other.mint_with(&other.ensure("c:ada", None).unwrap(), 1800, "extend", &issuer, "k9");
-    let (s, e) = common::api(&env, "GET", "/api/v2/me", &unknown, None).await;
+    let (s, e) = common::api(&env, "GET", "/api/me", &unknown, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("unauthorized")), "{e}");
     assert_eq!(stub.lock().unwrap().jwks_fetches, fetches + 1);
 }
@@ -359,7 +359,7 @@ async fn another_accounts_needs_only_its_backend_address() {
         ("https://accounts.teamofsilicons.com", 401),
     ] {
         let token = signer.mint_with(&ada, 1800, "extend", iss, "k1");
-        let (s, v) = common::api(&env, "GET", "/api/v2/me", &token, None).await;
+        let (s, v) = common::api(&env, "GET", "/api/me", &token, None).await;
         assert_eq!(s, status, "{iss}: {v}");
     }
 }
@@ -370,7 +370,7 @@ async fn introspection_and_lookups_use_extends_app_credentials() {
     let ada = signer.ensure("c:ada", None).unwrap();
     let token = signer.mint_with(&ada, 1800, "extend", &issuer, "k1");
     // Turning Ting notifications on is a sensitive route: it asks first.
-    let (s, v) = common::api(&env, "PUT", "/api/v2/ting-registration", &token, None).await;
+    let (s, v) = common::api(&env, "PUT", "/api/ting-registration", &token, None).await;
     assert_eq!(s, 200, "{v}");
     let introspected = stub
         .lock()
@@ -382,15 +382,15 @@ async fn introspection_and_lookups_use_extends_app_credentials() {
     assert_eq!(introspected, 1);
     // Revocation applies to ordinary reads on the very next request.
     stub.lock().unwrap().inactive.insert(ada.uuid.clone());
-    assert_eq!(common::api(&env, "GET", "/api/v2/me", &token, None).await.0, 401);
-    let (s, e) = common::api(&env, "PUT", "/api/v2/ting-registration", &token, None).await;
+    assert_eq!(common::api(&env, "GET", "/api/me", &token, None).await.0, 401);
+    let (s, e) = common::api(&env, "PUT", "/api/ting-registration", &token, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("token_expired")), "{e}");
     stub.lock().unwrap().inactive.clear();
     env.state.accounts.forget(&ada.uuid).await;
     // Lookups by id: a Silicon with its custodian; an id nobody has.
-    let (s, a) = common::api(&env, "GET", "/api/v2/accounts/lookup?id=si:scout", &token, None).await;
+    let (s, a) = common::api(&env, "GET", "/api/accounts/lookup?id=si:scout", &token, None).await;
     assert_eq!((s, a["data"]["type"].as_str()), (200, Some("silicon")), "{a}");
-    let (s, e) = common::api(&env, "GET", "/api/v2/accounts/lookup?id=si:nobody", &token, None).await;
+    let (s, e) = common::api(&env, "GET", "/api/accounts/lookup?id=si:nobody", &token, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (422, Some("invalid_input")), "{e}");
 }
 

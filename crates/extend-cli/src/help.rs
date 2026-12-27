@@ -514,7 +514,7 @@ Asking again after 5 minutes refreshes the request (sooner: exit 12); a request 
         usage: "extend version [--json]",
         who: "anyone",
         purpose: "CLI, client crate and negotiated API versions, and whether this CLI is current, deprecated or sunset.",
-        used_with: "Reads Extend's compatibility matrix (GET /api/v2/contracts). Status is current, deprecated (update before the API is retired), sunset (update now), unsupported (this CLI is outside the versions the API works with) or unknown (Extend couldn't be asked). Silicon Apps keeps extend up to date on its own; `silicon-apps update extend` checks now.",
+        used_with: "Reads Extend's compatibility matrix (GET /api/contracts). Status is current, deprecated (update before the API is retired), sunset (update now), unsupported (this CLI is outside the versions the API works with) or unknown (Extend couldn't be asked). Silicon Apps keeps extend up to date on its own; `silicon-apps update extend` checks now.",
         flags: &[(
             "--json",
             "{\"cli\", \"client_crate\", \"api_version\", \"api_url\", \"service_version\", \"status\", \"api_state\", \"cli_range\", \"message\", ...}",

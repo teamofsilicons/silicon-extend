@@ -15,7 +15,7 @@
 //!
 //! Delivery is off unless `SILICON_TING_BACKEND_URL` is set ([`OffNotifier`]). Extend works the same
 //! without it: requests and wake requests are on the website, in the CLI and on the device, and
-//! the start-up log, `GET /api/v2/accounts` and `GET /api/v2/ting-registration` say so.
+//! the start-up log, `GET /api/accounts` and `GET /api/ting-registration` say so.
 //!
 //! Bodies are frozen: the first attempt's exact body is stored, and every retry resends it
 //! unchanged, because Ting answers `409 idempotency_conflict` when the data under a key changes.
@@ -390,12 +390,12 @@ pub fn not_registered(e: &AppError) -> bool {
 impl Notifier for TingNotifier {
     async fn send_frozen(&self, body: &Value) -> AppResult<()> {
         let proof = self.proofs.for_app(TING, TING_SEND_SCOPES).await?;
-        self.call(&proof, "tings.send", "/v1/tings", body).await.map(|_| ())
+        self.call(&proof, "tings.send", "/tings", body).await.map(|_| ())
     }
 
     async fn register_type(&self, ty: &TingType) -> AppResult<()> {
         let proof = self.proofs.for_app(TING, TING_TYPES_SCOPES).await?;
-        let path = format!("/v1/apps/{}/types", self.app_id);
+        let path = format!("/apps/{}/types", self.app_id);
         let definition = definition(&self.app_id, ty);
         match self.call(&proof, "types.manage", &path, &definition).await {
             // Ting has the type with another description or schema. It takes Tings of it.
@@ -414,7 +414,7 @@ impl Notifier for TingNotifier {
         let proof = self.proofs.for_user(recipient, TING, TING_SUBSCRIBE_SCOPES).await?;
         let body = json!({"app_id": self.app_id, "for": recipient.uuid});
         let grant = self
-            .call(&proof, "subscriptions.register", "/v1/subscriptions", &body)
+            .call(&proof, "subscriptions.register", "/subscriptions", &body)
             .await?;
         if grant.get("active").and_then(Value::as_bool) == Some(false) {
             // Whoever switched an app off in Ting is the only one who can switch it on again.

@@ -365,7 +365,7 @@ impl Ctx {
         }
         let sign_in = sign_in_at(&saved.accounts_url)?;
         let t = Instant::now();
-        let label = format!("POST {}/v1/oauth/token (refresh)", saved.accounts_url);
+        let label = format!("POST {}/oauth/token (refresh)", saved.accounts_url);
         let r = sign_in.refresh(&saved.refresh_token).await;
         match r {
             Ok(tokens) => {
@@ -851,7 +851,7 @@ async fn check_service_trusts(ctx: &mut Ctx) -> R<()> {
         Err(e) => return Err(e),
     };
     let t = Instant::now();
-    let info = match ctx.timed("GET /api/v2/accounts", t, client.accounts().await) {
+    let info = match ctx.timed("GET /api/accounts", t, client.accounts().await) {
         Ok(i) => i,
         Err(e) if matches!(e.code, ErrorCode::ServiceUnavailable | ErrorCode::Internal) => {
             ctx.out.warn(&format!(
@@ -980,7 +980,7 @@ async fn login(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             drop(token);
             (
                 ctx.timed(
-                    &format!("POST {}/v1/oauth/token (short-lived token)", sign_in.accounts_url()),
+                    &format!("POST {}/oauth/token (short-lived token)", sign_in.accounts_url()),
                     t,
                     r,
                 )?,
@@ -1027,7 +1027,7 @@ async fn login(ctx: &mut Ctx, args: &[String]) -> R<i32> {
     }
     // Check the new sign-in with Extend itself (and pick up the name and custodian it knows).
     let me = ctx
-        .call("GET /api/v2/me", |c, t| async move { c.authed(&t).me().await })
+        .call("GET /api/me", |c, t| async move { c.authed(&t).me().await })
         .await;
     let verified = match me {
         Ok(me) => {
@@ -1121,7 +1121,7 @@ async fn device_sign_in(ctx: &mut Ctx, sign_in: &SignIn, a: &Args) -> R<accounts
     });
     let t = Instant::now();
     let r = sign_in.start_device(Some(&label)).await;
-    let code = ctx.timed(&format!("POST {}/v1/device/authorize", sign_in.accounts_url()), t, r)?;
+    let code = ctx.timed(&format!("POST {}/device/authorize", sign_in.accounts_url()), t, r)?;
     let link = code
         .verification_uri_complete
         .clone()
@@ -1185,7 +1185,7 @@ async fn device_sign_in(ctx: &mut Ctx, sign_in: &SignIn, a: &Args) -> R<accounts
         })
         .await;
     ctx.timed(
-        &format!("POST {}/v1/oauth/token (device code)", sign_in.accounts_url()),
+        &format!("POST {}/oauth/token (device code)", sign_in.accounts_url()),
         t,
         r,
     )
@@ -1217,7 +1217,7 @@ async fn login_status(ctx: &mut Ctx, args: &[String]) -> R<i32> {
     let mut problem = None;
     if !a.flag("--offline") {
         match ctx
-            .call("GET /api/v2/me", |c, t| async move { c.authed(&t).me().await })
+            .call("GET /api/me", |c, t| async move { c.authed(&t).me().await })
             .await
         {
             Ok(me) => {
@@ -1317,7 +1317,7 @@ async fn logout(ctx: &mut Ctx, args: &[String]) -> R<i32> {
     if let Some(current) = ctx.auth.clone() {
         let refresh = current.refresh_token.clone();
         let r = ctx
-            .call("POST /api/v2/auth/logout", |c, t| {
+            .call("POST /api/auth/logout", |c, t| {
                 let refresh = refresh.clone();
                 async move { c.authed(&t).sign_out(Some(&refresh)).await }
             })
@@ -1330,7 +1330,7 @@ async fn logout(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 via = "silicon-accounts";
                 let saved = ctx.auth.clone().unwrap_or(current);
                 let t = Instant::now();
-                let label = format!("POST {}/v1/oauth/revoke", saved.accounts_url);
+                let label = format!("POST {}/oauth/revoke", saved.accounts_url);
                 match sign_in_at(&saved.accounts_url) {
                     Ok(si) => match ctx.timed(&label, t, si.revoke(&saved.refresh_token).await) {
                         Ok(r) => revoked = r.revoked,
@@ -1465,7 +1465,7 @@ async fn logout_unused(ctx: &mut Ctx) -> R<i32> {
 /// Carbon's, on their devices. `None` when they couldn't be read.
 async fn running_sessions(ctx: &mut Ctx) -> Option<Vec<Session>> {
     let page = ctx
-        .call("GET /api/v2/sessions", |c, t| async move {
+        .call("GET /api/sessions", |c, t| async move {
             c.authed(&t)
                 .sessions(ListQuery {
                     limit: Some(100),
@@ -1489,7 +1489,7 @@ async fn device_names(ctx: &mut Ctx) -> BTreeMap<String, String> {
         limit: Some(100),
         ..Default::default()
     };
-    ctx.call("GET /api/v2/devices", |c, t| {
+    ctx.call("GET /api/devices", |c, t| {
         let q = q.clone();
         async move { c.authed(&t).devices(q).await }
     })
@@ -1542,7 +1542,7 @@ async fn version(ctx: &mut Ctx, args: &[String]) -> R<i32> {
     let (api, status, service) = match ctx.client().await {
         Ok(c) => {
             let t = Instant::now();
-            match ctx.timed("GET /api/v2/contracts", t, c.contracts().await) {
+            match ctx.timed("GET /api/contracts", t, c.contracts().await) {
                 Ok(matrix) => (
                     Some(c.api_version()),
                     compat::evaluate(&matrix, c.api_version(), cli),
@@ -1632,7 +1632,7 @@ async fn silicon(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(0)?;
             let items = ctx
                 .call(
-                    "GET /api/v2/silicons",
+                    "GET /api/silicons",
                     |c, t| async move { c.authed(&t).silicons().await },
                 )
                 .await?;
@@ -1665,7 +1665,7 @@ async fn silicon(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(1)?;
             let who = a.req(0, "Silicon (si:id or uuid)")?;
             let s = ctx
-                .call(&format!("GET /api/v2/silicons/{who}"), |c, t| {
+                .call(&format!("GET /api/silicons/{who}"), |c, t| {
                     let who = who.clone();
                     async move { c.authed(&t).silicon(&who).await }
                 })
@@ -1673,7 +1673,7 @@ async fn silicon(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             let grants = if s.looked_after {
                 let who = who.clone();
                 Some(
-                    ctx.call(&format!("GET /api/v2/silicons/{who}/grants"), |c, t| {
+                    ctx.call(&format!("GET /api/silicons/{who}/grants"), |c, t| {
                         let who = who.clone();
                         async move { c.authed(&t).silicon_grants(&who).await }
                     })
@@ -1736,7 +1736,7 @@ async fn silicon(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             let who = a.req(0, "Silicon (si:id or uuid)")?;
             let device = a.req(1, "device id")?;
             parse_device_id(&device)?;
-            ctx.call(&format!("DELETE /api/v2/silicons/{who}/grants/{device}"), |c, t| {
+            ctx.call(&format!("DELETE /api/silicons/{who}/grants/{device}"), |c, t| {
                 let (who, device) = (who.clone(), device.clone());
                 async move { c.authed(&t).renounce(&who, &device).await }
             })
@@ -2227,7 +2227,7 @@ async fn all_devices(ctx: &mut Ctx, mut q: DeviceQuery, removed: bool) -> R<(Vec
     let mut seen = std::collections::HashSet::new();
     for _ in 0..DEVICE_PAGES {
         let page = ctx
-            .call("GET /api/v2/devices", |c, t| {
+            .call("GET /api/devices", |c, t| {
                 let q = q.clone();
                 async move {
                     let a = c.authed(&t);
@@ -2253,7 +2253,7 @@ async fn all_devices(ctx: &mut Ctx, mut q: DeviceQuery, removed: bool) -> R<(Vec
 /// A device's name for messages, read once more after the call that needed it; the id when that
 /// read fails.
 async fn device_name(ctx: &mut Ctx, id: &str) -> String {
-    ctx.call(&format!("GET /api/v2/devices/{id}"), |c, t| {
+    ctx.call(&format!("GET /api/devices/{id}"), |c, t| {
         let id = id.to_owned();
         async move { c.authed(&t).device(&id).await }
     })
@@ -2329,7 +2329,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             let id = a.req(0, "device id")?;
             parse_device_id(&id)?;
             let d = ctx
-                .call(&format!("GET /api/v2/devices/{id}"), |c, t| {
+                .call(&format!("GET /api/devices/{id}"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).device(&id).await }
                 })
@@ -2389,7 +2389,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 silicon_ids: a.values("--access"),
             };
             let d = ctx
-                .call("POST /api/v2/pairings", |c, t| {
+                .call("POST /api/pairings", |c, t| {
                     let claim = claim.clone();
                     async move { c.authed(&t).pair(&claim).await }
                 })
@@ -2438,7 +2438,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 address: a.value("--address"),
             };
             let d = ctx
-                .call(&format!("POST /api/v2/devices/{host}/attachments"), |c, t| {
+                .call(&format!("POST /api/devices/{host}/attachments"), |c, t| {
                     let (host, input) = (host.clone(), input.clone());
                     async move { c.authed(&t).attach(&host, &input).await }
                 })
@@ -2483,7 +2483,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             let id = a.req(0, "device id")?;
             let code = a.req(1, "code")?;
             let s = ctx
-                .call(&format!("POST /api/v2/devices/{id}/setup/code"), |c, t| {
+                .call(&format!("POST /api/devices/{id}/setup/code"), |c, t| {
                     let (id, code) = (id.clone(), code.clone());
                     async move { c.authed(&t).setup_code(&id, &code).await }
                 })
@@ -2507,7 +2507,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 }
             };
             let d = ctx
-                .call(&format!("PATCH /api/v2/devices/{id}"), |c, t| {
+                .call(&format!("PATCH /api/devices/{id}"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).set_in_use_indicator(&id, indicator).await }
                 })
@@ -2541,7 +2541,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 }
             };
             let d = ctx
-                .call(&format!("PATCH /api/v2/devices/{id}"), |c, t| {
+                .call(&format!("PATCH /api/devices/{id}"), |c, t| {
                     let (id, patch) = (id.clone(), patch.clone());
                     async move { c.authed(&t).update_device(&id, None, &patch).await }
                 })
@@ -2560,7 +2560,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(1)?;
             let id = a.req(0, "device id")?;
             let outcome = ctx
-                .call(&format!("POST /api/v2/devices/{id}/stop"), |c, t| {
+                .call(&format!("POST /api/devices/{id}/stop"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).stop(&id).await }
                 })
@@ -2593,7 +2593,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(1)?;
             let id = a.req(0, "device id")?;
             let d = ctx
-                .call(&format!("GET /api/v2/devices/{id}"), |c, t| {
+                .call(&format!("GET /api/devices/{id}"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).device(&id).await }
                 })
@@ -2618,7 +2618,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                     .hint(format!("Run `extend device rm {id} --yes` to confirm.")));
             }
             let version = d.version;
-            ctx.call(&format!("DELETE /api/v2/devices/{id}"), |c, t| {
+            ctx.call(&format!("DELETE /api/devices/{id}"), |c, t| {
                 let id = id.clone();
                 async move { c.authed(&t).remove_device(&id, version).await }
             })
@@ -2653,7 +2653,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 cursor: None,
             };
             let page = ctx
-                .call(&format!("GET /api/v2/devices/{id}/activity"), |c, t| {
+                .call(&format!("GET /api/devices/{id}/activity"), |c, t| {
                     let (id, q) = (id.clone(), q.clone());
                     async move { c.authed(&t).activity(&id, q).await }
                 })
@@ -2691,7 +2691,7 @@ async fn device(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(1)?;
             let id = a.req(0, "device id")?;
             let page = ctx
-                .call(&format!("GET /api/v2/devices/{id}/requests"), |c, t| {
+                .call(&format!("GET /api/devices/{id}/requests"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).device_requests(&id, ListQuery::default()).await }
                 })
@@ -2753,7 +2753,7 @@ async fn device_access(ctx: &mut Ctx, a: &Args) -> R<()> {
         let mut granted = Vec::new();
         for s in &silicons {
             let g = ctx
-                .call(&format!("PUT /api/v2/devices/{id}/access/{s}"), |c, t| {
+                .call(&format!("PUT /api/devices/{id}/access/{s}"), |c, t| {
                     let (id, s) = (id.clone(), s.clone());
                     async move { c.authed(&t).grant(&id, &s).await }
                 })
@@ -2763,7 +2763,7 @@ async fn device_access(ctx: &mut Ctx, a: &Args) -> R<()> {
         // Wake requests and requests for devices in use reach the Carbon through Ting, which needs
         // Extend's notification types; say so when Ting reported some missing.
         let ting = ctx
-            .call("GET /api/v2/ting-registration", |c, t| async move {
+            .call("GET /api/ting-registration", |c, t| async move {
                 c.authed(&t).ting_registration().await
             })
             .await
@@ -2790,7 +2790,7 @@ async fn device_access(ctx: &mut Ctx, a: &Args) -> R<()> {
         return Ok(());
     }
     for silicon in &silicons {
-        ctx.call(&format!("DELETE /api/v2/devices/{id}/access/{silicon}"), |c, t| {
+        ctx.call(&format!("DELETE /api/devices/{id}/access/{silicon}"), |c, t| {
             let (id, silicon) = (id.clone(), silicon.clone());
             async move { c.authed(&t).revoke(&id, &silicon).await }
         })
@@ -2806,7 +2806,7 @@ async fn device_access(ctx: &mut Ctx, a: &Args) -> R<()> {
 }
 
 async fn read_access(ctx: &mut Ctx, id: &str) -> R<Vec<AccessGrant>> {
-    ctx.call(&format!("GET /api/v2/devices/{id}/access"), |c, t| {
+    ctx.call(&format!("GET /api/devices/{id}/access"), |c, t| {
         let id = id.to_owned();
         async move { c.authed(&t).access(&id).await }
     })
@@ -3090,7 +3090,7 @@ fn relative_time(s: &str) -> R<String> {
 }
 
 async fn read_setup(ctx: &mut Ctx, id: &str) -> R<Setup> {
-    ctx.call(&format!("GET /api/v2/devices/{id}/setup"), |c, t| {
+    ctx.call(&format!("GET /api/devices/{id}/setup"), |c, t| {
         let id = id.to_owned();
         async move { c.authed(&t).setup(&id).await }
     })
@@ -3146,7 +3146,7 @@ const RETRY_QUIET_S: u64 = 20;
 async fn setup_retry(ctx: &mut Ctx, id: &str, step: Option<String>) -> R<i32> {
     let before = read_setup(ctx, id).await?;
     let r = ctx
-        .call(&format!("POST /api/v2/devices/{id}/setup/retry"), |c, t| {
+        .call(&format!("POST /api/devices/{id}/setup/retry"), |c, t| {
             let (id, step) = (id.to_owned(), step.clone());
             async move { c.authed(&t).retry_setup(&id, step.as_deref()).await }
         })
@@ -3248,7 +3248,7 @@ async fn device_wake(ctx: &mut Ctx, a: &Args) -> R<()> {
             ));
         }
         let open = ctx
-            .call(&format!("GET /api/v2/devices/{id}/wake-requests"), |c, t| {
+            .call(&format!("GET /api/devices/{id}/wake-requests"), |c, t| {
                 let id = id.clone();
                 async move {
                     c.authed(&t)
@@ -3281,7 +3281,7 @@ async fn device_wake(ctx: &mut Ctx, a: &Args) -> R<()> {
         };
         let wake_id = w.wake_id;
         ctx.call(
-            &format!("DELETE /api/v2/devices/{id}/wake-requests/{wake_id}"),
+            &format!("DELETE /api/devices/{id}/wake-requests/{wake_id}"),
             |c, t| {
                 let id = id.clone();
                 async move { c.authed(&t).cancel_wake(&id, wake_id).await }
@@ -3312,7 +3312,7 @@ async fn device_wake(ctx: &mut Ctx, a: &Args) -> R<()> {
         ));
     }
     let w = ctx
-        .call(&format!("POST /api/v2/devices/{id}/wake-requests"), |c, t| {
+        .call(&format!("POST /api/devices/{id}/wake-requests"), |c, t| {
             let (id, reason) = (id.clone(), reason.clone());
             async move { c.authed(&t).wake(&id, &reason).await }
         })
@@ -3421,7 +3421,7 @@ async fn device_wake_requests(ctx: &mut Ctx, a: &Args) -> R<()> {
             a.at_most(2)?;
             let state = if a.flag("--open") { "open" } else { "all" };
             let page = ctx
-                .call(&format!("GET /api/v2/devices/{id}/wake-requests"), |c, t| {
+                .call(&format!("GET /api/devices/{id}/wake-requests"), |c, t| {
                     let id = id.clone();
                     async move {
                         c.authed(&t)
@@ -3516,7 +3516,7 @@ async fn device_wake_requests(ctx: &mut Ctx, a: &Args) -> R<()> {
             };
             let woken = kind == "woken";
             let r = ctx
-                .call(&format!("POST /api/v2/devices/{id}/wake-requests/answer"), |c, t| {
+                .call(&format!("POST /api/devices/{id}/wake-requests/answer"), |c, t| {
                     let (id, answer) = (id.clone(), answer.clone());
                     async move { c.authed(&t).answer_wake(&id, &answer).await }
                 })
@@ -3555,7 +3555,7 @@ async fn device_wake_requests(ctx: &mut Ctx, a: &Args) -> R<()> {
                 settings = settings.silicon(s.clone());
             }
             let view = ctx
-                .call(&format!("PUT /api/v2/devices/{id}/wake-settings"), |c, t| {
+                .call(&format!("PUT /api/devices/{id}/wake-settings"), |c, t| {
                     let (id, settings) = (id.clone(), settings.clone());
                     async move { c.authed(&t).set_wake_settings(&id, &settings).await }
                 })
@@ -3656,12 +3656,12 @@ async fn ting(ctx: &mut Ctx, args: &[String]) -> R<i32> {
     a.at_most(0)?;
     let on = sub == "on";
     let r = if on {
-        ctx.call("PUT /api/v2/ting-registration", |c, t| async move {
+        ctx.call("PUT /api/ting-registration", |c, t| async move {
             c.authed(&t).ting_turn_on().await
         })
         .await?
     } else {
-        ctx.call("GET /api/v2/ting-registration", |c, t| async move {
+        ctx.call("GET /api/ting-registration", |c, t| async move {
             c.authed(&t).ting_registration().await
         })
         .await?
@@ -3726,7 +3726,7 @@ fn forget_session(ctx: &Ctx, sid: &str) {
 }
 
 async fn read_session(ctx: &mut Ctx, id: &str) -> R<Session> {
-    ctx.call(&format!("GET /api/v2/sessions/{id}"), |c, t| {
+    ctx.call(&format!("GET /api/sessions/{id}"), |c, t| {
         let id = id.to_owned();
         async move { c.authed(&t).session(&id).await }
     })
@@ -3771,7 +3771,7 @@ async fn session(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             let id = a.req(0, "device id")?;
             let did = parse_device_id(&id)?;
             let s = ctx
-                .call("POST /api/v2/sessions", |c, t| {
+                .call("POST /api/sessions", |c, t| {
                     let did = did.clone();
                     async move { c.authed(&t).start_session(&did).await }
                 })
@@ -3800,7 +3800,7 @@ async fn session(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 let device = match s.device.clone().or_else(|| connected.and_then(|c| c.device)) {
                     Some(d) => Some(*d),
                     None => ctx
-                        .call(&format!("GET /api/v2/devices/{id}"), |c, t| {
+                        .call(&format!("GET /api/devices/{id}"), |c, t| {
                             let id = id.clone();
                             async move { c.authed(&t).device(&id).await }
                         })
@@ -3883,7 +3883,7 @@ async fn session(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 ..Default::default()
             };
             let page = ctx
-                .call("GET /api/v2/sessions", |c, t| {
+                .call("GET /api/sessions", |c, t| {
                     let q = q.clone();
                     async move { c.authed(&t).sessions(q).await }
                 })
@@ -3930,7 +3930,7 @@ async fn session(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(1)?;
             let id = a.pos.first().cloned().map_or_else(|| ctx.session_id(), Ok)?;
             let s = ctx
-                .call(&format!("POST /api/v2/sessions/{id}/end"), |c, t| {
+                .call(&format!("POST /api/sessions/{id}/end"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).end_session(&id).await }
                 })
@@ -3963,7 +3963,7 @@ async fn takeover(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 )
             })?;
             let t = ctx
-                .call(&format!("POST /api/v2/sessions/{sid}/takeover"), |c, tok| {
+                .call(&format!("POST /api/sessions/{sid}/takeover"), |c, tok| {
                     let (sid, reason) = (sid.clone(), reason.clone());
                     async move { c.authed(&tok).takeover(&sid, &reason).await }
                 })
@@ -3977,7 +3977,7 @@ async fn takeover(ctx: &mut Ctx, args: &[String]) -> R<i32> {
         }
         Some("status") => {
             let t = ctx
-                .call(&format!("GET /api/v2/sessions/{sid}/takeover"), |c, tok| {
+                .call(&format!("GET /api/sessions/{sid}/takeover"), |c, tok| {
                     let sid = sid.clone();
                     async move { c.authed(&tok).takeover_status(&sid).await }
                 })
@@ -3993,7 +3993,7 @@ async fn takeover(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             });
         }
         Some("release") => {
-            ctx.call(&format!("DELETE /api/v2/sessions/{sid}/takeover"), |c, tok| {
+            ctx.call(&format!("DELETE /api/sessions/{sid}/takeover"), |c, tok| {
                 let sid = sid.clone();
                 async move { c.authed(&tok).release_takeover(&sid).await }
             })
@@ -4039,7 +4039,7 @@ async fn request(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 ));
             }
             let r = ctx
-                .call(&format!("POST /api/v2/devices/{id}/requests"), |c, t| {
+                .call(&format!("POST /api/devices/{id}/requests"), |c, t| {
                     let (id, reason) = (id.clone(), reason.clone());
                     async move { c.authed(&t).send_request(&id, &reason).await }
                 })
@@ -4091,7 +4091,7 @@ async fn request(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 ..Default::default()
             };
             let page = ctx
-                .call("GET /api/v2/requests", |c, t| {
+                .call("GET /api/requests", |c, t| {
                     let q = q.clone();
                     async move { c.authed(&t).requests(q).await }
                 })
@@ -4125,7 +4125,7 @@ async fn file(ctx: &mut Ctx, args: &[String]) -> R<i32> {
                 ..Default::default()
             };
             let page = ctx
-                .call("GET /api/v2/files", |c, t| {
+                .call("GET /api/files", |c, t| {
                     let q = q.clone();
                     async move { c.authed(&t).files(q).await }
                 })
@@ -4156,13 +4156,13 @@ async fn file(ctx: &mut Ctx, args: &[String]) -> R<i32> {
             a.at_most(1)?;
             let id = a.req(0, "file id")?;
             let f = if sub == "keep" {
-                ctx.call(&format!("POST /api/v2/files/{id}/keep"), |c, t| {
+                ctx.call(&format!("POST /api/files/{id}/keep"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).keep_file(&id).await }
                 })
                 .await?
             } else {
-                ctx.call(&format!("GET /api/v2/files/{id}"), |c, t| {
+                ctx.call(&format!("GET /api/files/{id}"), |c, t| {
                     let id = id.clone();
                     async move { c.authed(&t).file(&id).await }
                 })
@@ -4270,7 +4270,7 @@ fn save_path(ctx: &Ctx, f: &FileInfo, out: Option<&str>, index: usize) -> R<Path
     })
 }
 
-/// Downloads a file through Extend (`GET /api/v2/files/{file_id}/content`), which reads it from
+/// Downloads a file through Extend (`GET /api/files/{file_id}/content`), which reads it from
 /// Briefcase as the caller, and streams it to disk.
 async fn save_file(ctx: &mut Ctx, f: &FileInfo, out: Option<&str>, index: usize) -> R<Saved> {
     let path = save_path(ctx, f, out, index)?;
@@ -4290,7 +4290,7 @@ async fn save_file(ctx: &mut Ctx, f: &FileInfo, out: Option<&str>, index: usize)
     };
     let t = Instant::now();
     let mut dl = ctx
-        .call(&format!("GET /api/v2/files/{id}/content"), |c, tok| {
+        .call(&format!("GET /api/files/{id}/content"), |c, tok| {
             let id = id.clone();
             async move { c.authed(&tok).file_download(&id, None).await }
         })
@@ -4359,7 +4359,7 @@ async fn report(ctx: &mut Ctx, args: &[String]) -> R<i32> {
         context,
     };
     let r = ctx
-        .call("POST /api/v2/reports", |c, t| {
+        .call("POST /api/reports", |c, t| {
             let input = input.clone();
             async move { c.authed(&t).report(&input).await }
         })
@@ -4745,7 +4745,7 @@ async fn device_command(ctx: &mut Ctx, name: &str, raw: Vec<String>) -> R<i32> {
             }
         }
     };
-    let label = format!("POST /api/v2/sessions/{sid}/commands");
+    let label = format!("POST /api/sessions/{sid}/commands");
     let run = ctx.call(&label, |c, t| {
         let (sid, req) = (sid.clone(), req.clone());
         async move { c.authed(&t).run(&sid, &req).await }

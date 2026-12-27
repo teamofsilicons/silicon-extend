@@ -36,7 +36,7 @@ production):
 
   The CLI signs in to it exactly as it signs in to Silicon Accounts. `POST /dev/accounts/slt` (same
   body) mints a short-lived token for Extend, as `silicon-accounts login --app extend -q` does, and
-  the stand-in's `/dev/accounts/v1/oauth/token` exchanges and refreshes it:
+  the stand-in's `/dev/accounts/oauth/token` exchanges and refreshes it:
 
   ```sh
   export SILICON_EXTEND_BACKEND_URL=http://127.0.0.1:8480 SILICON_ACCOUNTS_BACKEND_URL=http://127.0.0.1:8480/dev/accounts

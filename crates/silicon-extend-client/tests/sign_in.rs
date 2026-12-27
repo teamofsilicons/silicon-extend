@@ -71,7 +71,7 @@ fn form_of(body: &str) -> HashMap<String, String> {
 async fn discovery(State(s): State<Shared>, headers: HeaderMap) -> Response {
     note_telemetry(&mut s.lock().unwrap(), "discovery", &headers);
     axum::Json(json!({"issuer": "https://accounts.example.org/", "authorization_endpoint": "https://accounts.example.org/authorize",
-        "token_endpoint": "https://accounts.example.org/v1/oauth/token", "jwks_uri": "https://accounts.example.org/.well-known/jwks.json"}))
+        "token_endpoint": "https://accounts.example.org/oauth/token", "jwks_uri": "https://accounts.example.org/.well-known/jwks.json"}))
     .into_response()
 }
 
@@ -176,9 +176,9 @@ async fn start(stub: Stub) -> (String, Shared) {
     let shared: Shared = Arc::new(Mutex::new(stub));
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(discovery))
-        .route("/v1/device/authorize", post(authorize))
-        .route("/v1/oauth/token", post(token))
-        .route("/v1/oauth/revoke", post(revoke))
+        .route("/device/authorize", post(authorize))
+        .route("/oauth/token", post(token))
+        .route("/oauth/revoke", post(revoke))
         .with_state(shared.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());

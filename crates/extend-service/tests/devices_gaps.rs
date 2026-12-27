@@ -89,7 +89,7 @@ impl FakeDevice {
         let client = &env.client;
         let e = client.enroll(&enrollment(os)).await.unwrap();
         let mut ews = ws_connect(
-            &client.ws_url(&format!("/api/v1/enrollments/{}/connect", e.enrollment_id)),
+            &client.ws_url(&format!("/api/enrollments/{}/connect", e.enrollment_id)),
             &format!("Extend-Enrollment {}", e.enrollment_secret),
         )
         .await;
@@ -114,7 +114,7 @@ impl FakeDevice {
         };
         let mut d = FakeDevice {
             ws: ws_connect(
-                &client.ws_url("/api/v1/device/connect"),
+                &client.ws_url("/api/device/connect"),
                 &format!("Extend-Device {credential}"),
             )
             .await,
@@ -378,7 +378,7 @@ async fn removed_device_stays_readable_to_its_owner() {
     let e = api_err(c.devices_including_removed(DeviceQuery::default()).await);
     assert_eq!(e.code, ErrorCode::InvalidInput);
     let raw = reqwest::Client::new()
-        .get(format!("{}/api/v2/devices?include_removed=maybe", env.base))
+        .get(format!("{}/api/devices?include_removed=maybe", env.base))
         .bearer_auth(&alice)
         .send()
         .await

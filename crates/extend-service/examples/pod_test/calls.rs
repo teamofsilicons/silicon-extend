@@ -165,12 +165,12 @@ fn text(v: &Value) -> String {
 
 /// A device, paired by `owner`, and its key.
 async fn paired(c: &mut Calls<'_>, owner: &str, os: &str, claim: Value) -> anyhow::Result<(String, String)> {
-    let enroll = r("POST", "/api/v1/enrollments", &[]);
+    let enroll = r("POST", "/api/enrollments", &[]);
     let e = c
         .call(
             "a device",
             enroll,
-            "/api/v1/enrollments",
+            "/api/enrollments",
             "",
             data("enrollment", json!({"os": os, "app_version": "1.2.0"})),
             &[201],
@@ -181,8 +181,8 @@ async fn paired(c: &mut Calls<'_>, owner: &str, os: &str, claim: Value) -> anyho
     let p = c
         .call(
             "a device",
-            r("POST", "/api/v2/pairings", &[]),
-            "/api/v2/pairings",
+            r("POST", "/api/pairings", &[]),
+            "/api/pairings",
             owner,
             data("pairing", claim),
             &[201],
@@ -193,8 +193,8 @@ async fn paired(c: &mut Calls<'_>, owner: &str, os: &str, claim: Value) -> anyho
     let state = c
         .call(
             "a device",
-            r("GET", "/api/v1/enrollments/{enrollment_id}", &[]),
-            &format!("/api/v1/enrollments/{id}"),
+            r("GET", "/api/enrollments/{enrollment_id}", &[]),
+            &format!("/api/enrollments/{id}"),
             &secret,
             None,
             &[200],
@@ -248,14 +248,14 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     );
     c.call(
         "on an empty database",
-        r("GET", "/api/v1/device", &[]),
-        "/api/v1/device",
+        r("GET", "/api/device", &[]),
+        "/api/device",
         &unknown,
         None,
         &[503],
     )
     .await;
-    let got = socket(&format!("{}/api/v1/device/connect", t.copies[0]), &unknown)
+    let got = socket(&format!("{}/api/device/connect", t.copies[0]), &unknown)
         .await
         .err();
     if got != Some(503) {
@@ -271,9 +271,8 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         ("/live", 204),
         ("/ready", 204),
         ("/openapi.json", 200),
-        ("/api/v1/contracts", 200),
-        ("/api/v2/contracts", 200),
-        ("/api/v2/accounts", 200),
+        ("/api/contracts", 200),
+        ("/api/accounts", 200),
     ] {
         c.call("open to everybody", r("GET", path, &[]), path, "", None, &[want])
             .await;
@@ -308,11 +307,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.seen.insert("ANY /api/v1/{*rest}".into());
 
     // Pairing.
-    let enroll = r("POST", "/api/v1/enrollments", &[]);
+    let enroll = r("POST", "/api/enrollments", &[]);
     c.call(
         "with wrong input",
         enroll,
-        "/api/v1/enrollments",
+        "/api/enrollments",
         "",
         data("enrollment", json!({"os": "toaster", "app_version": "1.2.0"})),
         &[400, 422],
@@ -321,7 +320,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "too old",
         enroll,
-        "/api/v1/enrollments",
+        "/api/enrollments",
         "",
         data("enrollment", json!({"os": "macos", "app_version": "0.9.0"})),
         &[426],
@@ -331,7 +330,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         .call(
             "as it is meant",
             enroll,
-            "/api/v1/enrollments",
+            "/api/enrollments",
             "",
             data("enrollment", json!({"os": "macos", "app_version": "1.2.0"})),
             &[201],
@@ -347,18 +346,18 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         if secret.ends_with("aaaa") { "bbbb" } else { "aaaa" }
     );
     let values = [eid.as_str()];
-    let waiting = r("GET", "/api/v1/enrollments/{enrollment_id}", &values);
+    let waiting = r("GET", "/api/enrollments/{enrollment_id}", &values);
     c.four(
         waiting,
         &secret,
         Some((&other, &[401, 404])),
-        Some((format!("/api/v1/enrollments/{gone}"), None, &[404])),
+        Some((format!("/api/enrollments/{gone}"), None, &[404])),
         None,
         200,
     )
     .await;
-    let connect = format!("{}/api/v1/enrollments/{eid}/connect", t.copies[1]);
-    c.seen.insert("GET /api/v1/enrollments/{enrollment_id}/connect".into());
+    let connect = format!("{}/api/enrollments/{eid}/connect", t.copies[1]);
+    c.seen.insert("GET /api/enrollments/{enrollment_id}/connect".into());
     for (auth, want) in [("", 401), (other.as_str(), 404)] {
         let got = socket(&connect, auth).await.err();
         if got != Some(want) {
@@ -378,7 +377,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         Err(status) => c.wrong.push(format!("the pairing socket was refused with {status}")),
     }
     c.four(
-        r("DELETE", "/api/v1/enrollments/{enrollment_id}", &values),
+        r("DELETE", "/api/enrollments/{enrollment_id}", &values),
         &secret,
         Some((&other, &[401, 404])),
         None,
@@ -386,12 +385,12 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         204,
     )
     .await;
-    let pairings = r("POST", "/api/v2/pairings", &[]);
+    let pairings = r("POST", "/api/pairings", &[]);
     let claim = json!({"pairing_code": "ZZ99", "name": "Mac", "silicon_ids": []});
     c.call(
         "without a sign-in",
         pairings,
-        "/api/v2/pairings",
+        "/api/pairings",
         "",
         data("pairing", claim.clone()),
         &[401],
@@ -400,7 +399,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "as a Silicon",
         pairings,
-        "/api/v2/pairings",
+        "/api/pairings",
         &chef,
         data("pairing", claim.clone()),
         &[403],
@@ -409,7 +408,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "with wrong input",
         pairings,
-        "/api/v2/pairings",
+        "/api/pairings",
         &bob,
         data("pairing", claim),
         &[422],
@@ -419,7 +418,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "with a wrong code",
         pairings,
-        "/api/v2/pairings",
+        "/api/pairings",
         &bob,
         data("pairing", guess),
         &[404],
@@ -462,40 +461,40 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
 
     // Who is there.
     let mine = |name: &'static str| r("GET", name, &[]);
-    c.four(mine("/api/v2/me"), &alice, None, None, None, 200).await;
-    c.four(mine("/api/v2/organizations"), &alice, None, None, None, 200)
+    c.four(mine("/api/me"), &alice, None, None, None, 200).await;
+    c.four(mine("/api/organizations"), &alice, None, None, None, 200)
         .await;
     c.four(
-        mine("/api/v2/accounts/lookup"),
+        mine("/api/accounts/lookup"),
         &alice,
         None,
-        Some(("/api/v2/accounts/lookup".into(), None, &[422])),
+        Some(("/api/accounts/lookup".into(), None, &[422])),
         None,
         422,
     )
     .await;
     c.call(
         "as it is meant",
-        mine("/api/v2/accounts/lookup"),
-        "/api/v2/accounts/lookup?id=si:chef",
+        mine("/api/accounts/lookup"),
+        "/api/accounts/lookup?id=si:chef",
         &alice,
         None,
         &[200],
     )
     .await;
     c.four(
-        mine("/api/v2/people"),
+        mine("/api/people"),
         &alice,
         None,
-        Some(("/api/v2/people?limit=0".into(), None, &[422])),
+        Some(("/api/people?limit=0".into(), None, &[422])),
         None,
         200,
     )
     .await;
     c.call(
         "without a sign-in",
-        mine("/api/v2/people/resolve"),
-        "/api/v2/people/resolve?id=c:bob",
+        mine("/api/people/resolve"),
+        "/api/people/resolve?id=c:bob",
         "",
         None,
         &[401],
@@ -503,8 +502,8 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
     c.call(
         "with wrong input",
-        mine("/api/v2/people/resolve"),
-        "/api/v2/people/resolve?id=c:nobody-at-all",
+        mine("/api/people/resolve"),
+        "/api/people/resolve?id=c:nobody-at-all",
         &alice,
         None,
         &[404, 422],
@@ -512,8 +511,8 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
     c.call(
         "as it is meant",
-        mine("/api/v2/people/resolve"),
-        "/api/v2/people/resolve?id=c:bob",
+        mine("/api/people/resolve"),
+        "/api/people/resolve?id=c:bob",
         &alice,
         None,
         &[200],
@@ -521,15 +520,15 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
 
     // Contacts: nothing before the person connected them.
-    let contacts = r("GET", "/api/v2/contacts", &[]);
-    c.call("not connected", contacts, "/api/v2/contacts", &alice, None, &[403])
+    let contacts = r("GET", "/api/contacts", &[]);
+    c.call("not connected", contacts, "/api/contacts", &alice, None, &[403])
         .await;
     c.four(
-        r("PUT", "/api/v2/contacts/connection", &[]),
+        r("PUT", "/api/contacts/connection", &[]),
         &alice,
         None,
         Some((
-            "/api/v2/contacts/connection".into(),
+            "/api/contacts/connection".into(),
             data("connection", json!({"enabled": "maybe"})),
             &[422],
         )),
@@ -537,23 +536,23 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         200,
     )
     .await;
-    c.four(mine("/api/v2/contacts/connection"), &alice, None, None, None, 200)
+    c.four(mine("/api/contacts/connection"), &alice, None, None, None, 200)
         .await;
     c.four(
         contacts,
         &alice,
         Some((&bob, &[403])),
-        Some(("/api/v2/contacts?limit=500".into(), None, &[422])),
+        Some(("/api/contacts?limit=500".into(), None, &[422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("POST", "/api/v2/contacts", &[]),
+        r("POST", "/api/contacts", &[]),
         &alice,
         Some((&bob, &[403])),
         Some((
-            "/api/v2/contacts".into(),
+            "/api/contacts".into(),
             data("contact", json!({"id": "c:bob", "name": "", "trust": 1})),
             &[422],
         )),
@@ -562,23 +561,23 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("GET", "/api/v2/contacts/photos/{id}", &[&gone]),
+        r("GET", "/api/contacts/photos/{id}", &[&gone]),
         &alice,
         Some((&bob, &[403])),
-        Some(("/api/v2/contacts/photos/none".into(), None, &[400])),
+        Some(("/api/contacts/photos/none".into(), None, &[400])),
         None,
         200,
     )
     .await;
 
     // A device and its settings.
-    let no_device = "/api/v2/devices/d_none";
+    let no_device = "/api/devices/d_none";
     let dev = [mac.as_str()];
     c.four(
-        mine("/api/v2/devices"),
+        mine("/api/devices"),
         &alice,
         None,
-        Some(("/api/v2/devices?limit=1000".into(), None, &[422])),
+        Some(("/api/devices?limit=1000".into(), None, &[422])),
         None,
         200,
     )
@@ -586,8 +585,8 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     let theirs = c
         .call(
             "with somebody else's sign-in",
-            mine("/api/v2/devices"),
-            "/api/v2/devices",
+            mine("/api/devices"),
+            "/api/devices",
             &bob,
             None,
             &[200],
@@ -597,7 +596,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         c.wrong.push("somebody else's device is in the list".into());
     }
     c.four(
-        r("GET", "/api/v2/devices/{device_id}", &dev),
+        r("GET", "/api/devices/{device_id}", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((no_device.into(), None, &[404, 422])),
@@ -606,11 +605,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("PATCH", "/api/v2/devices/{device_id}", &dev),
+        r("PATCH", "/api/devices/{device_id}", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{mac}"),
+            format!("/api/devices/{mac}"),
             data("device", json!({"pair_ttl_days": -5})),
             &[422],
         )),
@@ -619,7 +618,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("GET", "/api/v2/devices/{device_id}/setup", &dev),
+        r("GET", "/api/devices/{device_id}/setup", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((format!("{no_device}/setup"), None, &[404, 422])),
@@ -629,11 +628,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
     let retry = [broken.as_str()];
     c.four(
-        r("POST", "/api/v2/devices/{device_id}/setup/retry", &retry),
+        r("POST", "/api/devices/{device_id}/setup/retry", &retry),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{broken}/setup/retry"),
+            format!("/api/devices/{broken}/setup/retry"),
             Some(json!({"step": "nothing"})),
             &[400],
         )),
@@ -641,14 +640,14 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         202,
     )
     .await;
-    let attach = r("POST", "/api/v2/devices/{device_id}/attachments", &dev);
+    let attach = r("POST", "/api/devices/{device_id}/attachments", &dev);
     let tv = c
         .four(
             attach,
             &alice,
             Some((&bob, &[403, 404])),
             Some((
-                format!("/api/v2/devices/{mac}/attachments"),
+                format!("/api/devices/{mac}/attachments"),
                 data("attachment", json!({"os": "tvos", "name": ""})),
                 &[422],
             )),
@@ -658,11 +657,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         .await;
     let tv = text(&tv["data"]["device_id"]);
     c.four(
-        r("POST", "/api/v2/devices/{device_id}/setup/code", &[&tv]),
+        r("POST", "/api/devices/{device_id}/setup/code", &[&tv]),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{tv}/setup/code"),
+            format!("/api/devices/{tv}/setup/code"),
             data("setup_code", json!({"code": "12"})),
             &[422],
         )),
@@ -671,7 +670,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("GET", "/api/v2/devices/{device_id}/access", &dev),
+        r("GET", "/api/devices/{device_id}/access", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((format!("{no_device}/access"), None, &[404, 422])),
@@ -682,12 +681,12 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.four(
         r(
             "PUT",
-            "/api/v2/devices/{device_id}/access/{silicon}",
+            "/api/devices/{device_id}/access/{silicon}",
             &[&mac, "si:sous"],
         ),
         &alice,
         Some((&bob, &[403, 404])),
-        Some((format!("/api/v2/devices/{mac}/access/c:bob"), None, &[404, 422])),
+        Some((format!("/api/devices/{mac}/access/c:bob"), None, &[404, 422])),
         None,
         200,
     )
@@ -695,13 +694,13 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.four(
         r(
             "DELETE",
-            "/api/v2/devices/{device_id}/access/{silicon}",
+            "/api/devices/{device_id}/access/{silicon}",
             &[&mac, "si:sous"],
         ),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{mac}/access/si:nobody-at-all"),
+            format!("/api/devices/{mac}/access/si:nobody-at-all"),
             None,
             &[404, 422],
         )),
@@ -711,19 +710,19 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
     c.call(
         "again",
-        r("PUT", "/api/v2/devices/{device_id}/access/{silicon}", &[]),
-        &format!("/api/v2/devices/{mac}/access/si:sous"),
+        r("PUT", "/api/devices/{device_id}/access/{silicon}", &[]),
+        &format!("/api/devices/{mac}/access/si:sous"),
         &alice,
         None,
         &[200],
     )
     .await;
     c.four(
-        r("PUT", "/api/v2/devices/{device_id}/teams", &[&shared]),
+        r("PUT", "/api/devices/{device_id}/teams", &[&shared]),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{shared}/teams"),
+            format!("/api/devices/{shared}/teams"),
             data("team_access", json!({"team_ids": ["nobody"]})),
             &[422],
         )),
@@ -733,30 +732,30 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
 
     // The Silicons somebody looks after.
-    c.four(mine("/api/v2/silicons"), &alice, Some((&chef, &[403])), None, None, 200)
+    c.four(mine("/api/silicons"), &alice, Some((&chef, &[403])), None, None, 200)
         .await;
     let chef_only = ["si:chef"];
     c.four(
-        r("GET", "/api/v2/silicons/{silicon}", &chef_only),
+        r("GET", "/api/silicons/{silicon}", &chef_only),
         &alice,
         Some((&bob, &[403])),
-        Some(("/api/v2/silicons/nonsense".into(), None, &[404, 422])),
+        Some(("/api/silicons/nonsense".into(), None, &[404, 422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("GET", "/api/v2/silicons/{silicon}/grants", &chef_only),
+        r("GET", "/api/silicons/{silicon}/grants", &chef_only),
         &alice,
         Some((&bob, &[403])),
-        Some(("/api/v2/silicons/nonsense/grants".into(), None, &[404, 422])),
+        Some(("/api/silicons/nonsense/grants".into(), None, &[404, 422])),
         None,
         200,
     )
     .await;
 
     // A session, its commands and files.
-    let sessions = r("POST", "/api/v2/sessions", &[]);
+    let sessions = r("POST", "/api/sessions", &[]);
     let start = data("session", json!({"device_id": mac}));
     let s = c
         .four(
@@ -764,7 +763,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
             &chef,
             Some((&stray, &[403, 404])),
             Some((
-                "/api/v2/sessions".into(),
+                "/api/sessions".into(),
                 data("session", json!({"device_id": 7})),
                 &[422],
             )),
@@ -775,7 +774,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "as a Carbon",
         sessions,
-        "/api/v2/sessions",
+        "/api/sessions",
         &alice,
         start.clone(),
         &[403],
@@ -784,30 +783,30 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     let sid = text(&s["data"]["session_id"]);
     let one = [sid.as_str()];
     c.four(
-        mine("/api/v2/sessions"),
+        mine("/api/sessions"),
         &chef,
         None,
-        Some(("/api/v2/sessions?limit=0".into(), None, &[422])),
+        Some(("/api/sessions?limit=0".into(), None, &[422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("GET", "/api/v2/sessions/{session_id}", &one),
+        r("GET", "/api/sessions/{session_id}", &one),
         &chef,
         Some((&stray, &[403, 404])),
-        Some(("/api/v2/sessions/s_none".into(), None, &[404, 422])),
+        Some(("/api/sessions/s_none".into(), None, &[404, 422])),
         None,
         200,
     )
     .await;
     let shot = c
         .four(
-            r("POST", "/api/v2/sessions/{session_id}/commands", &one),
+            r("POST", "/api/sessions/{session_id}/commands", &one),
             &chef,
             Some((&stray, &[403, 404])),
             Some((
-                format!("/api/v2/sessions/{sid}/commands"),
+                format!("/api/sessions/{sid}/commands"),
                 data("command", json!({"command": "dance-naked", "args": []})),
                 &[404, 422],
             )),
@@ -818,47 +817,47 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     let file = text(&shot["data"]["files"][0]["file_id"]);
     let kept = [file.as_str()];
     c.four(
-        mine("/api/v2/files"),
+        mine("/api/files"),
         &chef,
         None,
-        Some(("/api/v2/files?limit=0".into(), None, &[422])),
+        Some(("/api/files?limit=0".into(), None, &[422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("GET", "/api/v2/files/{file_id}", &kept),
-        &chef,
-        Some((&stray, &[403, 404])),
-        Some((format!("/api/v2/files/{gone}"), None, &[404])),
-        None,
-        200,
-    )
-    .await;
-    c.four(
-        r("GET", "/api/v2/files/{file_id}/content", &kept),
+        r("GET", "/api/files/{file_id}", &kept),
         &chef,
         Some((&stray, &[403, 404])),
-        Some((format!("/api/v2/files/{gone}/content"), None, &[404])),
+        Some((format!("/api/files/{gone}"), None, &[404])),
         None,
         200,
     )
     .await;
     c.four(
-        r("POST", "/api/v2/files/{file_id}/keep", &kept),
+        r("GET", "/api/files/{file_id}/content", &kept),
         &chef,
         Some((&stray, &[403, 404])),
-        Some((format!("/api/v2/files/{gone}/keep"), None, &[404])),
+        Some((format!("/api/files/{gone}/content"), None, &[404])),
         None,
         200,
     )
     .await;
     c.four(
-        r("POST", "/api/v2/sessions/{session_id}/takeover", &one),
+        r("POST", "/api/files/{file_id}/keep", &kept),
+        &chef,
+        Some((&stray, &[403, 404])),
+        Some((format!("/api/files/{gone}/keep"), None, &[404])),
+        None,
+        200,
+    )
+    .await;
+    c.four(
+        r("POST", "/api/sessions/{session_id}/takeover", &one),
         &chef,
         Some((&stray, &[403, 404])),
         Some((
-            format!("/api/v2/sessions/{sid}/takeover"),
+            format!("/api/sessions/{sid}/takeover"),
             data("takeover", json!({"reason": ""})),
             &[422],
         )),
@@ -867,30 +866,30 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("GET", "/api/v2/sessions/{session_id}/takeover", &one),
+        r("GET", "/api/sessions/{session_id}/takeover", &one),
         &chef,
         Some((&stray, &[403, 404])),
-        Some(("/api/v2/sessions/s_none/takeover".into(), None, &[404, 422])),
+        Some(("/api/sessions/s_none/takeover".into(), None, &[404, 422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("DELETE", "/api/v2/sessions/{session_id}/takeover", &one),
+        r("DELETE", "/api/sessions/{session_id}/takeover", &one),
         &chef,
         Some((&stray, &[403, 404])),
-        Some(("/api/v2/sessions/s_none/takeover".into(), None, &[404, 422])),
+        Some(("/api/sessions/s_none/takeover".into(), None, &[404, 422])),
         None,
         204,
     )
     .await;
-    let ask = r("POST", "/api/v2/devices/{device_id}/requests", &dev);
+    let ask = r("POST", "/api/devices/{device_id}/requests", &dev);
     c.four(
         ask,
         &sous,
         Some((&stray, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{mac}/requests"),
+            format!("/api/devices/{mac}/requests"),
             data("request", json!({"reason": ""})),
             &[422],
         )),
@@ -899,7 +898,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("GET", "/api/v2/devices/{device_id}/requests", &dev),
+        r("GET", "/api/devices/{device_id}/requests", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((format!("{no_device}/requests"), None, &[404, 422])),
@@ -908,36 +907,36 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        mine("/api/v2/requests"),
+        mine("/api/requests"),
         &sous,
         None,
-        Some(("/api/v2/requests?direction=up".into(), None, &[422])),
+        Some(("/api/requests?direction=up".into(), None, &[422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("GET", "/api/v2/devices/{device_id}/activity", &dev),
+        r("GET", "/api/devices/{device_id}/activity", &dev),
         &alice,
         Some((&bob, &[403, 404])),
-        Some((format!("/api/v2/devices/{mac}/activity?limit=0"), None, &[422])),
+        Some((format!("/api/devices/{mac}/activity?limit=0"), None, &[422])),
         None,
         200,
     )
     .await;
     c.four(
-        r("POST", "/api/v2/sessions/{session_id}/end", &one),
+        r("POST", "/api/sessions/{session_id}/end", &one),
         &chef,
         Some((&stray, &[403, 404])),
-        Some(("/api/v2/sessions/s_none/end".into(), None, &[404, 422])),
+        Some(("/api/sessions/s_none/end".into(), None, &[404, 422])),
         None,
         200,
     )
     .await;
-    c.call("a session", sessions, "/api/v2/sessions", &chef, start.clone(), &[201])
+    c.call("a session", sessions, "/api/sessions", &chef, start.clone(), &[201])
         .await;
     c.four(
-        r("POST", "/api/v2/devices/{device_id}/stop", &dev),
+        r("POST", "/api/devices/{device_id}/stop", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((format!("{no_device}/stop"), None, &[404, 422])),
@@ -950,7 +949,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     let app = format!("Extend-Device {key}");
     let other_app = "Extend-Device nonsense";
     c.four(
-        r("GET", "/api/v1/device", &[]),
+        r("GET", "/api/device", &[]),
         &app,
         Some((other_app, &[401])),
         None,
@@ -961,26 +960,26 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     let banner = Some(json!({"in_use_indicator": "hidden"}));
     let wrong_banner = Some(json!({"in_use_indicator": 7}));
     c.four(
-        r("PATCH", "/api/v1/device", &[]),
+        r("PATCH", "/api/device", &[]),
         &app,
         Some((other_app, &[401])),
-        Some(("/api/v1/device".into(), wrong_banner.clone(), &[400, 422])),
+        Some(("/api/device".into(), wrong_banner.clone(), &[400, 422])),
         banner.clone(),
         200,
     )
     .await;
     let on_tv = [tv.as_str()];
     c.four(
-        r("PATCH", "/api/v1/device/attachments/{device_id}", &on_tv),
+        r("PATCH", "/api/device/attachments/{device_id}", &on_tv),
         &app,
         Some((other_app, &[401])),
-        Some((format!("/api/v1/device/attachments/{broken}"), banner.clone(), &[404])),
+        Some((format!("/api/device/attachments/{broken}"), banner.clone(), &[404])),
         banner,
         200,
     )
     .await;
     c.four(
-        r("POST", "/api/v1/device/stop", &[]),
+        r("POST", "/api/device/stop", &[]),
         &app,
         Some((other_app, &[401])),
         None,
@@ -989,7 +988,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("POST", "/api/v1/device/enrollments", &[]),
+        r("POST", "/api/device/enrollments", &[]),
         &app,
         Some((other_app, &[401])),
         None,
@@ -997,9 +996,9 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         201,
     )
     .await;
-    c.seen.insert("GET /api/v1/device/connect".into()); // its two sockets are open; refused ones:
+    c.seen.insert("GET /api/device/connect".into()); // its two sockets are open; refused ones:
     for auth in ["", other_app] {
-        let got = socket(&format!("{}/api/v1/device/connect", t.copies[0]), auth)
+        let got = socket(&format!("{}/api/device/connect", t.copies[0]), auth)
             .await
             .err();
         if got != Some(401) {
@@ -1007,7 +1006,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
                 .push(format!("the device socket with {auth:?} gave {got:?} instead of 401"));
         }
     }
-    c.seen.insert("PUT /api/v1/device/artifacts/{upload_id}".into()); // the screenshot above used it
+    c.seen.insert("PUT /api/device/artifacts/{upload_id}".into()); // the screenshot above used it
     for (auth, sha, want) in [
         ("", "00", 401u16),
         (other_app, "00", 401),
@@ -1016,7 +1015,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     ] {
         let mut q = t
             .http
-            .put(format!("{}/api/v1/device/artifacts/{gone}", t.copies[1]))
+            .put(format!("{}/api/device/artifacts/{gone}", t.copies[1]))
             .header("x-file-name", "a.png")
             .body("abc");
         if !auth.is_empty() {
@@ -1040,7 +1039,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         d.on.lock().unwrap().is_none()
     })
     .await?;
-    let wake = r("POST", "/api/v2/devices/{device_id}/wake-requests", &dev);
+    let wake = r("POST", "/api/devices/{device_id}/wake-requests", &dev);
     let reason = data("wake_request", json!({"reason": "The report is due."}));
     let w = c
         .four(
@@ -1048,7 +1047,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
             &chef,
             Some((&stray, &[403, 404])),
             Some((
-                format!("/api/v2/devices/{mac}/wake-requests"),
+                format!("/api/devices/{mac}/wake-requests"),
                 data("wake_request", json!({"reason": ""})),
                 &[422],
             )),
@@ -1057,10 +1056,10 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         )
         .await;
     c.four(
-        r("GET", "/api/v2/devices/{device_id}/wake-requests", &dev),
+        r("GET", "/api/devices/{device_id}/wake-requests", &dev),
         &alice,
         Some((&bob, &[403, 404])),
-        Some((format!("/api/v2/devices/{mac}/wake-requests?limit=0"), None, &[422])),
+        Some((format!("/api/devices/{mac}/wake-requests?limit=0"), None, &[422])),
         None,
         200,
     )
@@ -1069,12 +1068,12 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.four(
         r(
             "DELETE",
-            "/api/v2/devices/{device_id}/wake-requests/{wake_id}",
+            "/api/devices/{device_id}/wake-requests/{wake_id}",
             &[&mac, &wid],
         ),
         &chef,
         Some((&stray, &[403, 404])),
-        Some((format!("/api/v2/devices/{mac}/wake-requests/{gone}"), None, &[404])),
+        Some((format!("/api/devices/{mac}/wake-requests/{gone}"), None, &[404])),
         None,
         204,
     )
@@ -1091,19 +1090,19 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     .await;
     c.call(
         "the owner answers an open wake request",
-        r("POST", "/api/v2/devices/{device_id}/wake-requests/answer", &dev),
-        &format!("/api/v2/devices/{mac}/wake-requests/answer"),
+        r("POST", "/api/devices/{device_id}/wake-requests/answer", &dev),
+        &format!("/api/devices/{mac}/wake-requests/answer"),
         &alice,
         data("wake_answer", json!({"answer": "woken"})),
         &[200],
     )
     .await;
     c.four(
-        r("POST", "/api/v2/devices/{device_id}/wake-requests/answer", &dev),
+        r("POST", "/api/devices/{device_id}/wake-requests/answer", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{mac}/wake-requests/answer"),
+            format!("/api/devices/{mac}/wake-requests/answer"),
             data("wake_answer", json!({"answer": "perhaps"})),
             &[409, 422],
         )),
@@ -1112,11 +1111,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("PUT", "/api/v2/devices/{device_id}/wake-settings", &dev),
+        r("PUT", "/api/devices/{device_id}/wake-settings", &dev),
         &alice,
         Some((&bob, &[403, 404])),
         Some((
-            format!("/api/v2/devices/{mac}/wake-settings"),
+            format!("/api/devices/{mac}/wake-settings"),
             data("wake_settings", json!({"muted": "a bit"})),
             &[422],
         )),
@@ -1124,11 +1123,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         200,
     )
     .await;
-    c.four(mine("/api/v2/ting-registration"), &alice, None, None, None, 200)
+    c.four(mine("/api/ting-registration"), &alice, None, None, None, 200)
         .await;
     // Tings are off, as on the live server.
     c.four(
-        r("PUT", "/api/v2/ting-registration", &[]),
+        r("PUT", "/api/ting-registration", &[]),
         &alice,
         None,
         None,
@@ -1136,11 +1135,11 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         503,
     )
     .await;
-    let report = r("POST", "/api/v2/reports", &[]);
+    let report = r("POST", "/api/reports", &[]);
     c.call(
         "without a sign-in",
         report,
-        "/api/v2/reports",
+        "/api/reports",
         "",
         data("report", json!({"message": "x", "client_version": "4.2.0"})),
         &[401],
@@ -1149,7 +1148,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "with wrong input",
         report,
-        "/api/v2/reports",
+        "/api/reports",
         &alice,
         data("report", json!({"message": "", "client_version": "4.2.0"})),
         &[422],
@@ -1159,7 +1158,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.call(
         "as it is meant",
         report,
-        "/api/v2/reports",
+        "/api/reports",
         &alice,
         data("report", json!({"message": "A test.", "client_version": "4.2.0"})),
         &[202],
@@ -1178,8 +1177,8 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     let dave = bearer("c:dave")?;
-    let me = r("GET", "/api/v2/me", &[]);
-    c.call("before the event", me, "/api/v2/me", &dave, None, &[200]).await;
+    let me = r("GET", "/api/me", &[]);
+    c.call("before the event", me, "/api/me", &dave, None, &[200]).await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     for (secret, want, then) in [
         ("whsec_somebody_else_123456", 401u16, 200u16),
@@ -1191,7 +1190,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
                 "an event signed with {secret:.12} gave {got} instead of {want}"
             ));
         }
-        c.call("after the event", me, "/api/v2/me", &dave, None, &[then]).await;
+        c.call("after the event", me, "/api/me", &dave, None, &[then]).await;
     }
     for path in ["/webhook", "/webhook/"] {
         c.call("retired", r("POST", path, &[]), path, "", Some(json!({})), &[410])
@@ -1216,18 +1215,18 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     c.four(
         r(
             "DELETE",
-            "/api/v2/silicons/{silicon}/grants/{device_id}",
+            "/api/silicons/{silicon}/grants/{device_id}",
             &["si:sous", &mac],
         ),
         &alice,
         Some((&bob, &[403, 404])),
-        Some(("/api/v2/silicons/si:sous/grants/d_none".into(), None, &[404, 422])),
+        Some(("/api/silicons/si:sous/grants/d_none".into(), None, &[404, 422])),
         None,
         204,
     )
     .await;
     c.four(
-        r("DELETE", "/api/v2/devices/{device_id}", &retry),
+        r("DELETE", "/api/devices/{device_id}", &retry),
         &alice,
         Some((&bob, &[403, 404])),
         Some((no_device.into(), None, &[404, 422])),
@@ -1236,7 +1235,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
     )
     .await;
     c.four(
-        r("DELETE", "/api/v1/device", &[]),
+        r("DELETE", "/api/device", &[]),
         &app,
         Some((other_app, &[401])),
         None,
@@ -1244,7 +1243,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
         204,
     )
     .await;
-    c.four(r("POST", "/api/v2/auth/logout", &[]), &bob, None, None, None, 204)
+    c.four(r("POST", "/api/auth/logout", &[]), &bob, None, None, None, 204)
         .await;
 
     let all = routes();

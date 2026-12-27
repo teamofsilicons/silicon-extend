@@ -9,7 +9,7 @@
 //!
 //! Two Carbons may carry the same TV through the same computer (each through their own pair):
 //! two device ids, one physical device. The drivers report a stable hardware id; the agent sends
-//! only `hardware_key`, an HMAC of it keyed with the world's salt from `GET /api/v1/device`, so the
+//! only `hardware_key`, an HMAC of it keyed with the world's salt from `GET /api/device`, so the
 //! service can link the two without ever seeing the id, and the two ids share one driver here, so
 //! the second Carbon doesn't pair the TV a second time. A request to wake a carried device has it
 //! checked every 5 s until the request ends.
@@ -146,7 +146,7 @@ impl HostedRegistry {
         }
     }
 
-    /// The world's salt, from `GET /api/v1/device`. Everything is reported again when it changes.
+    /// The world's salt, from `GET /api/device`. Everything is reported again when it changes.
     pub fn set_salt(&self, salt: Option<String>) {
         let changed = {
             let mut s = self.salt.lock().unwrap();

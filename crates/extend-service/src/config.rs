@@ -299,7 +299,7 @@ impl Config {
     /// Accounts had then: they are translated here, when read, and stay as they are in the database.
     pub fn photo_link(&self, saved: Option<String>) -> Option<String> {
         saved.map(|url| match url.strip_prefix(PHOTOS_BEFORE) {
-            Some(photo) => format!("{}/v1/photos/{photo}", self.accounts_backend_url.trim_end_matches('/')),
+            Some(photo) => format!("{}/photos/{photo}", self.accounts_backend_url.trim_end_matches('/')),
             None => url,
         })
     }
@@ -827,7 +827,7 @@ mod tests {
         let read = |saved: &str| c.photo_link(Some(saved.to_owned())).unwrap();
         assert_eq!(
             read("https://accounts.teamofsilicons.com/v1/photos/a1b2?v=3"),
-            "https://backend.accounts.teamofsilicons.com/v1/photos/a1b2?v=3"
+            "https://backend.accounts.teamofsilicons.com/photos/a1b2?v=3"
         );
         for untouched in [
             "https://backend.accounts.teamofsilicons.com/v1/photos/a1b2",

@@ -34,9 +34,9 @@ extend-agent run --headless       # servers and CI: no UI, status lines on stdou
 extend-agent run [--autostart | --no-autostart]   # also turn start at login on or off, for good
 extend-agent status [--json]      # what the running app is doing (reads {state}/status.json)
 extend-agent probe [--json]       # what this computer can do right now (the `hello` it would send)
-extend-agent stop                 # Stop the Silicon using this computer (POST /api/v1/device/stop)
+extend-agent stop                 # Stop the Silicon using this computer (POST /api/device/stop)
 extend-agent revoke [--device ID] [--yes]  # Revoke one Carbon's pair, after a typed confirmation
-                                  # (DELETE /api/v1/device); --device when several Carbons paired it
+                                  # (DELETE /api/device); --device when several Carbons paired it
 extend-agent install-autostart [--headless] [--systemd]   # start at login (remembered)
 extend-agent uninstall-autostart                          # stop starting at login (remembered)
 extend-agent exec [--session a3f] [--timeout-ms N] [--out DIR] [--end-session] <command> [args…]
@@ -85,7 +85,7 @@ The state lives in `{home}/.extend-agent/`. The directory is 0700 and every file
 
 ## The protocol, as implemented
 
-- **Enrollment.** The agent sends `POST /api/v1/enrollments` with the OS, OS version, model, app
+- **Enrollment.** The agent sends `POST /api/enrollments` with the OS, OS version, model, app
   version and device engine version, then opens the enrollment socket with `Extend-Enrollment`. It
   follows `code` rotations and answers `ping` with `pong`. On `paired` it stores the credential and
   moves to the device socket. If the socket drops, it reconnects with backoff and first polls
@@ -93,7 +93,7 @@ The state lives in `{home}/.extend-agent/`. The directory is 0700 and every file
   starts a new enrollment. A code that expires without a rotation triggers a re-read. On quit it
   sends `DELETE /enrollments/{id}`.
 - **Device socket.** It connects with `Authorization: Extend-Device …` and
-  `Silicon-Extend-API-Version: 1`, and sends `hello` first. It then reads `GET /api/v1/device` for
+  `Silicon-Extend-API-Version: 1`, and sends `hello` first. It then reads `GET /api/device` for
   the name, owner, team, in-use state and environment, and re-reads it on `refresh`.
   - It reconnects with exponential backoff from 1 s to 60 s with full jitter. The backoff resets
     after a connection stays up for 60 s.
@@ -122,7 +122,7 @@ The state lives in `{home}/.extend-agent/`. The directory is 0700 and every file
   - **Attachments.** Each attachment is decoded into `work/<id>/attachments/`. Every
     `attachment:<name>` argument, and every `--flag=attachment:<name>`, becomes that local path.
   - **Files.** Each file is uploaded with the next unused upload id
-    (`PUT /api/v1/device/artifacts/{id}` with `Content-Type`, `X-Content-SHA256` and
+    (`PUT /api/device/artifacts/{id}` with `Content-Type`, `X-Content-SHA256` and
     `X-File-Name`), retried on network and 5xx errors, before the `result` is sent. An upload
     that fails makes the result `ok:false` with `upload_failed`. Files beyond the upload ids are
     named in the text.
@@ -171,13 +171,13 @@ The state lives in `{home}/.extend-agent/`. The directory is 0700 and every file
   carried for. Revoke pair, `unpaired`, and a taken-over connection (Reconnect) are per pair, and
   never touch the others.
 - **Pair with another Carbon.** After the window's shared-computer warning, the agent asks for a
-  code with any live pair's credential (`POST /api/v1/device/enrollments`) and shows it in its own
+  code with any live pair's credential (`POST /api/device/enrollments`) and shows it in its own
   card while the computer stays paired. A 1.0 service answers 404: "Extend on the service is too
   old for this". A claimed code adds a pair and connects it.
 - **Carried devices under several Carbons.** Each pair's greeting attaches only that Carbon's
   carried devices, and a reconnect reconciles only those. Drivers report a stable hardware id;
   `attached` carries `hardware_key = hex(HMAC-SHA256(hardware_salt, driver:id))` with the world's
-  salt from `GET /api/v1/device`, never the raw id, and two ids with one key share one driver here.
+  salt from `GET /api/device`, never the raw id, and two ids with one key share one driver here.
 - **Credential rotation.** A `credential` frame is stored (the old one kept as a fallback) before
   `credential_saved` goes back. The next connection uses the new one; if the service never took it,
   the app falls back to the old one.

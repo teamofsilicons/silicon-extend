@@ -184,7 +184,7 @@ class FramesTest {
 
     @Test
     fun awakeFramesMatchTheFixture() {
-        // contracts/v1/device/android.device.socket.wake.json
+        // contracts/device/android.device.socket.wake.json
         assertEquals(
             json("""{"type":"awake","awake":false,"sleep_state":"screen_off","run":"0192f3a4-5b6c-7d8e-9f00-112233445566","seq":1}"""),
             json(Frames.encode(DeviceFrame.Awake(false, "screen_off", null, "0192f3a4-5b6c-7d8e-9f00-112233445566", 1))),

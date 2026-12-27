@@ -15,7 +15,7 @@ async fn removed_selection_route_returns_not_found_without_affecting_device_comm
     let (status, started) = session(&env, &chef, &device).await;
     assert_eq!(status, 201, "{started}");
     let id = started["data"]["session_id"].as_str().unwrap();
-    let path = format!("/api/v2/sessions/{id}");
+    let path = format!("/api/sessions/{id}");
 
     for token in [&chef, "invalid-token"] {
         let (status, answer) = api(

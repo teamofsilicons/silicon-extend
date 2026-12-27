@@ -11,7 +11,7 @@ async fn attach(env: &Env, token: &str, host: &str, name: &str) -> String {
     let (status, body) = api(
         env,
         "POST",
-        &format!("/api/v2/devices/{host}/attachments"),
+        &format!("/api/devices/{host}/attachments"),
         token,
         Some(json!({"type": "attachment", "data": {"os": "tvos", "name": name}})),
     )
@@ -113,7 +113,7 @@ async fn removal_is_reconciled(app_version: &str) {
     let (status, body) = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{sid}/commands"),
+        &format!("/api/sessions/{sid}/commands"),
         &sous,
         Some(json!({"type": "command", "data": {"command": "home", "args": []}})),
     )
@@ -126,7 +126,7 @@ async fn removal_is_reconciled(app_version: &str) {
     );
     assert!(other_app.of("session_ended").is_empty());
     assert!(!other_app.is_closed());
-    let (status, body) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &sous, None).await;
+    let (status, body) = api(&env, "GET", &format!("/api/sessions/{sid}"), &sous, None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["data"]["state"], "active", "{body}");
 }
@@ -163,7 +163,7 @@ async fn removing_a_host_includes_an_attachment_committing_while_it_waits_for_th
     let base = env.base.clone();
     let removing = tokio::spawn(async move {
         reqwest::Client::new()
-            .delete(format!("{base}/api/v2/devices/{host}"))
+            .delete(format!("{base}/api/devices/{host}"))
             .bearer_auth(alice)
             .send()
             .await

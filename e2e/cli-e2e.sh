@@ -95,7 +95,7 @@ as alice device access ls "$DEV" | grep -q si:chef && ok "access list shows si:c
 
 # ── Silicon uses it ──
 as chef device ls | grep -q "$DEV" && ok "Silicon lists the device it has access to"
-as chef -v device ls 2>&1 >/dev/null | grep -q "GET /api/v2/devices: ok in" && ok "-v shows each call and its time on stderr"
+as chef -v device ls 2>&1 >/dev/null | grep -q "GET /api/devices: ok in" && ok "-v shows each call and its time on stderr"
 as chef device show "$DEV" | grep -q "terminal" && ok "device show lists terminal for a computer"
 SID=$(as chef session new "$DEV" --connect 2>/dev/null)
 [ ${#SID} -ge 3 ] && ok "session $SID started and connected"

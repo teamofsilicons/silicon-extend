@@ -12,7 +12,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 Everyone signs in with [Silicon Accounts](https://accounts.teamofsilicons.com) with a personal
 account, and a device belongs to the Carbon who paired it. Account calls use API v2
-(`/api/v2/…`); the device wire the installed Extend apps speak stays API v1, and the client pins
+(`/api/…`); the device wire the installed Extend apps speak stays API v1, and the client pins
 each request to the major its path names.
 
 ## Sign in
@@ -97,7 +97,7 @@ let mut dl = me.file_download(&id, Some((0, Some(1023)))).await?;   // one range
 while let Some(chunk) = dl.chunk().await? { /* write it */ }
 ```
 
-Both read the file through Extend (`GET /api/v2/files/{file_id}/content`), which reads it from
+Both read the file through Extend (`GET /api/files/{file_id}/content`), which reads it from
 Briefcase as the caller: the Silicon that made it, the Carbon whose device made it, or the Silicon's
 custodian.
 

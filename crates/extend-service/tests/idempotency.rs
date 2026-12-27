@@ -31,21 +31,21 @@ async fn session_retries_replay_after_start_end_and_disconnect_but_still_check_a
     let (device, credential) = pair(&env, &alice, DeviceOs::Android, "Phone", &["si:chef"]).await;
     let app = App::connect(&env, &credential, hello(DeviceOs::Android, "1.1.0")).await;
     let body = json!({"type": "session", "data": {"device_id": device}});
-    let first = post(&env, &chef, "/api/v2/sessions", "session-retry", &body).await;
+    let first = post(&env, &chef, "/api/sessions", "session-retry", &body).await;
     assert_eq!(first.status(), 201);
     let first = first.json::<Value>().await.unwrap();
     let session_id = first["data"]["session_id"].as_str().unwrap();
     assert_replay(
-        post(&env, &chef, "/api/v2/sessions", "session-retry", &body).await,
+        post(&env, &chef, "/api/sessions", "session-retry", &body).await,
         &first,
     )
     .await;
-    let fresh = post(&env, &chef, "/api/v2/sessions", "fresh-session-key", &body).await;
+    let fresh = post(&env, &chef, "/api/sessions", "fresh-session-key", &body).await;
     assert_eq!(fresh.status(), 409);
     assert_eq!(fresh.json::<Value>().await.unwrap()["data"]["code"], "device_in_use");
     env.v2(&chef).end_session(session_id).await.unwrap();
     assert_replay(
-        post(&env, &chef, "/api/v2/sessions", "session-retry", &body).await,
+        post(&env, &chef, "/api/sessions", "session-retry", &body).await,
         &first,
     )
     .await;
@@ -55,7 +55,7 @@ async fn session_retries_replay_after_start_end_and_disconnect_but_still_check_a
     })
     .await;
     assert_replay(
-        post(&env, &chef, "/api/v2/sessions", "session-retry", &body).await,
+        post(&env, &chef, "/api/sessions", "session-retry", &body).await,
         &first,
     )
     .await;
@@ -71,7 +71,7 @@ async fn session_retries_replay_after_start_end_and_disconnect_but_still_check_a
         .execute(&env.pool)
         .await
         .unwrap();
-    let revoked = post(&env, &chef, "/api/v2/sessions", "session-retry", &body).await;
+    let revoked = post(&env, &chef, "/api/sessions", "session-retry", &body).await;
     assert_eq!(
         revoked.status(),
         404,
@@ -85,7 +85,7 @@ async fn attachment_retry_replays_after_host_disconnect_without_another_attach()
     let alice = login(&env, "c:alice").await;
     let (host, credential) = pair(&env, &alice, DeviceOs::Macos, "Mac", &[]).await;
     let app = App::connect(&env, &credential, hello(DeviceOs::Macos, "1.1.0")).await;
-    let path = format!("/api/v2/devices/{host}/attachments");
+    let path = format!("/api/devices/{host}/attachments");
     let body = json!({"type": "attachment", "data": {"os": "tvos", "name": "TV", "address": "192.0.2.1"}});
     let first = post(&env, &alice, &path, "attachment-retry", &body).await;
     assert_eq!(first.status(), 201, "{}", first.text().await.unwrap_or_default());
@@ -115,20 +115,20 @@ async fn report_retries_do_not_consume_new_report_quota() {
     let env = start().await;
     let alice = login(&env, "c:alice").await;
     let body = json!({"type": "report", "data": {"message": "Owned retry fixture", "client_version": "1.1.0"}});
-    let first = post(&env, &alice, "/api/v2/reports", "report-retry", &body).await;
+    let first = post(&env, &alice, "/api/reports", "report-retry", &body).await;
     assert_eq!(first.status(), 202);
     let first = first.json::<Value>().await.unwrap();
     for _ in 0..12 {
-        let replay = post(&env, &alice, "/api/v2/reports", "report-retry", &body).await;
+        let replay = post(&env, &alice, "/api/reports", "report-retry", &body).await;
         assert_eq!(replay.status(), 202, "{}", replay.text().await.unwrap_or_default());
         assert_eq!(replay.headers()["idempotency-replayed"], "true");
         assert_eq!(replay.json::<Value>().await.unwrap(), first);
     }
     for i in 1..10 {
-        let fresh = post(&env, &alice, "/api/v2/reports", &format!("new-report-{i}"), &body).await;
+        let fresh = post(&env, &alice, "/api/reports", &format!("new-report-{i}"), &body).await;
         assert_eq!(fresh.status(), 202);
     }
-    let limited = post(&env, &alice, "/api/v2/reports", "eleventh-report", &body).await;
+    let limited = post(&env, &alice, "/api/reports", "eleventh-report", &body).await;
     assert_eq!(limited.status(), 429);
     assert_eq!(limited.json::<Value>().await.unwrap()["data"]["code"], "rate_limited");
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM extend.reports")
@@ -144,7 +144,7 @@ async fn wake_retries_replay_after_muting_without_another_notification() {
     let alice = login(&env, "c:alice").await;
     let chef = login(&env, "si:chef").await;
     let (device, _) = pair(&env, &alice, DeviceOs::Android, "Phone", &["si:chef"]).await;
-    let path = format!("/api/v2/devices/{device}/wake-requests");
+    let path = format!("/api/devices/{device}/wake-requests");
     let body = json!({"type": "wake_request", "data": {"reason": "Owned wake retry"}});
     let first = post(&env, &chef, &path, "wake-retry", &body).await;
     assert_eq!(first.status(), 201, "{}", first.text().await.unwrap_or_default());
@@ -152,7 +152,7 @@ async fn wake_retries_replay_after_muting_without_another_notification() {
     let (status, settings) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{device}/wake-settings"),
+        &format!("/api/devices/{device}/wake-settings"),
         &alice,
         Some(json!({"type": "wake_settings", "data": {"muted": true}})),
     )
@@ -181,7 +181,7 @@ async fn without_anybody_to_mail_a_report_is_only_stored() {
         .await;
         let alice = login(&env, "c:alice").await;
         let body = json!({"type": "report", "data": {"message": "A test.", "client_version": "4.2.0"}});
-        let answer = post(&env, &alice, "/api/v2/reports", "one-report", &body).await;
+        let answer = post(&env, &alice, "/api/reports", "one-report", &body).await;
         assert_eq!(answer.status(), 202);
         assert_eq!(answer.json::<Value>().await.unwrap()["data"]["notification"], says);
         let stored: (i64, i64) = sqlx::query_as(

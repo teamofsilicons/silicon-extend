@@ -66,7 +66,7 @@ impl Device {
             .unwrap();
         assert_eq!(e.pairing_code.len(), 6);
         let mut ews = ws_connect(
-            &client.ws_url(&format!("/api/v1/enrollments/{}/connect", e.enrollment_id)),
+            &client.ws_url(&format!("/api/enrollments/{}/connect", e.enrollment_id)),
             &format!("Extend-Enrollment {}", e.enrollment_secret),
         )
         .await;
@@ -95,7 +95,7 @@ impl Device {
         };
         let mut d = Device {
             ws: ws_connect(
-                &client.ws_url("/api/v1/device/connect"),
+                &client.ws_url("/api/device/connect"),
                 &format!("Extend-Device {credential}"),
             )
             .await,
@@ -533,7 +533,7 @@ async fn pairing_rules_and_device_management() {
     // A new connection supersedes the old one.
     let mut d2 = Device {
         ws: ws_connect(
-            &env.client.ws_url("/api/v1/device/connect"),
+            &env.client.ws_url("/api/device/connect"),
             &format!("Extend-Device {}", d.credential),
         )
         .await,
@@ -602,7 +602,7 @@ async fn test_environments_are_gone() {
     let alice = login(&env, "c:alice").await;
     // A request that still selects a test environment is refused, never run in production.
     let r = reqwest::Client::new()
-        .get(format!("{}/api/v2/devices", env.base))
+        .get(format!("{}/api/devices", env.base))
         .bearer_auth(&alice)
         .header(
             extend_protocol::TESTING_SECRET_HEADER,
@@ -623,7 +623,7 @@ async fn test_environments_are_gone() {
     );
     // Nor does a device app, through the device wire.
     let e = reqwest::Client::new()
-        .post(format!("{}/api/v1/enrollments", env.base))
+        .post(format!("{}/api/enrollments", env.base))
         .header(
             extend_protocol::TESTING_SECRET_HEADER,
             extend_protocol::ids::new_secret("ask_"),
@@ -685,7 +685,7 @@ async fn versioning_and_errors() {
     );
     // Where to sign in.
     let r = reqwest::Client::new()
-        .get(format!("{}/api/v2/accounts", env.base))
+        .get(format!("{}/api/accounts", env.base))
         .send()
         .await
         .unwrap();
@@ -694,7 +694,7 @@ async fn versioning_and_errors() {
     assert_eq!(v["data"]["app_id"], "extend");
     // Every error carries a request id and a docs link.
     let r = reqwest::Client::new()
-        .get(format!("{}/api/v2/me", env.base))
+        .get(format!("{}/api/me", env.base))
         .bearer_auth("not-a-token")
         .send()
         .await

@@ -9,8 +9,8 @@
 //! The CLI signs in to the stand-in the way it signs in to Silicon Accounts, with
 //! `SILICON_ACCOUNTS_BACKEND_URL={service}/dev/accounts`: `POST /dev/accounts/slt` (same body) mints a short-lived
 //! token, as `silicon-accounts login --app extend -q` does, and `extend login --slt-stdin` exchanges
-//! it at `POST /dev/accounts/v1/oauth/token`, which also rotates refresh tokens; `POST
-//! /dev/accounts/v1/oauth/revoke` ends a sign-in. Those two answer in Silicon Accounts' OAuth
+//! it at `POST /dev/accounts/oauth/token`, which also rotates refresh tokens; `POST
+//! /dev/accounts/oauth/revoke` ends a sign-in. Those two answer in Silicon Accounts' OAuth
 //! shape, not Extend's envelope.
 
 use axum::extract::State;
@@ -81,8 +81,8 @@ pub async fn openid_configuration(State(state): State<Shared>) -> AppResult<Resp
     Ok(Json(serde_json::json!({
         "issuer": base,
         "authorization_endpoint": format!("{base}/authorize"),
-        "token_endpoint": format!("{base}/v1/oauth/token"),
-        "revocation_endpoint": format!("{base}/v1/oauth/revoke"),
+        "token_endpoint": format!("{base}/oauth/token"),
+        "revocation_endpoint": format!("{base}/oauth/revoke"),
         "jwks_uri": format!("{base}/.well-known/jwks.json"),
     }))
     .into_response())
@@ -127,7 +127,7 @@ pub struct OAuthForm {
     client_id: String,
 }
 
-/// `POST /dev/accounts/v1/oauth/token` (form): the short-lived token and refresh grants of a
+/// `POST /dev/accounts/oauth/token` (form): the short-lived token and refresh grants of a
 /// public client (`client_id` alone), answered as Silicon Accounts answers them.
 pub async fn oauth_token(State(state): State<Shared>, Form(form): Form<OAuthForm>) -> AppResult<Response> {
     let accounts = local(&state)?;
@@ -151,7 +151,7 @@ pub async fn oauth_token(State(state): State<Shared>, Form(form): Form<OAuthForm
     Ok(oauth_answer(answer))
 }
 
-/// `POST /dev/accounts/v1/oauth/revoke` (form `token`, `client_id`): ends the sign-in behind a
+/// `POST /dev/accounts/oauth/revoke` (form `token`, `client_id`): ends the sign-in behind a
 /// refresh or access token. 200 either way, `revoked` says whether the stand-in knew it.
 pub async fn oauth_revoke(State(state): State<Shared>, Form(form): Form<OAuthForm>) -> AppResult<Response> {
     let accounts = local(&state)?;

@@ -67,9 +67,9 @@ async fn extend_signs_in_with_a_real_silicon_accounts() {
     .await;
 
     // Who the tokens belong to, from the real keys and a real lookup.
-    let (st, carbon) = api(&env, "GET", "/api/v2/me", &s.carbon, None).await;
+    let (st, carbon) = api(&env, "GET", "/api/me", &s.carbon, None).await;
     assert_eq!((st, carbon["data"]["type"].as_str()), (200, Some("carbon")), "{carbon}");
-    let (st, silicon) = api(&env, "GET", "/api/v2/me", &s.silicon, None).await;
+    let (st, silicon) = api(&env, "GET", "/api/me", &s.silicon, None).await;
     assert_eq!(
         (st, silicon["data"]["type"].as_str()),
         (200, Some("silicon")),
@@ -86,7 +86,7 @@ async fn extend_signs_in_with_a_real_silicon_accounts() {
     let (st, found) = api(
         &env,
         "GET",
-        &format!("/api/v2/accounts/lookup?id={silicon_id}"),
+        &format!("/api/accounts/lookup?id={silicon_id}"),
         &s.carbon,
         None,
     )
@@ -95,7 +95,7 @@ async fn extend_signs_in_with_a_real_silicon_accounts() {
     let (st, _) = api(
         &env,
         "GET",
-        "/api/v2/accounts/lookup?id=si:nobody-extend-lane-0",
+        "/api/accounts/lookup?id=si:nobody-extend-lane-0",
         &s.carbon,
         None,
     )
@@ -111,14 +111,14 @@ async fn extend_signs_in_with_a_real_silicon_accounts() {
     let (st, r) = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{sid}/commands"),
+        &format!("/api/sessions/{sid}/commands"),
         &s.silicon,
         Some(json!({"type": "command", "data": {"command": "snapshot", "args": []}})),
     )
     .await;
     assert_eq!(st, 200, "{r}");
     // The custodian sees it.
-    let (_, mine) = api(&env, "GET", "/api/v2/silicons", &s.carbon, None).await;
+    let (_, mine) = api(&env, "GET", "/api/silicons", &s.carbon, None).await;
     let summary = mine["data"]["items"]
         .as_array()
         .unwrap()
@@ -132,9 +132,9 @@ async fn extend_signs_in_with_a_real_silicon_accounts() {
     );
 
     // The Silicon signs out of Extend: Silicon Accounts revokes that sign-in, and its session ends.
-    let (st, e) = api(&env, "POST", "/api/v2/auth/logout", &s.silicon, None).await;
+    let (st, e) = api(&env, "POST", "/api/auth/logout", &s.silicon, None).await;
     assert_eq!(st, 204, "{e}");
-    let (_, ended) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &s.carbon, None).await;
+    let (_, ended) = api(&env, "GET", &format!("/api/sessions/{sid}"), &s.carbon, None).await;
     assert_eq!(ended["data"]["end_reason"], "silicon_logged_out", "{ended}");
     // Silicon Accounts now says the token is no longer active.
     let (st, e) = session(&env, &s.silicon, &d).await;

@@ -21,7 +21,7 @@ async fn devices_are_private_to_the_carbon_who_paired_them() {
     let bob = login(&env, "c:bob").await;
     let scout = login(&env, "si:scout").await;
     let (d, _) = pair(&env, &alice, DeviceOs::Android, "Pixel", &[]).await;
-    let (_, mine) = api(&env, "GET", "/api/v2/devices", &alice, None).await;
+    let (_, mine) = api(&env, "GET", "/api/devices", &alice, None).await;
     let item = &mine["data"]["items"][0];
     assert_eq!(item["device_id"], d);
     assert_eq!(item["visibility"], "personal");
@@ -29,11 +29,11 @@ async fn devices_are_private_to_the_carbon_who_paired_them() {
     assert_eq!(item["owner"]["id"], "c:alice");
     assert_eq!(item["owner"]["uuid"], uuid("c:alice"));
     // Nobody else sees it, or can change it.
-    let (_, theirs) = api(&env, "GET", "/api/v2/devices", &bob, None).await;
+    let (_, theirs) = api(&env, "GET", "/api/devices", &bob, None).await;
     assert!(theirs["data"]["items"].as_array().unwrap().is_empty());
     for (method, path) in [
-        ("GET", format!("/api/v2/devices/{d}")),
-        ("DELETE", format!("/api/v2/devices/{d}")),
+        ("GET", format!("/api/devices/{d}")),
+        ("DELETE", format!("/api/devices/{d}")),
     ] {
         let (s, e) = api(&env, method, &path, &bob, None).await;
         assert_eq!(
@@ -42,14 +42,14 @@ async fn devices_are_private_to_the_carbon_who_paired_them() {
             "{method}: {e}"
         );
     }
-    let (s, e) = api(&env, "GET", "/api/v2/devices?scope=team", &bob, None).await;
+    let (s, e) = api(&env, "GET", "/api/devices?scope=team", &bob, None).await;
     assert_eq!(s, 422, "there is no shared scope: {e}");
     // A Silicon given access sees it; that changes nothing for its Carbon.
     grant(&env, &alice, &d, "si:scout").await;
-    let (_, granted) = api(&env, "GET", "/api/v2/devices", &scout, None).await;
+    let (_, granted) = api(&env, "GET", "/api/devices", &scout, None).await;
     assert_eq!(granted["data"]["items"][0]["device_id"], d);
     assert_eq!(granted["data"]["items"][0]["owner"]["id"], "c:alice");
-    let (_, mine) = api(&env, "GET", "/api/v2/devices", &alice, None).await;
+    let (_, mine) = api(&env, "GET", "/api/devices", &alice, None).await;
     assert_eq!(mine["data"]["items"].as_array().unwrap().len(), 1);
 }
 
@@ -65,11 +65,11 @@ async fn one_grant_per_pair_and_silicon_by_id() {
     grant(&env, &alice, &d, "si:scout").await;
     grant(&env, &alice, &d, "si:chef").await;
     grant(&env, &alice, &d, "si:chef").await;
-    let (_, g) = api(&env, "GET", "/api/v2/devices", &scout, None).await;
+    let (_, g) = api(&env, "GET", "/api/devices", &scout, None).await;
     assert_eq!(g["data"]["items"].as_array().unwrap().len(), 1);
-    let (s, _) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &chef, None).await;
+    let (s, _) = api(&env, "GET", &format!("/api/devices/{d}"), &chef, None).await;
     assert_eq!(s, 200);
-    let (_, list) = api(&env, "GET", &format!("/api/v2/devices/{d}/access"), &alice, None).await;
+    let (_, list) = api(&env, "GET", &format!("/api/devices/{d}/access"), &alice, None).await;
     let rows = list["data"]["items"].as_array().unwrap();
     assert_eq!(rows.len(), 3, "a repeated grant is one grant: {list}");
     let chef_row = rows.iter().find(|r| r["silicon_id"] == "si:chef").unwrap();
@@ -83,7 +83,7 @@ async fn one_grant_per_pair_and_silicon_by_id() {
     let (s, e) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/access/si:nobody-here"),
+        &format!("/api/devices/{d}/access/si:nobody-here"),
         &alice,
         None,
     )
@@ -97,13 +97,13 @@ async fn one_grant_per_pair_and_silicon_by_id() {
         "{e}"
     );
     login(&env, "c:bob").await;
-    let (s, e) = api(&env, "PUT", &format!("/api/v2/devices/{d}/access/c:bob"), &alice, None).await;
+    let (s, e) = api(&env, "PUT", &format!("/api/devices/{d}/access/c:bob"), &alice, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (422, Some("invalid_input")), "{e}");
     // A grant by uuid works too.
     let (s, e) = api(
         &env,
         "DELETE",
-        &format!("/api/v2/devices/{d}/access/{}", uuid("si:chef")),
+        &format!("/api/devices/{d}/access/{}", uuid("si:chef")),
         &alice,
         None,
     )
@@ -119,7 +119,7 @@ async fn one_grant_per_pair_and_silicon_by_id() {
     let (s, _) = api(
         &env,
         "DELETE",
-        &format!("/api/v2/devices/{d}/access/si:chef"),
+        &format!("/api/devices/{d}/access/si:chef"),
         &alice,
         None,
     )
@@ -147,7 +147,7 @@ async fn each_viewer_sees_their_own_side() {
     let _app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
     let (s, sess) = session(&env, &sous, &d).await;
     assert_eq!(s, 201, "{sess}");
-    let (_, owner) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &alice, None).await;
+    let (_, owner) = api(&env, "GET", &format!("/api/devices/{d}"), &alice, None).await;
     assert_eq!(owner["data"]["in_use"]["silicon_id"], "si:sous");
     assert_eq!(owner["data"]["in_use"]["silicon_uuid"], uuid("si:sous"));
     assert!(owner["data"]["in_use"].get("team").is_none());
@@ -155,14 +155,14 @@ async fn each_viewer_sees_their_own_side() {
     assert_eq!(owner["data"]["engine_version"], "0.21.15");
     assert_eq!(owner["data"]["agent_device_version"], "0.21.15");
     // scout is outside sous's custodian circle: in use, by nobody it may know.
-    let (_, other) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &scout, None).await;
+    let (_, other) = api(&env, "GET", &format!("/api/devices/{d}"), &scout, None).await;
     assert!(other["data"].get("in_use").is_none(), "{other}");
     assert_eq!(other["data"]["in_use_by_other"], true);
     assert!(other["data"].get("paired_by_others").is_none() && other["data"].get("last_used_at").is_none());
     // chef shares sous's custodian and was given access by the same Carbon: it sees who.
-    let (_, circle) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &chef, None).await;
+    let (_, circle) = api(&env, "GET", &format!("/api/devices/{d}"), &chef, None).await;
     assert_eq!(circle["data"]["in_use"]["silicon_id"], "si:sous", "{circle}");
-    let (_, own) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &sous, None).await;
+    let (_, own) = api(&env, "GET", &format!("/api/devices/{d}"), &sous, None).await;
     assert_eq!(own["data"]["in_use"]["silicon_id"], "si:sous");
     // Another circle's start names nobody.
     let (s, e) = session(&env, &scout, &d).await;
@@ -202,7 +202,7 @@ async fn another_carbon_pairs_the_same_device() {
     assert_ne!(d, d2);
     assert_eq!(instance_of(&env, &d).await, instance_of(&env, &d2).await);
     // D2 is ready at once (copied from D).
-    let (_, v2) = api(&env, "GET", &format!("/api/v2/devices/{d2}"), &bob, None).await;
+    let (_, v2) = api(&env, "GET", &format!("/api/devices/{d2}"), &bob, None).await;
     assert_eq!(v2["data"]["state"], "ready", "{v2}");
     assert_eq!(v2["data"]["paired_by_others"], true);
     // D's log says another Carbon paired it, naming no one.
@@ -216,8 +216,8 @@ async fn another_carbon_pairs_the_same_device() {
     let paired = activity(&env, &d2).await;
     assert_eq!(paired[0].2["with_existing_pairs"], true);
     // DeviceSelf: same instance, first_pair only on D.
-    let (_, me1) = device_api(&env, "GET", "/api/v1/device", &cred).await;
-    let (_, me2) = device_api(&env, "GET", "/api/v1/device", &cred2).await;
+    let (_, me1) = device_api(&env, "GET", "/api/device", &cred).await;
+    let (_, me2) = device_api(&env, "GET", "/api/device", &cred2).await;
     assert_eq!(me1["data"]["instance_id"], me2["data"]["instance_id"]);
     assert_eq!(
         (me1["data"]["first_pair"].as_bool(), me2["data"]["first_pair"].as_bool()),
@@ -235,24 +235,24 @@ async fn another_carbon_pairs_the_same_device() {
     assert_eq!(s, 409);
     assert!(e["data"]["message"].as_str().unwrap().contains(&d), "{e}");
     // The two refused claims left their codes waiting; a device shows at most 3 at once.
-    let (s, _) = device_api(&env, "POST", "/api/v1/device/enrollments", &cred).await;
+    let (s, _) = device_api(&env, "POST", "/api/device/enrollments", &cred).await;
     assert_eq!(s, 201);
-    let (s, e) = device_api(&env, "POST", "/api/v1/device/enrollments", &cred).await;
+    let (s, e) = device_api(&env, "POST", "/api/device/enrollments", &cred).await;
     assert_eq!((s, e["data"]["code"].as_str()), (429, Some("rate_limited")), "{e}");
     sqlx::query("DELETE FROM extend_global.enrollments WHERE paired_device_id IS NULL")
         .execute(&env.pool)
         .await
         .unwrap();
     // Two codes claimed at once by the same Carbon: one 201, one 409, never a 500.
-    let (_, e1) = device_api(&env, "POST", "/api/v1/device/enrollments", &cred).await;
-    let (_, e2) = device_api(&env, "POST", "/api/v1/device/enrollments", &cred).await;
+    let (_, e1) = device_api(&env, "POST", "/api/device/enrollments", &cred).await;
+    let (_, e2) = device_api(&env, "POST", "/api/device/enrollments", &cred).await;
     let claim = |code: Value| {
         let (env, carol) = (&env, carol.clone());
         async move {
             api(
                 env,
                 "POST",
-                "/api/v2/pairings",
+                "/api/pairings",
                 &carol,
                 Some(json!({"type": "pairing", "data": {"pairing_code": code, "name": "Carol's"}})),
             )
@@ -268,7 +268,7 @@ async fn another_carbon_pairs_the_same_device() {
     got.sort();
     assert_eq!(got, vec![201, 409]);
     // Three Carbons now: the most this service allows.
-    let (s, e) = device_api(&env, "POST", "/api/v1/device/enrollments", &cred).await;
+    let (s, e) = device_api(&env, "POST", "/api/device/enrollments", &cred).await;
     assert_eq!((s, e["data"]["code"].as_str()), (409, Some("conflict")));
     assert!(
         e["data"]["message"].as_str().unwrap().contains("paired to 3 Carbons"),
@@ -290,13 +290,13 @@ async fn pairs_are_independent_and_share_activity() {
     let (s, _) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{d2}"),
+        &format!("/api/devices/{d2}"),
         &bob,
         Some(json!({"type": "device", "data": {"name": "Family phone", "pair_ttl_days": 3}})),
     )
     .await;
     assert_eq!(s, 200);
-    let (_, v) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &alice, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/devices/{d}"), &alice, None).await;
     assert_eq!(
         (v["data"]["name"].as_str(), v["data"]["pair_ttl_days"].as_i64()),
         (Some("Pixel"), Some(14))
@@ -319,14 +319,14 @@ async fn pairs_are_independent_and_share_activity() {
     assert!(fresh, "activity through any pair counts for every pair");
     // Removing her device ends alice's pair: its session, its grants, its connection. Bob's pair
     // of the same device goes on.
-    let (s, _) = api(&env, "DELETE", &format!("/api/v2/devices/{d}"), &alice, None).await;
+    let (s, _) = api(&env, "DELETE", &format!("/api/devices/{d}"), &alice, None).await;
     assert_eq!(s, 204);
     app.wait("session_ended", |_| true).await;
     app.wait("unpaired", |_| true).await;
     let (_, sv) = api(
         &env,
         "GET",
-        &format!("/api/v2/sessions/{}", sess["data"]["session_id"].as_str().unwrap()),
+        &format!("/api/sessions/{}", sess["data"]["session_id"].as_str().unwrap()),
         &alice,
         None,
     )
@@ -341,10 +341,10 @@ async fn pairs_are_independent_and_share_activity() {
         .await
         .unwrap();
     assert_eq!(grants, 1);
-    assert_eq!(device_api(&env, "GET", "/api/v1/device", &cred2).await.0, 200);
-    assert_eq!(device_api(&env, "GET", "/api/v1/device", &cred).await.0, 401);
+    assert_eq!(device_api(&env, "GET", "/api/device", &cred2).await.0, 200);
+    assert_eq!(device_api(&env, "GET", "/api/device", &cred).await.0, 401);
     // Alice still reads her removed pair and its log.
-    let (s, removed) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &alice, None).await;
+    let (s, removed) = api(&env, "GET", &format!("/api/devices/{d}"), &alice, None).await;
     assert_eq!(
         (s, removed["data"]["removed_reason"].as_str()),
         (200, Some("device_removed")),
@@ -371,7 +371,7 @@ async fn physical_lock_is_shared_but_only_the_owning_carbon_can_stop_in_the_web_
         !e.to_string().contains("si:sous") && !e.to_string().contains(&sid),
         "{e}"
     );
-    let (_, bv) = api(&env, "GET", &format!("/api/v2/devices/{d2}"), &bob, None).await;
+    let (_, bv) = api(&env, "GET", &format!("/api/devices/{d2}"), &bob, None).await;
     assert_eq!(bv["data"]["in_use_by_other"], true);
     assert!(bv["data"].get("in_use").is_none());
     // A 1.0-shaped lock for D2 while D is held does nothing (the trigger and the unique index).
@@ -401,19 +401,19 @@ async fn physical_lock_is_shared_but_only_the_owning_carbon_can_stop_in_the_web_
         .await
         .unwrap();
     // A website owner cannot stop another Carbon's session through an alias.
-    let (s, stopped) = api(&env, "POST", &format!("/api/v2/devices/{d2}/stop"), &bob, None).await;
+    let (s, stopped) = api(&env, "POST", &format!("/api/devices/{d2}/stop"), &bob, None).await;
     assert_eq!((s, stopped["data"]["code"].as_str()), (409, Some("device_not_in_use")));
     assert!(!stopped.to_string().contains(&sid));
-    let (s, _) = api(&env, "POST", &format!("/api/v2/devices/{d}/stop"), &alice, None).await;
+    let (s, _) = api(&env, "POST", &format!("/api/devices/{d}/stop"), &alice, None).await;
     assert_eq!(s, 200);
-    let (_, sv) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &sous, None).await;
+    let (_, sv) = api(&env, "GET", &format!("/api/sessions/{sid}"), &sous, None).await;
     assert_eq!(sv["data"]["end_reason"], "stopped_by_carbon");
     let log = activity(&env, &d).await;
     let ended = log.iter().find(|a| a.0 == "session_ended").unwrap();
     assert_eq!(ended.1, uuid("c:alice"));
     assert!(!format!("{log:?}").contains(&uuid("c:bob")));
     // Nothing running: 409 device_not_in_use.
-    let (s, e) = api(&env, "POST", &format!("/api/v2/devices/{d2}/stop"), &bob, None).await;
+    let (s, e) = api(&env, "POST", &format!("/api/devices/{d2}/stop"), &bob, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (409, Some("device_not_in_use")));
 }
 
@@ -441,7 +441,7 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
             api(
                 env,
                 "POST",
-                &format!("/api/v2/devices/{device}/requests"),
+                &format!("/api/devices/{device}/requests"),
                 &token,
                 Some(json!({"type": "request", "data": {"reason": reason}})),
             )
@@ -484,7 +484,7 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
     }
     let rid = r["data"]["request_id"].as_str().unwrap().to_owned();
     // bob's view: to hidden. alice's view: on her pair, from chef, with the holder's session.
-    let (_, bv) = api(&env, "GET", &format!("/api/v2/devices/{d2}/requests"), &bob, None).await;
+    let (_, bv) = api(&env, "GET", &format!("/api/devices/{d2}/requests"), &bob, None).await;
     let bi = bv["data"]["items"]
         .as_array()
         .unwrap()
@@ -496,7 +496,7 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
         (bi["to"].as_str(), bi["to_hidden"].as_bool()),
         (Some(REQUEST_TO_HIDDEN), Some(true))
     );
-    let (_, av) = api(&env, "GET", &format!("/api/v2/devices/{d}/requests"), &alice, None).await;
+    let (_, av) = api(&env, "GET", &format!("/api/devices/{d}/requests"), &alice, None).await;
     let ai = av["data"]["items"]
         .as_array()
         .unwrap()
@@ -536,7 +536,7 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
     assert_eq!(last["for"], uuid("c:alice"));
     assert!(!last["data"]["summary"].as_str().unwrap().contains("si:sous"));
     let rid = r["data"]["request_id"].as_str().unwrap().to_owned();
-    let (_, av) = api(&env, "GET", &format!("/api/v2/devices/{d}/requests"), &alice, None).await;
+    let (_, av) = api(&env, "GET", &format!("/api/devices/{d}/requests"), &alice, None).await;
     let ai = av["data"]["items"]
         .as_array()
         .unwrap()
@@ -550,11 +550,11 @@ async fn requests_go_to_the_holder_in_the_circle_or_to_its_carbon() {
         (None, Some("c:alice"), Some(uuid("c:alice").as_str())),
         "alice is who it went to: {ai}"
     );
-    let (_, mine) = api(&env, "GET", "/api/v2/requests", &scout, None).await;
+    let (_, mine) = api(&env, "GET", "/api/requests", &scout, None).await;
     let mi = &mine["data"]["items"][0];
     assert_eq!((mi["to_hidden"].as_bool(), mi.get("session_id")), (Some(true), None));
     // sous (the holder) never sees scout's request.
-    let (_, holder) = api(&env, "GET", "/api/v2/requests?direction=received", &sous, None).await;
+    let (_, holder) = api(&env, "GET", "/api/requests?direction=received", &sous, None).await;
     assert!(
         holder["data"]["items"]
             .as_array()
@@ -582,7 +582,7 @@ async fn requests_stay_visible_when_notifications_are_off() {
     let (s, r) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d3}/requests"),
+        &format!("/api/devices/{d3}/requests"),
         &scout,
         Some(json!({"type": "request", "data": {"reason": "Need the TV"}})),
     )
@@ -598,7 +598,7 @@ async fn requests_stay_visible_when_notifications_are_off() {
     );
     // alice sees it on her pair.
     let rid = r["data"]["request_id"].as_str().unwrap().to_owned();
-    let (_, av) = api(&env, "GET", &format!("/api/v2/devices/{d}/requests"), &alice, None).await;
+    let (_, av) = api(&env, "GET", &format!("/api/devices/{d}/requests"), &alice, None).await;
     let ai = av["data"]["items"]
         .as_array()
         .unwrap()
@@ -621,9 +621,9 @@ async fn requests_stay_visible_when_notifications_are_off() {
         .unwrap();
     assert_eq!(attempts, 0);
     // The service says so.
-    let (_, info) = api(&env, "GET", "/api/v2/accounts", &alice, None).await;
+    let (_, info) = api(&env, "GET", "/api/accounts", &alice, None).await;
     assert_eq!(info["data"]["ting_enabled"], false);
-    let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &alice, None).await;
+    let (_, reg) = api(&env, "GET", "/api/ting-registration", &alice, None).await;
     assert_eq!(reg["data"]["delivery_enabled"], false, "{reg}");
 }
 
@@ -642,7 +642,7 @@ async fn attach(env: &Env, token: &str, host: &str, name: &str) -> String {
     let (s, d) = api(
         env,
         "POST",
-        &format!("/api/v2/devices/{host}/attachments"),
+        &format!("/api/devices/{host}/attachments"),
         token,
         Some(json!({"type": "attachment", "data": {"os": "tvos", "name": name}})),
     )
@@ -663,8 +663,8 @@ async fn carried_devices_are_recognised_across_carbons() {
     let (mb, cmb) = pair_another(&env, &cma, &bob, &[]).await;
     let host_b = App::connect(&env, &cmb, hello(DeviceOs::Macos, "1.1.0")).await;
     // Computer pairs get the world's hardware salt, the same for both.
-    let (_, sa) = device_api(&env, "GET", "/api/v1/device", &cma).await;
-    let (_, sb) = device_api(&env, "GET", "/api/v1/device", &cmb).await;
+    let (_, sa) = device_api(&env, "GET", "/api/device", &cma).await;
+    let (_, sb) = device_api(&env, "GET", "/api/device", &cmb).await;
     assert!(sa["data"]["hardware_salt"].as_str().is_some_and(|s| s.len() >= 32));
     assert_eq!(sa["data"]["hardware_salt"], sb["data"]["hardware_salt"]);
     let ca = attach(&env, &alice, &ma, "Living room").await;
@@ -692,13 +692,13 @@ async fn carried_devices_are_recognised_across_carbons() {
     let ca2 = attach(&env, &alice, &ma, "Living room again").await;
     host_a.send(attached(&ca2, Some("aa11")));
     eventually("the duplicate refused", || async {
-        let (_, v) = api(&env, "GET", &format!("/api/v2/devices/{ca2}/setup"), &alice, None).await;
+        let (_, v) = api(&env, "GET", &format!("/api/devices/{ca2}/setup"), &alice, None).await;
         v["data"]["steps"][0]["key"] == "duplicate_device"
     })
     .await;
-    let (_, st) = api(&env, "GET", &format!("/api/v2/devices/{ca2}/setup"), &alice, None).await;
+    let (_, st) = api(&env, "GET", &format!("/api/devices/{ca2}/setup"), &alice, None).await;
     assert!(st["data"]["steps"][0]["error"].as_str().unwrap().contains(&ca), "{st}");
-    let (_, v) = api(&env, "GET", &format!("/api/v2/devices/{ca2}"), &alice, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/devices/{ca2}"), &alice, None).await;
     assert_eq!(v["data"]["state"], "setup");
     // Through another computer (carol's laptop): refused, naming no one; alice's keeps working.
     let carol = login(&env, "c:carol").await;
@@ -707,18 +707,18 @@ async fn carried_devices_are_recognised_across_carbons() {
     let cln = attach(&env, &carol, &l, "TV via laptop").await;
     laptop.send(attached(&cln, Some("aa11")));
     eventually("the other computer's pair refused", || async {
-        let (_, v) = api(&env, "GET", &format!("/api/v2/devices/{cln}/setup"), &carol, None).await;
+        let (_, v) = api(&env, "GET", &format!("/api/devices/{cln}/setup"), &carol, None).await;
         v["data"]["steps"][0]["key"] == "duplicate_device"
     })
     .await;
-    let (_, st) = api(&env, "GET", &format!("/api/v2/devices/{cln}/setup"), &carol, None).await;
+    let (_, st) = api(&env, "GET", &format!("/api/devices/{cln}/setup"), &carol, None).await;
     let text = st["data"]["steps"][0]["error"].as_str().unwrap().to_owned();
     assert!(
         text.contains("through another computer") && !text.contains("c:alice") && !text.contains(&ma),
         "{text}"
     );
     drop(laptop);
-    let (_, v) = api(&env, "GET", &format!("/api/v2/devices/{ca}"), &alice, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/devices/{ca}"), &alice, None).await;
     assert_eq!(v["data"]["state"], "ready");
 
     // Lock group: a Silicon alice gave access holds the Mac; one bob gave access can't use the TV
@@ -741,7 +741,7 @@ async fn carried_devices_are_recognised_across_carbons() {
         &env,
         "POST",
         &format!(
-            "/api/v2/sessions/{}/end",
+            "/api/sessions/{}/end",
             mac_session["data"]["session_id"].as_str().unwrap()
         ),
         &chef,
@@ -756,10 +756,10 @@ async fn carried_devices_are_recognised_across_carbons() {
         .await
         .unwrap();
     sqlx::query("INSERT INTO extend.device_instances (instance_id) SELECT instance_id FROM extend.devices WHERE device_id = $1 ON CONFLICT DO NOTHING").bind(&cb).execute(&env.pool).await.unwrap();
-    let (s, e) = api(&env, "POST", &format!("/api/v2/devices/{mb}/stop"), &bob, None).await;
+    let (s, e) = api(&env, "POST", &format!("/api/devices/{mb}/stop"), &bob, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (409, Some("conflict")), "{e}");
     assert!(e["data"]["message"].as_str().unwrap().contains("carried by"), "{e}");
-    let (_, bv) = api(&env, "GET", &format!("/api/v2/devices/{mb}"), &bob, None).await;
+    let (_, bv) = api(&env, "GET", &format!("/api/devices/{mb}"), &bob, None).await;
     assert_eq!(
         (
             bv["data"]["in_use_by_other"].as_bool(),
@@ -771,7 +771,7 @@ async fn carried_devices_are_recognised_across_carbons() {
     host_b.send(json!({"type": "stop"}));
     let tv_sid = tv["data"]["session_id"].as_str().unwrap().to_owned();
     eventually("the carried session stopped from the computer", || async {
-        let (_, sv) = api(&env, "GET", &format!("/api/v2/sessions/{tv_sid}"), &sous, None).await;
+        let (_, sv) = api(&env, "GET", &format!("/api/sessions/{tv_sid}"), &sous, None).await;
         sv["data"]["end_reason"] == "stopped_by_carbon"
     })
     .await;
@@ -791,14 +791,14 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
     // One Carbon: the terminal works and nothing rotates.
     let (_, sess) = session(&env, &chef, &m).await;
     let sid = sess["data"]["session_id"].as_str().unwrap().to_owned();
-    let (_, v) = api(&env, "GET", &format!("/api/v2/devices/{m}"), &chef, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/devices/{m}"), &chef, None).await;
     assert!(
         v["data"]["capabilities"]
             .as_array()
             .unwrap()
             .contains(&json!("terminal"))
     );
-    let _ = api(&env, "POST", &format!("/api/v2/sessions/{sid}/end"), &chef, None).await;
+    let _ = api(&env, "POST", &format!("/api/sessions/{sid}/end"), &chef, None).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(
         app_a.of("credential").is_empty(),
@@ -808,7 +808,7 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
     let (mb, cmb) = pair_another(&env, &cm, &bob, &["si:sous"]).await;
     let app_b = App::connect(&env, &cmb, hello(DeviceOs::Macos, "1.1.0")).await;
     // Carbon decision 3: bob's Silicons get no terminal; alice's (the first pair's) keep it.
-    let (_, vb) = api(&env, "GET", &format!("/api/v2/devices/{mb}"), &sous, None).await;
+    let (_, vb) = api(&env, "GET", &format!("/api/devices/{mb}"), &sous, None).await;
     assert!(
         !vb["data"]["capabilities"]
             .as_array()
@@ -824,7 +824,7 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
         .unwrap()
         .clone();
     assert_eq!(missing["reason"], extend_protocol::TERMINAL_NOT_SHARED_REASON);
-    let (_, va) = api(&env, "GET", &format!("/api/v2/devices/{m}"), &chef, None).await;
+    let (_, va) = api(&env, "GET", &format!("/api/devices/{m}"), &chef, None).await;
     assert!(
         va["data"]["capabilities"]
             .as_array()
@@ -838,7 +838,7 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
     let (s, e) = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{sbid}/commands"),
+        &format!("/api/sessions/{sbid}/commands"),
         &sous,
         Some(json!({"type": "command", "data": {"command": "terminal", "args": ["run", "whoami"]}})),
     )
@@ -858,7 +858,7 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
     let (s, ok) = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{sbid}/commands"),
+        &format!("/api/sessions/{sbid}/commands"),
         &sous,
         Some(json!({"type": "command", "data": {"command": "screenshot", "args": []}})),
     )
@@ -867,7 +867,7 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
     // The session ends: both pairs get a new credential on their own connection.
     app_a.clear();
     app_b.clear();
-    let _ = api(&env, "POST", &format!("/api/v2/sessions/{sbid}/end"), &sous, None).await;
+    let _ = api(&env, "POST", &format!("/api/sessions/{sbid}/end"), &sous, None).await;
     let new_a = app_a.wait("credential", |_| true).await["device_credential"]
         .as_str()
         .unwrap()
@@ -877,16 +877,16 @@ async fn shared_computers_rotate_credentials_and_keep_the_terminal_for_the_first
         .unwrap()
         .to_owned();
     // The old ones work until the app confirms.
-    assert_eq!(device_api(&env, "GET", "/api/v1/device", &cm).await.0, 200);
+    assert_eq!(device_api(&env, "GET", "/api/device", &cm).await.0, 200);
     app_a.send(json!({"type": "credential_saved"}));
     eventually("alice's old credential stopping", || async {
-        device_api(&env, "GET", "/api/v1/device", &cm).await.0 == 401
+        device_api(&env, "GET", "/api/device", &cm).await.0 == 401
     })
     .await;
-    assert_eq!(device_api(&env, "GET", "/api/v1/device", &new_a).await.0, 200);
+    assert_eq!(device_api(&env, "GET", "/api/device", &new_a).await.0, 200);
     // bob's pair: a connection with the new credential promotes it.
-    assert_eq!(device_api(&env, "GET", "/api/v1/device", &new_b).await.0, 200);
-    assert_eq!(device_api(&env, "GET", "/api/v1/device", &cmb).await.0, 401);
+    assert_eq!(device_api(&env, "GET", "/api/device", &new_b).await.0, 200);
+    assert_eq!(device_api(&env, "GET", "/api/device", &cmb).await.0, 401);
     // A second socket for bob's pair while the first answered a ping: logged on bob's pair.
     app_b.send(json!({"type": "pong", "nonce": 1}));
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -913,16 +913,16 @@ async fn a_carbons_logout_ends_only_their_side() {
     let _app_o = App::connect(&env, &cred_o, hello(DeviceOs::Android, "1.1.0")).await;
     let (_, s1) = session(&env, &sous, &d).await;
     let (_, s2) = session(&env, &chef, &other).await;
-    let (s, e) = api(&env, "POST", "/api/v2/auth/logout", &alice, None).await;
+    let (s, e) = api(&env, "POST", "/api/auth/logout", &alice, None).await;
     assert_eq!(s, 204, "{e}");
     let id1 = s1["data"]["session_id"].as_str().unwrap().to_owned();
-    let (_, v1) = api(&env, "GET", &format!("/api/v2/sessions/{id1}"), &sous, None).await;
+    let (_, v1) = api(&env, "GET", &format!("/api/sessions/{id1}"), &sous, None).await;
     assert_eq!(v1["data"]["end_reason"], "access_removed");
     let id2 = s2["data"]["session_id"].as_str().unwrap().to_owned();
-    let (_, v2) = api(&env, "GET", &format!("/api/v2/sessions/{id2}"), &chef, None).await;
+    let (_, v2) = api(&env, "GET", &format!("/api/sessions/{id2}"), &chef, None).await;
     assert_eq!(v2["data"]["state"], "active", "another Carbon's side goes on");
     // Her sign-in ended in Silicon Accounts: a sensitive call with it is refused at once.
-    let (s, e) = api(&env, "DELETE", &format!("/api/v2/devices/{d}"), &alice, None).await;
+    let (s, e) = api(&env, "DELETE", &format!("/api/devices/{d}"), &alice, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("token_expired")), "{e}");
     // The grant stays: the Silicon can start again.
     let (s, _) = session(&env, &sous, &d).await;
@@ -957,7 +957,7 @@ async fn setup_retry_asks_the_device_to_run_failed_steps_again() {
     let (d, cred) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:chef"]).await;
     let retry = |token: String, body: Option<Value>| {
         let (env, d) = (&env, d.clone());
-        async move { api(env, "POST", &format!("/api/v2/devices/{d}/setup/retry"), &token, body).await }
+        async move { api(env, "POST", &format!("/api/devices/{d}/setup/retry"), &token, body).await }
     };
     // A 1.0 app can't retry from here: 426.
     let old = App::connect(&env, &cred, hello_with(DeviceOs::Android, "1.0.2", failed.clone())).await;
@@ -1035,7 +1035,7 @@ async fn a_carbons_sign_out_everywhere_ends_their_side() {
     let sid = s["data"]["session_id"].as_str().unwrap().to_owned();
     let signed_out = |reason: &str| json!({"uuid": uuid("c:alice"), "membership_id": format!("extend:{}", uuid("c:alice")), "reason": reason});
     // Extend revoking one of her sign-ins (a logout the CLI or website could only send to Silicon
-    // Accounts) ends her side like `POST /api/v2/auth/logout`, but never a session started after
+    // Accounts) ends her side like `POST /api/auth/logout`, but never a session started after
     // that logout: here, one delivered late.
     let earlier = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
     let status = deliver_at(
@@ -1047,14 +1047,14 @@ async fn a_carbons_sign_out_everywhere_ends_their_side() {
     )
     .await;
     assert_eq!(status, 204);
-    let (_, v) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &sous, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/sessions/{sid}"), &sous, None).await;
     assert_eq!(v["data"]["state"], "active", "{v}");
     let status = deliver(&env, "membership.signed_out", signed_out("app_revoked")).await;
     assert_eq!(status, 204);
-    let (_, v) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &sous, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/sessions/{sid}"), &sous, None).await;
     assert_eq!(v["data"]["end_reason"], "access_removed", "{v}");
     // Her other sign-ins stay valid.
-    let (s, _) = api(&env, "GET", "/api/v2/devices", &alice, None).await;
+    let (s, _) = api(&env, "GET", "/api/devices", &alice, None).await;
     assert_eq!(s, 200);
     // Signed out everywhere (her sessions on the account site were revoked).
     let (_, s) = session(&env, &sous, &d).await;
@@ -1062,14 +1062,14 @@ async fn a_carbons_sign_out_everywhere_ends_their_side() {
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let status = deliver(&env, "membership.signed_out", signed_out("session_revoked")).await;
     assert_eq!(status, 204);
-    let (_, v) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &sous, None).await;
+    let (_, v) = api(&env, "GET", &format!("/api/sessions/{sid}"), &sous, None).await;
     assert_eq!(v["data"]["end_reason"], "access_removed");
     // Tokens issued before the event are refused; a new sign-in works.
-    let (s, e) = api(&env, "GET", "/api/v2/devices", &alice, None).await;
+    let (s, e) = api(&env, "GET", "/api/devices", &alice, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("token_expired")), "{e}");
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let again = login(&env, "c:alice").await;
-    let (s, _) = api(&env, "GET", "/api/v2/devices", &again, None).await;
+    let (s, _) = api(&env, "GET", "/api/devices", &again, None).await;
     assert_eq!(s, 200);
 }
 
@@ -1079,9 +1079,9 @@ async fn silicons_lists_the_ones_a_carbon_looks_after_and_granted() {
     let alice = login(&env, "c:alice").await;
     // Extend knows a Silicon once it signed in (or was looked up for a grant).
     login(&env, "si:chef").await;
-    let _ = api(&env, "GET", "/api/v2/devices", &login(&env, "si:chef").await, None).await;
+    let _ = api(&env, "GET", "/api/devices", &login(&env, "si:chef").await, None).await;
     let (d, _) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:scout"]).await;
-    let (s, v) = api(&env, "GET", "/api/v2/silicons", &alice, None).await;
+    let (s, v) = api(&env, "GET", "/api/silicons", &alice, None).await;
     assert_eq!(s, 200, "{v}");
     let items = v["data"]["items"].as_array().unwrap();
     let chef = items
@@ -1108,7 +1108,7 @@ async fn silicons_lists_the_ones_a_carbon_looks_after_and_granted() {
     // A custodian sees every grant of a Silicon it looks after, whoever gave it.
     let bob = login(&env, "c:bob").await;
     let (bd, _) = pair(&env, &bob, DeviceOs::Android, "Bob's phone", &["si:chef"]).await;
-    let (s, g) = api(&env, "GET", "/api/v2/silicons/si:chef/grants", &alice, None).await;
+    let (s, g) = api(&env, "GET", "/api/silicons/si:chef/grants", &alice, None).await;
     assert_eq!(s, 200, "{g}");
     let grant = &g["data"]["items"][0];
     assert_eq!(
@@ -1120,13 +1120,13 @@ async fn silicons_lists_the_ones_a_carbon_looks_after_and_granted() {
         (Some(bd.as_str()), Some("Bob's phone"), Some("c:bob"))
     );
     // Others see nothing of it.
-    let (s, e) = api(&env, "GET", "/api/v2/silicons/si:chef/grants", &bob, None).await;
+    let (s, e) = api(&env, "GET", "/api/silicons/si:chef/grants", &bob, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (403, Some("no_access")), "{e}");
     // The custodian can give the access up for its Silicon; it can't grant as it.
     let (s, _) = api(
         &env,
         "DELETE",
-        &format!("/api/v2/silicons/si:chef/grants/{bd}"),
+        &format!("/api/silicons/si:chef/grants/{bd}"),
         &alice,
         None,
     )

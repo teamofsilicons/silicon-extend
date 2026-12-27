@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 async fn owner_view(env: &Env, token: &str, id: &str) -> Value {
-    api(env, "GET", &format!("/api/v2/devices/{id}"), token, None).await.1["data"].clone()
+    api(env, "GET", &format!("/api/devices/{id}"), token, None).await.1["data"].clone()
 }
 
 async fn wake_row(env: &Env, wake_id: &str) -> (String, Option<String>, Option<String>, Option<String>) {
@@ -168,13 +168,13 @@ async fn asking_to_wake_a_device() {
     let (_, all) = api(
         &env,
         "GET",
-        &format!("/api/v2/devices/{d}/wake-requests?state=open"),
+        &format!("/api/devices/{d}/wake-requests?state=open"),
         &alice,
         None,
     )
     .await;
     assert_eq!(all["data"]["items"].as_array().unwrap().len(), 3);
-    let (_, own) = api(&env, "GET", &format!("/api/v2/devices/{d}/wake-requests"), &scout, None).await;
+    let (_, own) = api(&env, "GET", &format!("/api/devices/{d}/wake-requests"), &scout, None).await;
     assert_eq!(own["data"]["items"].as_array().unwrap().len(), 1);
     // The app connects: it gets the open requests; a 1.1 app on an awake device refuses asks.
     let app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
@@ -216,7 +216,7 @@ async fn asking_to_wake_a_device() {
         let (env, chef, d) = (&env, chef.clone(), d.clone());
         async move {
             let r = reqwest::Client::new()
-                .post(format!("{}/api/v2/devices/{d}/wake-requests", env.base))
+                .post(format!("{}/api/devices/{d}/wake-requests", env.base))
                 .bearer_auth(&chef)
                 .header("idempotency-key", key)
                 .json(&json!({"type": "wake_request", "data": {"reason": "after woken"}}))
@@ -272,7 +272,7 @@ async fn a_ting_being_sent_is_left_alone_by_the_timed_work() {
     let asked = while_ting_is_slow(&ting, "deviceWakeRequested", wake(&env, &chef, &d, "An OTP")).await;
     assert_eq!(asked, 1);
 
-    let path = format!("/api/v2/devices/{d}/wake-requests/answer");
+    let path = format!("/api/devices/{d}/wake-requests/answer");
     let no = json!({"type": "wake_answer", "data": {"answer": "declined"}});
     let declined = while_ting_is_slow(&ting, "deviceWakeDeclined", api(&env, "POST", &path, &alice, Some(no))).await;
     assert_eq!(declined, 1);
@@ -280,7 +280,7 @@ async fn a_ting_being_sent_is_left_alone_by_the_timed_work() {
     let _app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
     let (s, held) = session(&env, &chef, &d).await;
     assert_eq!(s, 201, "{held}");
-    let path = format!("/api/v2/devices/{d}/requests");
+    let path = format!("/api/devices/{d}/requests");
     let ask = json!({"type": "request", "data": {"reason": "My turn"}});
     let requested = while_ting_is_slow(&ting, "deviceRequested", api(&env, "POST", &path, &sous, Some(ask))).await;
     assert_eq!(requested, 1);
@@ -309,7 +309,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let (s, _) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/wake-settings"),
+        &format!("/api/devices/{d}/wake-settings"),
         &alice,
         Some(json!({"type": "wake_settings", "data": {"muted": true}})),
     )
@@ -327,7 +327,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let _ = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/wake-settings"),
+        &format!("/api/devices/{d}/wake-settings"),
         &alice,
         Some(json!({"type": "wake_settings", "data": {"muted": false}})),
     )
@@ -335,7 +335,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let (s, view) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/wake-settings"),
+        &format!("/api/devices/{d}/wake-settings"),
         &alice,
         Some(json!({"type": "wake_settings", "data": {"muted": true, "silicon_id": "si:scout"}})),
     )
@@ -349,7 +349,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let (s, _) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/wake-settings"),
+        &format!("/api/devices/{d}/wake-settings"),
         &alice,
         Some(json!({"type": "wake_settings", "data": {"muted": true, "silicon_id": "si:nobody"}})),
     )
@@ -379,7 +379,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
         &env,
         "DELETE",
         &format!(
-            "/api/v2/devices/{d}/wake-requests/{}",
+            "/api/devices/{d}/wake-requests/{}",
             w1["data"]["wake_id"].as_str().unwrap()
         ),
         &chef,
@@ -412,7 +412,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let _ = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/wake-settings"),
+        &format!("/api/devices/{d}/wake-settings"),
         &alice,
         Some(json!({"type": "wake_settings", "data": {"muted": false, "silicon_id": "si:scout"}})),
     )
@@ -429,7 +429,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let _ = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{}/end", sess["data"]["session_id"].as_str().unwrap()),
+        &format!("/api/sessions/{}/end", sess["data"]["session_id"].as_str().unwrap()),
         &chef,
         None,
     )
@@ -471,7 +471,7 @@ async fn wake_rules_mute_holders_limits_and_redaction() {
     let (_, owner) = api(
         &env,
         "GET",
-        &format!("/api/v2/devices/{d}/wake-requests?state=open"),
+        &format!("/api/devices/{d}/wake-requests?state=open"),
         &alice,
         None,
     )
@@ -530,7 +530,7 @@ async fn answering_ending_and_no_gate() {
     let (s, dec) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d}/wake-requests/answer"),
+        &format!("/api/devices/{d}/wake-requests/answer"),
         &alice,
         Some(json!({"type": "wake_answer", "data": {"answer": "declined", "wake_ids": [ws["data"]["wake_id"]]}})),
     )
@@ -553,7 +553,7 @@ async fn answering_ending_and_no_gate() {
     let (s, _) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d}/wake-requests/answer"),
+        &format!("/api/devices/{d}/wake-requests/answer"),
         &alice,
         Some(json!({"type": "wake_answer", "data": {"answer": "declined", "wake_ids": [wc["data"]["wake_id"]]}})),
     )
@@ -564,7 +564,7 @@ async fn answering_ending_and_no_gate() {
     let (s, woke) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d}/wake-requests/answer"),
+        &format!("/api/devices/{d}/wake-requests/answer"),
         &alice,
         Some(json!({"type":"wake_answer","data":{"answer":"woken"}})),
     )
@@ -576,7 +576,7 @@ async fn answering_ending_and_no_gate() {
     let (s, _) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d2}/wake-requests/answer"),
+        &format!("/api/devices/{d2}/wake-requests/answer"),
         &bob,
         Some(json!({"type":"wake_answer","data":{"answer":"woken"}})),
     )
@@ -607,7 +607,7 @@ async fn answering_ending_and_no_gate() {
     let (s, _) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d}/wake-requests/answer"),
+        &format!("/api/devices/{d}/wake-requests/answer"),
         &alice,
         Some(json!({"type": "wake_answer", "data": {"answer": "woken"}})),
     )
@@ -631,7 +631,7 @@ async fn answering_ending_and_no_gate() {
     let (s, r) = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{sid}/commands"),
+        &format!("/api/sessions/{sid}/commands"),
         &sous,
         Some(json!({"type": "command", "data": {"command": "screenshot", "args": []}})),
     )
@@ -645,19 +645,19 @@ async fn answering_ending_and_no_gate() {
     let (s, r) = api(
         &env,
         "POST",
-        &format!("/api/v2/sessions/{sid}/commands"),
+        &format!("/api/sessions/{sid}/commands"),
         &sous,
         Some(json!({"type": "command", "data": {"command": "terminal", "args": ["run", "ls"]}})),
     )
     .await;
     assert_eq!(s, 422);
     assert!(r["data"]["hint"].as_str().unwrap().contains("isn't awake"), "{r}");
-    let _ = api(&env, "POST", &format!("/api/v2/sessions/{sid}/end"), &sous, None).await;
+    let _ = api(&env, "POST", &format!("/api/sessions/{sid}/end"), &sous, None).await;
     // Cancel, revoke, unpair: each withdraws with its reason.
     let (s, _) = api(
         &env,
         "DELETE",
-        &format!("/api/v2/devices/{d}/wake-requests/{wid}"),
+        &format!("/api/devices/{d}/wake-requests/{wid}"),
         &sous,
         None,
     )
@@ -667,7 +667,7 @@ async fn answering_ending_and_no_gate() {
     let (s, _) = api(
         &env,
         "DELETE",
-        &format!("/api/v2/devices/{d}/wake-requests/{wid}"),
+        &format!("/api/devices/{d}/wake-requests/{wid}"),
         &sous,
         None,
     )
@@ -677,7 +677,7 @@ async fn answering_ending_and_no_gate() {
     let _ = api(
         &env,
         "DELETE",
-        &format!("/api/v2/devices/{d}/access/si:scout"),
+        &format!("/api/devices/{d}/access/si:scout"),
         &alice,
         None,
     )
@@ -690,7 +690,7 @@ async fn answering_ending_and_no_gate() {
         Some("access_removed")
     );
     let (_, w) = wake(&env, &chef, &d2, "unpair me").await;
-    assert_eq!(device_api(&env, "DELETE", "/api/v1/device", &cred2).await.0, 204);
+    assert_eq!(device_api(&env, "DELETE", "/api/device", &cred2).await.0, 204);
     assert_eq!(
         wake_row(&env, w["data"]["wake_id"].as_str().unwrap())
             .await
@@ -769,7 +769,7 @@ async fn ting_types_and_enrolments() {
     ting.set_missing("deviceWakeRequested", true);
     let (s, w) = wake(&env, &scout, &d, "need it").await;
     assert_eq!(s, 201, "{w}");
-    let (_, owner) = api(&env, "GET", &format!("/api/v2/devices/{d}/wake-requests"), &alice, None).await;
+    let (_, owner) = api(&env, "GET", &format!("/api/devices/{d}/wake-requests"), &alice, None).await;
     let err = owner["data"]["items"][0]["ting_last_error"]
         .as_str()
         .unwrap()
@@ -779,7 +779,7 @@ async fn ting_types_and_enrolments() {
             && err.contains("Extend registers its types in Ting by itself"),
         "{err}"
     );
-    let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &alice, None).await;
+    let (_, reg) = api(&env, "GET", "/api/ting-registration", &alice, None).await;
     assert_eq!(reg["data"]["missing_types"], json!(["extend.deviceWakeRequested"]));
     assert_eq!(
         (
@@ -792,7 +792,7 @@ async fn ting_types_and_enrolments() {
     assert_eq!(reg["data"]["delivery_enabled"], true);
     assert!(reg["data"].get("team").is_none(), "one enrolment per account: {reg}");
     // Turning notifications on doesn't register app types: Extend does that when it starts.
-    let (_, reg) = api(&env, "PUT", "/api/v2/ting-registration", &alice, None).await;
+    let (_, reg) = api(&env, "PUT", "/api/ting-registration", &alice, None).await;
     assert_eq!(reg["data"]["missing_types"], json!(["extend.deviceWakeRequested"]));
     // Once Ting knows the type, a later delivery clears the observation.
     ting.set_missing("deviceWakeRequested", false);
@@ -835,7 +835,7 @@ async fn ting_consent_is_respected() {
     let (_, r) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{d2}/requests"),
+        &format!("/api/devices/{d2}/requests"),
         &chef,
         Some(json!({"type": "request", "data": {"reason": "please"}})),
     )
@@ -845,7 +845,7 @@ async fn ting_consent_is_respected() {
         (Some("pending"), Some("carbon")),
         "{r}"
     );
-    let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &alice, None).await;
+    let (_, reg) = api(&env, "GET", "/api/ting-registration", &alice, None).await;
     assert_eq!(reg["data"]["status"], "off", "{reg}");
     // A second grant doesn't enrol her again.
     grant(&env, &alice, &d, "si:chef").await;
@@ -853,7 +853,7 @@ async fn ting_consent_is_respected() {
     assert!(!ting.registered.lock().await.contains(&alice_uuid));
     // "Turn on" does, twice in one process, and the waiting request goes.
     for _ in 0..2 {
-        let (s, reg) = api(&env, "PUT", "/api/v2/ting-registration", &alice, None).await;
+        let (s, reg) = api(&env, "PUT", "/api/ting-registration", &alice, None).await;
         assert_eq!((s, reg["data"]["status"].as_str()), (200, Some("on")), "{reg}");
     }
     let rid = r["data"]["request_id"].as_str().unwrap().to_owned();
@@ -866,7 +866,7 @@ async fn ting_consent_is_respected() {
     .await;
     // A Carbon never enrolled: pending, with why, never "off".
     let carol = login(&env, "c:carol").await;
-    let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &carol, None).await;
+    let (_, reg) = api(&env, "GET", "/api/ting-registration", &carol, None).await;
     assert_eq!(
         (reg["data"]["status"].as_str(), reg["data"]["last_error"].as_str()),
         (
@@ -895,7 +895,7 @@ async fn a_carbon_whose_enrolment_was_refused_is_enrolled_at_the_next_grant() {
     })
     .await;
     eventually("no error is left", || async {
-        let (_, reg) = api(&env, "GET", "/api/v2/ting-registration", &alice, None).await;
+        let (_, reg) = api(&env, "GET", "/api/ting-registration", &alice, None).await;
         reg["data"]["status"] == "on" && reg["data"].get("last_error").is_none_or(serde_json::Value::is_null)
     })
     .await;

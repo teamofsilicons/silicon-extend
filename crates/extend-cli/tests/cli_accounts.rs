@@ -117,13 +117,13 @@ fn device_fake(polls: Vec<&'static str>, interval: u64) -> (Fake, Arc<Mutex<Vec<
     let polls = Arc::new(Mutex::new(polls));
     let p2 = polls.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/v1/device/authorize") => Some(raw_json(
+        ("POST", "/device/authorize") => Some(raw_json(
             200,
             json!({"device_code": "sad_fake_device_code", "user_code": "MVHB-KQAW", "verification_uri": "http://accounts.test/device",
                    "verification_uri_complete": "http://accounts.test/device?code=MVHB-KQAW", "expires_in": 600, "interval": interval,
                    "expires_at": "2026-10-10T10:10:00Z"}),
         )),
-        ("POST", "/v1/oauth/token")
+        ("POST", "/oauth/token")
             if r.form("grant_type").as_deref() == Some("urn:ietf:params:oauth:grant-type:device_code") =>
         {
             let mut p = p2.lock().unwrap();
@@ -139,7 +139,7 @@ fn device_fake(polls: Vec<&'static str>, interval: u64) -> (Fake, Arc<Mutex<Vec<
                 _ => raw_json(200, tokens("c:alice", "device-access", "sar_device")),
             })
         }
-        ("GET", "/api/v2/me") => Some(ok(
+        ("GET", "/api/me") => Some(ok(
             "me",
             json!({"uuid": "aLiCe", "id": "c:alice", "type": "carbon", "display_name": "Alice"}),
         )),
@@ -174,13 +174,13 @@ fn a_carbon_signs_in_by_approving_a_code() {
     );
     assert_eq!(last["method"], "device");
     assert_eq!(last["verified"], true);
-    assert_eq!(last["display_name"], "Alice", "picked up from Extend's GET /api/v2/me");
+    assert_eq!(last["display_name"], "Alice", "picked up from Extend's GET /api/me");
 
     // What was sent: client_id alone, the label, and nothing secret.
-    let authorize = &fake.requests("POST", "/v1/device/authorize")[0];
+    let authorize = &fake.requests("POST", "/device/authorize")[0];
     assert_eq!(authorize.body["client_id"], "extend");
     assert_eq!(authorize.body["client_label"], "test box");
-    for poll in fake.requests("POST", "/v1/oauth/token") {
+    for poll in fake.requests("POST", "/oauth/token") {
         assert_eq!(poll.form("client_id").as_deref(), Some("extend"));
         assert!(poll.form("client_secret").is_none() && !poll.headers.contains_key("authorization"));
     }
@@ -235,7 +235,7 @@ fn a_denied_or_expired_code_is_not_a_sign_in() {
 /// A fake Silicon Accounts that knows a few short-lived tokens.
 fn slt_fake() -> Fake {
     Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/v1/oauth/token")
+        ("POST", "/oauth/token")
             if r.form("grant_type").as_deref() == Some("urn:silicon:params:oauth:grant-type:slt") =>
         {
             Some(match r.form("slt").as_deref() {
@@ -257,7 +257,7 @@ fn slt_fake() -> Fake {
                 _ => oauth_error("invalid_grant", "The short-lived token is not known."),
             })
         }
-        ("GET", "/api/v2/me") => Some(ok("me", me("si:chef"))),
+        ("GET", "/api/me") => Some(ok("me", me("si:chef"))),
         _ => None,
     })
 }
@@ -279,7 +279,7 @@ fn a_silicon_signs_in_with_a_short_lived_token_three_ways() {
     let o = cli.run(&["login", "slt_good_three"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
 
-    let exchanges = fake.requests("POST", "/v1/oauth/token");
+    let exchanges = fake.requests("POST", "/oauth/token");
     assert_eq!(exchanges.len(), 3);
     for x in &exchanges {
         assert_eq!(x.form("client_id").as_deref(), Some("extend"));
@@ -290,7 +290,7 @@ fn a_silicon_signs_in_with_a_short_lived_token_three_ways() {
     }
     // Signing in again as the same account replaces the sign-in without ending it (that would end
     // its running sessions); nothing was revoked.
-    assert!(fake.requests("POST", "/v1/oauth/revoke").is_empty());
+    assert!(fake.requests("POST", "/oauth/revoke").is_empty());
     // The token never lands in a file.
     for f in files_in(&cli.home) {
         let text = std::fs::read_to_string(&f).unwrap_or_default();
@@ -327,7 +327,7 @@ fn every_refused_token_says_why_and_how_to_get_a_fresh_one() {
         );
     }
     // Not a short-lived token at all: refused here, nothing sent.
-    let sent = fake.requests("POST", "/v1/oauth/token").len();
+    let sent = fake.requests("POST", "/oauth/token").len();
     let o = cli.run(&["login", "--slt", "sar_a_refresh_token"]);
     assert_eq!(o.status.code(), Some(3));
     assert!(
@@ -335,7 +335,7 @@ fn every_refused_token_says_why_and_how_to_get_a_fresh_one() {
         "{}",
         stderr(&o)
     );
-    assert_eq!(fake.requests("POST", "/v1/oauth/token").len(), sent);
+    assert_eq!(fake.requests("POST", "/oauth/token").len(), sent);
     // One way at a time, and the device-flow flags don't go with a token.
     assert_eq!(cli.run(&["login", "slt_a", "--slt", "slt_b"]).status.code(), Some(2));
     assert_eq!(cli.run(&["login", "--slt", "slt_a", "--open"]).status.code(), Some(2));
@@ -347,7 +347,7 @@ fn every_refused_token_says_why_and_how_to_get_a_fresh_one() {
 fn a_token_is_never_spent_where_the_sign_in_could_not_work_or_be_saved() {
     // The Extend service trusts another Silicon Accounts.
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/v2/accounts") => Some(ok(
+        ("GET", "/api/accounts") => Some(ok(
             "accounts",
             json!({"app_id": "extend", "accounts_url": "https://accounts.teamofsilicons.com", "api_base_url": "x",
                    "website_url": "w", "docs_url": "d", "repository_url": "r", "ting_enabled": false}),
@@ -367,7 +367,7 @@ fn a_token_is_never_spent_where_the_sign_in_could_not_work_or_be_saved() {
         "{e}"
     );
     assert!(
-        fake.requests("POST", "/v1/oauth/token").is_empty(),
+        fake.requests("POST", "/oauth/token").is_empty(),
         "the token wasn't spent"
     );
 
@@ -388,7 +388,7 @@ fn a_token_is_never_spent_where_the_sign_in_could_not_work_or_be_saved() {
             "{}",
             stderr(&o)
         );
-        assert!(fake.requests("POST", "/v1/oauth/token").is_empty());
+        assert!(fake.requests("POST", "/oauth/token").is_empty());
     }
 
     // Plain http to another machine.
@@ -410,7 +410,7 @@ fn rotating_fake(refreshes: Arc<AtomicUsize>, refuse_device_list_once: bool) -> 
     )])));
     let refused = Arc::new(Mutex::new(refuse_device_list_once));
     Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/v1/oauth/token") if r.form("grant_type").as_deref() == Some("refresh_token") => {
+        ("POST", "/oauth/token") if r.form("grant_type").as_deref() == Some("refresh_token") => {
             std::thread::sleep(Duration::from_millis(300));
             refreshes.fetch_add(1, Ordering::SeqCst);
             let rt = r.form("refresh_token").unwrap_or_default();
@@ -422,7 +422,7 @@ fn rotating_fake(refreshes: Arc<AtomicUsize>, refuse_device_list_once: bool) -> 
                 ),
             })
         }
-        ("GET", "/api/v2/devices") => {
+        ("GET", "/api/devices") => {
             let mut once = refused.lock().unwrap();
             if *once && r.headers.get("authorization").map(String::as_str) == Some("Bearer still-valid-access") {
                 *once = false;
@@ -467,7 +467,7 @@ fn a_stale_token_is_refreshed_once_even_by_concurrent_commands() {
         (auth["refresh_token"].as_str(), auth["access_token"].as_str()),
         (Some("sar_new"), Some("fresh-access"))
     );
-    for r in fake.requests("GET", "/api/v2/devices") {
+    for r in fake.requests("GET", "/api/devices") {
         assert_eq!(r.headers["authorization"], "Bearer fresh-access");
     }
     #[cfg(unix)]
@@ -493,7 +493,7 @@ fn a_refused_token_is_refreshed_and_the_call_repeated() {
     let o = cli.run(&["device", "ls", "--json"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
-    let calls = fake.requests("GET", "/api/v2/devices");
+    let calls = fake.requests("GET", "/api/devices");
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].headers["authorization"], "Bearer fresh-access");
 }
@@ -518,7 +518,7 @@ fn a_refused_refresh_ends_the_sign_in_and_says_so() {
     assert!(e["error"]["hint"].as_str().unwrap().contains("--slt-stdin"), "{e}");
     assert!(!cli.state().join("auth.json").exists(), "an ended sign-in is deleted");
     assert!(
-        fake.requests("GET", "/api/v2/devices").is_empty(),
+        fake.requests("GET", "/api/devices").is_empty(),
         "an expired token was never sent"
     );
     assert_eq!(
@@ -530,7 +530,7 @@ fn a_refused_refresh_ends_the_sign_in_and_says_so() {
 #[test]
 fn login_status_checks_with_extend_unless_offline() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/v2/me") => Some(err(503, "service_unavailable", "Extend is restarting.")),
+        ("GET", "/api/me") => Some(err(503, "service_unavailable", "Extend is restarting.")),
         _ => None,
     });
     let cli = Cli::new("status-offline", &fake.url).signed_in("si:chef");
@@ -541,7 +541,7 @@ fn login_status_checks_with_extend_unless_offline() {
         (v["authenticated"].as_bool(), v["verified"].as_bool()),
         (Some(true), Some(false))
     );
-    assert!(fake.requests("GET", "/api/v2/me").is_empty(), "--offline sends nothing");
+    assert!(fake.requests("GET", "/api/me").is_empty(), "--offline sends nothing");
     for key in [
         "uuid",
         "id",
@@ -571,17 +571,17 @@ fn logout_signs_out_at_extend_or_else_at_silicon_accounts() {
     let fail_extend = Arc::new(Mutex::new(false));
     let f2 = fail_extend.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/v2/sessions") => Some(ok(
+        ("GET", "/api/sessions") => Some(ok(
             "sessions",
             json!({"items": [session("a3f", "active", &[])], "next_cursor": null}),
         )),
-        ("POST", "/api/v2/auth/logout") if *f2.lock().unwrap() => Some(err(
+        ("POST", "/api/auth/logout") if *f2.lock().unwrap() => Some(err(
             503,
             "service_unavailable",
             "Extend couldn't reach Silicon Accounts.",
         )),
-        ("POST", "/api/v2/auth/logout") => Some(no_content()),
-        ("POST", "/v1/oauth/revoke") => Some(raw_json(200, json!({"revoked": true}))),
+        ("POST", "/api/auth/logout") => Some(no_content()),
+        ("POST", "/oauth/revoke") => Some(raw_json(200, json!({"revoked": true}))),
         _ => None,
     });
     let cli = Cli::new("logout", &fake.url)
@@ -592,7 +592,7 @@ fn logout_signs_out_at_extend_or_else_at_silicon_accounts() {
     let o = cli.run(&["logout"]);
     assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
     assert_eq!(stdout(&o).trim(), "Signed out si:chef. Ended session a3f.");
-    let sent = &fake.requests("POST", "/api/v2/auth/logout")[0];
+    let sent = &fake.requests("POST", "/api/auth/logout")[0];
     assert_eq!(
         sent.body,
         json!({"type": "logout", "data": {"refresh_token": "sar_test-refresh"}})
@@ -615,7 +615,7 @@ fn logout_signs_out_at_extend_or_else_at_silicon_accounts() {
         (v["signed_out"].as_bool(), v["revoked"].as_bool(), v["via"].as_str()),
         (Some(true), Some(true), Some("silicon-accounts"))
     );
-    let revoke = &fake.requests("POST", "/v1/oauth/revoke")[0];
+    let revoke = &fake.requests("POST", "/oauth/revoke")[0];
     assert_eq!(
         (
             revoke.form("token").as_deref(),
@@ -687,7 +687,7 @@ fn an_extend_3_sign_in_is_never_used_and_is_replaced_at_the_next_sign_in() {
 #[test]
 fn a_sign_in_is_only_sent_to_the_extend_it_was_made_for() {
     let fake = Fake::start(|r| {
-        (r.path_only() == "/api/v2/devices").then(|| ok("devices", json!({"items": [], "next_cursor": null})))
+        (r.path_only() == "/api/devices").then(|| ok("devices", json!({"items": [], "next_cursor": null})))
     });
     let mut cli = Cli::new("origin-isolation", "https://old.example").signed_in("c:alice");
     cli.url = fake.url.clone();
@@ -718,7 +718,7 @@ fn signing_in_as_another_account_signs_the_previous_one_out() {
     let v = json_out(&o);
     assert_eq!(v["id"], "si:chef");
     assert_eq!(v["replaced"]["id"], "c:alice");
-    let revoke = fake.requests("POST", "/v1/oauth/revoke");
+    let revoke = fake.requests("POST", "/oauth/revoke");
     assert_eq!(revoke.len(), 1);
     assert_eq!(revoke[0].form("token").as_deref(), Some("sar_alice"));
 }
@@ -728,7 +728,7 @@ fn a_refresh_never_overwrites_a_newer_sign_in() {
     let home = Arc::new(Mutex::new(std::path::PathBuf::new()));
     let h2 = home.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/v1/oauth/token") if r.form("grant_type").as_deref() == Some("refresh_token") => {
+        ("POST", "/oauth/token") if r.form("grant_type").as_deref() == Some("refresh_token") => {
             // While the refresh is out, someone writes a newer sign-in without waiting for the lock.
             let file = h2.lock().unwrap().join("auth.json");
             let mut newer: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -737,8 +737,8 @@ fn a_refresh_never_overwrites_a_newer_sign_in() {
             std::fs::write(file, newer.to_string()).unwrap();
             Some(raw_json(200, tokens("c:alice", "old-family-access", "sar_old_family")))
         }
-        ("POST", "/v1/oauth/revoke") => Some(raw_json(200, json!({"revoked": true}))),
-        ("GET", "/api/v2/devices") => Some(ok("devices", json!({"items": [], "next_cursor": null}))),
+        ("POST", "/oauth/revoke") => Some(raw_json(200, json!({"revoked": true}))),
+        ("GET", "/api/devices") => Some(ok("devices", json!({"items": [], "next_cursor": null}))),
         _ => None,
     });
     let cli = Cli::new("refresh-newer", &fake.url).signed_in_with("c:alice", "old-access", "sar_old", now() - 5);
@@ -752,8 +752,8 @@ fn a_refresh_never_overwrites_a_newer_sign_in() {
     );
     assert_eq!(cli.auth()["refresh_token"], "sar_newer", "the newer sign-in is kept");
     assert_eq!(
-        fake.requests("POST", "/v1/oauth/revoke")[0].form("token").as_deref(),
+        fake.requests("POST", "/oauth/revoke")[0].form("token").as_deref(),
         Some("sar_old_family")
     );
-    assert!(fake.requests("GET", "/api/v2/devices").is_empty());
+    assert!(fake.requests("GET", "/api/devices").is_empty());
 }

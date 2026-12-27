@@ -4,8 +4,8 @@
 //! Every public call of the crate runs against a recording stand-in for Extend that answers with
 //! the response the crate expects. For each call this test writes
 //! `contracts/v{api}/client/<operation>.json`, where `{api}` is the major the call's path names: the
-//! account API (`/api/v2/…`, and the version handshake) under `v2`, the device wire the Extend apps
-//! speak (`/api/v1/device…`, `/api/v1/enrollments…`) under `v1`. Each holds the method, the path, the headers that matter, the
+//! account API (`/api/…`, and the version handshake) under `v2`, the device wire the Extend apps
+//! speak (`/api/device…`, `/api/enrollments…`) under `v1`. Each holds the method, the path, the headers that matter, the
 //! body, the provider state the call needs (`given`), and which response fields the crate can't do
 //! without. Those are found by taking each field out of the expected response in turn (and then
 //! setting it to null) and seeing whether the call still decodes. Test-only values (tokens, ids,
@@ -1257,10 +1257,10 @@ fn contracts_dir(api: u32) -> PathBuf {
         .join("client")
 }
 
-/// The major a request's path names: the device wire (`/api/v1/…`) is 1; the account API and the
+/// The major a request's path names: the device wire (`/api/…`) is 1; the account API and the
 /// unversioned version handshake are the account API's.
 fn api_of(target: &str) -> u32 {
-    if target.starts_with("/api/v1/") {
+    if target.starts_with("/api/") {
         API_VERSION
     } else {
         ACCOUNT_API_VERSION
@@ -1469,7 +1469,7 @@ async fn telemetry_calls_send_nothing_and_every_call_says_off() {
     let _ = me.me().await;
     let seen = stub.take();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target, "/api/v2/me");
+    assert_eq!(seen[0].target, "/api/me");
     assert!(
         seen[0]
             .headers

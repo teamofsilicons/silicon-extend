@@ -37,7 +37,7 @@ object WakeRequests {
     /**
      * Whether [w] is shown without its Silicon and reason: the service already left them out, or a
      * session runs whose side differs from the request's. A session whose side isn't known (one
-     * learnt from `GET /api/v1/device` after a reconnect) hides every request: better too little
+     * learnt from `GET /api/device` after a reconnect) hides every request: better too little
      * than another side's Silicon and reason.
      */
     fun redacted(w: WakeUi, session: SessionUi?): Boolean =

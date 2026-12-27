@@ -241,7 +241,7 @@ impl Fixture {
 
 fn send(env: &Env, token: &str, device: &str, reason: &str, key: Option<&str>) -> JoinHandle<(u16, Value)> {
     let mut request = reqwest::Client::new()
-        .post(format!("{}/api/v2/devices/{device}/requests", env.base))
+        .post(format!("{}/api/devices/{device}/requests", env.base))
         .bearer_auth(token)
         .json(&json!({"type": "request", "data": {"reason": reason}}));
     if let Some(key) = key {

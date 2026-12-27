@@ -42,16 +42,16 @@ async fn fixture() -> (common::Env, Peer) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let peer = Peer::default();
     let service = Router::new()
-        .route("/v1/integrations/extend/me", get(orgs))
+        .route("/integrations/extend/me", get(orgs))
         .route(
-            "/v1/me",
+            "/me",
             get(|h: HeaderMap| async move {
                 proof(&h);
                 Json(json!({}))
             }),
         )
         .route(
-            "/v1/contacts",
+            "/contacts",
             get(
                 |State(p): State<Peer>, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
                     proof(&h);
@@ -80,7 +80,7 @@ async fn fixture() -> (common::Env, Peer) {
             )),
         )
         .route(
-            "/v1/contacts/{id}",
+            "/contacts/{id}",
             get(
                 |State(p): State<Peer>, Path(id): Path<String>, h: HeaderMap| async move {
                     proof(&h);
@@ -95,7 +95,7 @@ async fn fixture() -> (common::Env, Peer) {
             ),
         )
         .route(
-            "/v1/photos/{id}",
+            "/photos/{id}",
             get(|h: HeaderMap| async move {
                 proof(&h);
                 &b"\x89PNG\r\n\x1a\nphoto"[..]
@@ -128,7 +128,7 @@ async fn every_current_team_member_uses_an_organization_device() {
         ("c:dave", false, false),
     ] {
         let token = common::login(&env, id).await;
-        let (_, me) = common::api(&env, "GET", "/api/v2/me", &token, None).await;
+        let (_, me) = common::api(&env, "GET", "/api/me", &token, None).await;
         let uuid = me["data"]["uuid"].as_str().unwrap();
         peer.lock()
             .unwrap()
@@ -153,26 +153,26 @@ async fn every_current_team_member_uses_an_organization_device() {
         .unwrap();
     let mut pair = json!({"type":"pairing","data":{"name":"Studio computer","organization_id":"studio","team_ids":["elsewhere"],"pairing_code":enroll.pairing_code}});
     assert_eq!(
-        common::api(&env, "POST", "/api/v2/pairings", admin, Some(pair.clone()))
+        common::api(&env, "POST", "/api/pairings", admin, Some(pair.clone()))
             .await
             .0,
         422
     );
     pair["data"]["team_ids"] = json!(["design"]);
     assert_eq!(
-        common::api(&env, "POST", "/api/v2/pairings", carbon, Some(pair.clone()))
+        common::api(&env, "POST", "/api/pairings", carbon, Some(pair.clone()))
             .await
             .0,
         403
     );
-    let (status, device) = common::api(&env, "POST", "/api/v2/pairings", admin, Some(pair)).await;
+    let (status, device) = common::api(&env, "POST", "/api/pairings", admin, Some(pair)).await;
     assert_eq!(status, 201, "{device}");
     let id = device["data"]["device_id"].as_str().unwrap();
     let cred = common::credential_of(&env, enroll.enrollment_id, &enroll.enrollment_secret).await;
     let _device = common::App::connect(&env, &cred, common::hello(DeviceOs::Linux, "1.1.0")).await;
-    let path = format!("/api/v2/devices/{id}");
+    let path = format!("/api/devices/{id}");
     for (token, count) in [(admin, 1), (carbon, 1), (silicon, 1), (outsider, 0)] {
-        let (s, list) = common::api(&env, "GET", "/api/v2/devices?scope=organization", token, None).await;
+        let (s, list) = common::api(&env, "GET", "/api/devices?scope=organization", token, None).await;
         assert_eq!(s, 200, "{list}");
         assert_eq!(list["data"]["items"].as_array().unwrap().len(), count);
     }
@@ -184,19 +184,19 @@ async fn every_current_team_member_uses_an_organization_device() {
         403
     );
     let start = json!({"type":"session","data":{"device_id":id}});
-    let session = common::api(&env, "POST", "/api/v2/sessions", silicon, Some(start.clone())).await;
+    let session = common::api(&env, "POST", "/api/sessions", silicon, Some(start.clone())).await;
     assert_eq!(session.0, 201, "{}", session.1);
     let sid = session.1["data"]["session_id"].as_str().unwrap();
     assert_eq!(
-        common::api(&env, "POST", &format!("/api/v2/sessions/{sid}/end"), silicon, None)
+        common::api(&env, "POST", &format!("/api/sessions/{sid}/end"), silicon, None)
             .await
             .0,
         200
     );
-    let (s, session) = common::api(&env, "POST", "/api/v2/sessions", carbon, Some(start)).await;
+    let (s, session) = common::api(&env, "POST", "/api/sessions", carbon, Some(start)).await;
     assert_eq!(s, 201, "{session}");
     let sid = session["data"]["session_id"].as_str().unwrap();
-    let command = format!("/api/v2/sessions/{sid}/commands");
+    let command = format!("/api/sessions/{sid}/commands");
     let input = json!({"type":"command","data":{"command":"snapshot","args":[]}});
     let (s, reply) = common::api(&env, "POST", &command, carbon, Some(input.clone())).await;
     assert_eq!(s, 200, "{reply}");
@@ -223,7 +223,7 @@ async fn address_book_is_caller_scoped_and_ranks_by_trust() {
     let mut first = String::new();
     for (id, name, trust) in [("si:chef", "Ada kitchen", 2), ("c:bob", "Ada studio", 240)] {
         let token = common::login(&env, id).await;
-        let (_, me) = common::api(&env, "GET", "/api/v2/me", &token, None).await;
+        let (_, me) = common::api(&env, "GET", "/api/me", &token, None).await;
         let a = &me["data"];
         let uuid = a["uuid"].as_str().unwrap();
         if id == "si:chef" {
@@ -234,14 +234,14 @@ async fn address_book_is_caller_scoped_and_ranks_by_trust() {
             json!({"uuid":uuid,"account":a,"name":name,"trust":trust,"note":"keep","photo_id":photo,"blocked":false}),
         );
     }
-    let conn = "/api/v2/contacts/connection";
+    let conn = "/api/contacts/connection";
     let toggle = |enabled| Some(json!({"type":"contacts_connection","data":{"enabled":enabled}}));
-    assert_eq!(common::api(&env, "GET", "/api/v2/contacts", &alice, None).await.0, 403);
+    assert_eq!(common::api(&env, "GET", "/api/contacts", &alice, None).await.0, 403);
     assert_eq!(common::api(&env, "PUT", conn, &alice, toggle(true)).await.0, 200);
-    let (_, people) = common::api(&env, "GET", "/api/v2/people?q=aa", &alice, None).await;
+    let (_, people) = common::api(&env, "GET", "/api/people?q=aa", &alice, None).await;
     assert_eq!(people["data"]["items"][0]["trust"], 240);
     assert_eq!(people["data"]["items"][1]["trust"], 2);
-    let (_, preview) = common::api(&env, "GET", "/api/v2/people/resolve?id=si:chef", &alice, None).await;
+    let (_, preview) = common::api(&env, "GET", "/api/people/resolve?id=si:chef", &alice, None).await;
     assert_eq!(preview["data"]["display_name"], "Ada kitchen");
     let path = preview["data"]["contact_photo_url"].as_str().unwrap();
     assert_eq!(common::api(&env, "GET", path, &alice, None).await.0, 200);
@@ -249,7 +249,7 @@ async fn address_book_is_caller_scoped_and_ranks_by_trust() {
     let (s, saved) = common::api(
         &env,
         "POST",
-        "/api/v2/contacts",
+        "/api/contacts",
         &alice,
         Some(json!({"type":"contact","data":{"id":first,"name":"Scout","trust":255}})),
     )

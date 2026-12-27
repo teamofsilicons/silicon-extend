@@ -1,7 +1,7 @@
 //! The Silicons a Carbon looks after (is the custodian of) and the ones they gave access to.
 //!
 //! A custodian sees what its Silicons do in Extend and can stop it: their grants (and renounce
-//! them), their sessions (`GET /api/v2/sessions?silicon=`, and end them), their files and their
+//! them), their sessions (`GET /api/sessions?silicon=`, and end them), their files and their
 //! requests. A custodian never acts as the Silicon: it can't start a session, ask for a device,
 //! or grant access in its name.
 
@@ -82,7 +82,7 @@ async fn summary(state: &AppState, auth: &Auth, row: &AccountRow) -> AppResult<S
     Ok(s)
 }
 
-/// `GET /api/v2/silicons`: the Silicons the caller looks after, then the ones they gave access to.
+/// `GET /api/silicons`: the Silicons the caller looks after, then the ones they gave access to.
 pub async fn list(State(state): State<Shared>, auth: Auth) -> AppResult<Response> {
     auth.require_carbon()?;
     let world = crate::db::World::production();
@@ -109,7 +109,7 @@ pub async fn list(State(state): State<Shared>, auth: Auth) -> AppResult<Response
     Ok(ok("silicons", serde_json::json!({"items": items})))
 }
 
-/// `GET /api/v2/silicons/{silicon}`: one Silicon the caller looks after or gave access to.
+/// `GET /api/silicons/{silicon}`: one Silicon the caller looks after or gave access to.
 pub async fn show(State(state): State<Shared>, auth: Auth, Path(silicon): Path<String>) -> AppResult<Response> {
     auth.require_carbon()?;
     let row = state
@@ -131,7 +131,7 @@ pub async fn show(State(state): State<Shared>, auth: Auth, Path(silicon): Path<S
     Ok(ok("silicon", s))
 }
 
-/// `GET /api/v2/silicons/{silicon}/grants`: every device a Silicon the caller looks after has
+/// `GET /api/silicons/{silicon}/grants`: every device a Silicon the caller looks after has
 /// access to, whoever gave it.
 pub async fn grants(State(state): State<Shared>, auth: Auth, Path(silicon): Path<String>) -> AppResult<Response> {
     let row = looked_after(&state, &auth, &silicon).await?;
@@ -169,7 +169,7 @@ pub async fn grants(State(state): State<Shared>, auth: Auth, Path(silicon): Path
     Ok(ok("access", serde_json::json!({"items": items})))
 }
 
-/// `DELETE /api/v2/silicons/{silicon}/grants/{device_id}`: the custodian (or the Silicon itself)
+/// `DELETE /api/silicons/{silicon}/grants/{device_id}`: the custodian (or the Silicon itself)
 /// gives up the Silicon's access to a device. Its running session there ends.
 pub async fn renounce(
     State(state): State<Shared>,

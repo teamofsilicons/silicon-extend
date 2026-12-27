@@ -150,21 +150,21 @@ if [[ -n "${EXTEND_E2E_SERVICE:-}" ]]; then
   for _ in $(seq 100); do jq -e .pairing.code "$SILICON_HOME/.extend-agent/status.json" >/dev/null 2>&1 && break; sleep 0.1; done
   CODE=$(jq -r .pairing.code "$SILICON_HOME/.extend-agent/status.json")
   echo "pairing code $CODE"
-  login() { curl -fsS -X POST "$S/api/v1/auth/login" -H 'content-type: application/json' -d "{\"type\":\"login\",\"data\":{\"slt\":\"$1\"}}" | jq -r .data.access_token; }
+  login() { curl -fsS -X POST "$S/api/auth/login" -H 'content-type: application/json' -d "{\"type\":\"login\",\"data\":{\"slt\":\"$1\"}}" | jq -r .data.access_token; }
   CT=$(login c:alice); ST=$(login si:chef)
   H=(-H "x-org-id: acme" -H 'content-type: application/json')
-  DEV=$(curl -fsS -X POST "$S/api/v1/pairings" -H "authorization: Bearer $CT" "${H[@]}" \
+  DEV=$(curl -fsS -X POST "$S/api/pairings" -H "authorization: Bearer $CT" "${H[@]}" \
         -d "{\"type\":\"pairing\",\"data\":{\"pairing_code\":\"$CODE\",\"name\":\"Linux e2e\",\"silicon_ids\":[\"si:chef\"]}}" | jq -r .data.device_id)
   echo "paired as $DEV"
   for _ in $(seq 100); do [[ "$(jq -r .phase "$SILICON_HOME/.extend-agent/status.json")" == "online" ]] && break; sleep 0.1; done
   # The service marks the device ready once it has processed hello.
   for _ in $(seq 100); do
-    [[ "$(curl -fsS "$S/api/v1/devices/$DEV" -H "authorization: Bearer $CT" -H "x-org-id: acme" | jq -r .data.state)" == "ready" ]] && break; sleep 0.1
+    [[ "$(curl -fsS "$S/api/devices/$DEV" -H "authorization: Bearer $CT" -H "x-org-id: acme" | jq -r .data.state)" == "ready" ]] && break; sleep 0.1
   done
-  curl -fsS "$S/api/v1/devices/$DEV" -H "authorization: Bearer $CT" "${H[@]}" | jq -c '.data | {online, state, capabilities}'
-  SID=$(curl -fsS -X POST "$S/api/v1/sessions" -H "authorization: Bearer $ST" "${H[@]}" -d "{\"type\":\"session\",\"data\":{\"device_id\":\"$DEV\"}}" | jq -r .data.session_id)
+  curl -fsS "$S/api/devices/$DEV" -H "authorization: Bearer $CT" "${H[@]}" | jq -c '.data | {online, state, capabilities}'
+  SID=$(curl -fsS -X POST "$S/api/sessions" -H "authorization: Bearer $ST" "${H[@]}" -d "{\"type\":\"session\",\"data\":{\"device_id\":\"$DEV\"}}" | jq -r .data.session_id)
   echo "session $SID"
-  cmd() { curl -sS -m 120 -X POST "$S/api/v1/sessions/$SID/commands" -H "authorization: Bearer $ST" "${H[@]}" -d "$1"; }
+  cmd() { curl -sS -m 120 -X POST "$S/api/sessions/$SID/commands" -H "authorization: Bearer $ST" "${H[@]}" -d "$1"; }
   cmd '{"type":"command","data":{"command":"open","args":["gnome-calculator"]}}' | jq -c '.data | {ok, text, error}'
   cmd '{"type":"command","data":{"command":"snapshot","args":["-i"]}}' | jq -r '.data.text' | head -12
   cmd '{"type":"command","data":{"command":"click","args":["role=\"button\" label=\"7\""]}}' | jq -c '.data | {ok, text, error}'
@@ -173,8 +173,8 @@ if [[ -n "${EXTEND_E2E_SERVICE:-}" ]]; then
   grep -q "si:chef is using this computer" /tmp/agent.out || fail "in-use indicator"
   "$BA" --extend-backend-url "$S" stop
   sleep 1
-  curl -fsS "$S/api/v1/sessions/$SID" -H "authorization: Bearer $ST" "${H[@]}" | jq -c '.data | {state, end_reason}'
-  curl -fsS -o /dev/null -w "remove device: %{http_code}\n" -X DELETE "$S/api/v1/devices/$DEV" -H "authorization: Bearer $CT" "${H[@]}" -d "{\"type\":\"confirmation\",\"data\":{\"confirm\":\"$DEV\"}}"
+  curl -fsS "$S/api/sessions/$SID" -H "authorization: Bearer $ST" "${H[@]}" | jq -c '.data | {state, end_reason}'
+  curl -fsS -o /dev/null -w "remove device: %{http_code}\n" -X DELETE "$S/api/devices/$DEV" -H "authorization: Bearer $CT" "${H[@]}" -d "{\"type\":\"confirmation\",\"data\":{\"confirm\":\"$DEV\"}}"
   sleep 2
   cat /tmp/agent.out
   [[ ! -e "$SILICON_HOME/.extend-agent/credential.json" ]] || fail "credential kept after unpair"

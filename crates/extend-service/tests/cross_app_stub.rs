@@ -81,7 +81,7 @@ fn ting(calls: Calls, accounts: Arc<LocalAccounts>) -> Router {
     let (c1, c2, c3) = (calls.clone(), calls.clone(), calls);
     Router::new()
         .route(
-            "/v1/apps/{app}/types",
+            "/apps/{app}/types",
             post(
                 move |Path(app): Path<String>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
                     c1.lock().unwrap().push(("types".into(), auth(&h), b.clone()));
@@ -113,11 +113,11 @@ fn ting(calls: Calls, accounts: Arc<LocalAccounts>) -> Router {
             ),
         )
         .route(
-            "/v1/tings",
+            "/tings",
             post(move |h: HeaderMap, body: Bytes| async move {
                 forbidden_headers(&h);
                 let b: Value = serde_json::from_slice(&body).unwrap();
-                c2.lock().unwrap().push(("/v1/tings".into(), auth(&h), b.clone()));
+                c2.lock().unwrap().push(("/tings".into(), auth(&h), b.clone()));
                 if let Some(why) = extend_service::ting::refusal("extend", &b) {
                     return ting_refuses(400, "invalid_input", &why);
                 }
@@ -139,12 +139,12 @@ fn ting(calls: Calls, accounts: Arc<LocalAccounts>) -> Router {
             }),
         )
         .route(
-            "/v1/subscriptions",
+            "/subscriptions",
             post(move |h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
                 forbidden_headers(&h);
                 c3.lock()
                     .unwrap()
-                    .push(("/v1/subscriptions".into(), auth(&h), b.clone()));
+                    .push(("/subscriptions".into(), auth(&h), b.clone()));
                 if let Some(no) = ting_refuses_proof(&for_subs, &h, "user_verification", "subscriptions.register") {
                     return no;
                 }
@@ -207,7 +207,7 @@ async fn ting_is_sent_as_extend_and_recipients_enrol_with_their_own_proof() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|c| c.0 == "/v1/tings")
+        .filter(|c| c.0 == "/tings")
         .cloned()
         .collect();
     assert_eq!(sends.len(), 5);
@@ -232,7 +232,7 @@ async fn ting_is_sent_as_extend_and_recipients_enrol_with_their_own_proof() {
         .lock()
         .unwrap()
         .iter()
-        .find(|c| c.0 == "/v1/subscriptions")
+        .find(|c| c.0 == "/subscriptions")
         .cloned()
         .unwrap();
     assert_eq!(sub, json!({"app_id": "extend", "for": uuid("si:chef")}));
@@ -253,7 +253,7 @@ async fn ting_is_sent_as_extend_and_recipients_enrol_with_their_own_proof() {
             .lock()
             .unwrap()
             .iter()
-            .filter(|c| c.0 == "/v1/subscriptions")
+            .filter(|c| c.0 == "/subscriptions")
             .count(),
         1
     );
@@ -284,11 +284,11 @@ async fn a_silicons_files_go_to_its_briefcase_with_its_own_proof() {
         s.lock().unwrap().calls.push((path.to_owned(), auth(h), b));
     };
     let app = Router::new()
-        .route("/api/v1/obo/uploads/reserve", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+        .route("/api/obo/uploads/reserve", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
             record(&s, "reserve", &h, b);
             axum::Json(json!({"state": "reserved", "upload_id": upload, "capability": "cap-1"}))
         }))
-        .route("/api/v1/obo/uploads/{id}/content", put(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, Path(id): Path<Uuid>, body: Bytes| async move {
+        .route("/api/obo/uploads/{id}/content", put(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, Path(id): Path<Uuid>, body: Bytes| async move {
             assert_eq!(id, upload);
             // Briefcase's transfer: the capability, and the drive (the Silicon's uuid) it belongs
             // to; never a proof or a token.
@@ -298,15 +298,15 @@ async fn a_silicons_files_go_to_its_briefcase_with_its_own_proof() {
             s.lock().unwrap().calls.push(("content".into(), auth(&h), json!({"bytes": body.len()})));
             axum::Json(json!({"state": "staged", "upload_id": upload}))
         }))
-        .route("/api/v1/obo/uploads/commit", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+        .route("/api/obo/uploads/commit", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
             record(&s, "commit", &h, b);
             axum::Json(json!({"state": "committed", "published_entry_id": entry}))
         }))
-        .route("/api/v1/obo/invitations", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+        .route("/api/obo/invitations", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
             record(&s, "invitations", &h, b);
             axum::Json(json!({"invitation_id": "inv_1"}))
         }))
-        .route("/api/v1/obo/entries/trash", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
+        .route("/api/obo/entries/trash", post(move |State(s): State<Arc<Mutex<Briefcase>>>, h: HeaderMap, axum::Json(b): axum::Json<Value>| async move {
             record(&s, "trash", &h, b);
             Response::from(StatusCode::NO_CONTENT.into_response())
         }))

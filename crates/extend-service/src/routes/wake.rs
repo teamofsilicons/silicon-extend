@@ -766,7 +766,7 @@ async fn registration(state: &AppState, world: &World, p: &Principal) -> TingReg
     r
 }
 
-/// `GET /api/v2/ting-registration`: whether Extend's notifications reach the caller.
+/// `GET /api/ting-registration`: whether Extend's notifications reach the caller.
 pub async fn ting_get(State(state): State<Shared>, auth: Auth) -> AppResult<Response> {
     Ok(ok(
         "ting_registration",

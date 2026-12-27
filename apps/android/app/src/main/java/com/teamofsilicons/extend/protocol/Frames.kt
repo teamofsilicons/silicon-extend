@@ -94,7 +94,7 @@ data class TakeoverInfo(
 )
 
 /**
- * `GET /api/v1/device`: this pair of the device, as its Carbon set it up. Each Carbon who paired the
+ * `GET /api/device`: this pair of the device, as its Carbon set it up. Each Carbon who paired the
  * device has their own pair, with its own id, name and credential.
  */
 @Serializable
@@ -251,7 +251,7 @@ sealed interface EnrollmentFrame {
     data class Unknown(val type: String?, val raw: String, val problem: String? = null) : EnrollmentFrame
 }
 
-/** `GET /api/v1/enrollments/{id}` → `data`, tagged by `state`. */
+/** `GET /api/enrollments/{id}` → `data`, tagged by `state`. */
 sealed interface EnrollmentState {
     data class Waiting(val pairingCode: String, val codeExpiresAt: String) : EnrollmentState
     data class Paired(val deviceId: String, val deviceCredential: String, val environment: TestingEnvironment?) :
@@ -425,7 +425,7 @@ object Frames {
         }
     }
 
-    /** Decodes the `data` of `GET /api/v1/enrollments/{id}`. */
+    /** Decodes the `data` of `GET /api/enrollments/{id}`. */
     fun decodeEnrollmentState(data: JsonObject): EnrollmentState? {
         val state = (data["state"] as? JsonPrimitive)?.contentOrNull
         return when (state) {

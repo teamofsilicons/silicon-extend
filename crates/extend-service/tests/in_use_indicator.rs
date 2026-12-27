@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 /// A call with a device credential and a body.
 async fn device_patch(env: &Env, credential: &str, body: Value) -> (u16, Value) {
-    device_patch_path(env, credential, "/api/v1/device", body).await
+    device_patch_path(env, credential, "/api/device", body).await
 }
 
 async fn device_patch_path(env: &Env, credential: &str, path: &str, body: Value) -> (u16, Value) {
@@ -37,14 +37,14 @@ async fn host_app_can_only_change_a_device_carried_by_its_authenticated_pair() {
     let (s, created) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{mac}/attachments"),
+        &format!("/api/devices/{mac}/attachments"),
         &alice,
         Some(json!({"type":"attachment", "data":{"os":"ipados", "name":"iPad"}})),
     )
     .await;
     assert_eq!(s, 201, "{created}");
     let ipad = created["data"]["device_id"].as_str().unwrap();
-    let path = format!("/api/v1/device/attachments/{ipad}");
+    let path = format!("/api/device/attachments/{ipad}");
     host.wait("attach", |f| f["device_id"] == ipad).await;
     host.clear();
     let (s, body) = device_patch_path(&env, &credential, &path, banner("hidden")).await;
@@ -60,8 +60,8 @@ async fn host_app_can_only_change_a_device_carried_by_its_authenticated_pair() {
 
     for (credential, path) in [
         (bob_credential.as_str(), path.as_str()),
-        (credential.as_str(), &format!("/api/v1/device/attachments/{mac}")),
-        (credential.as_str(), "/api/v1/device/attachments/00000000"),
+        (credential.as_str(), &format!("/api/device/attachments/{mac}")),
+        (credential.as_str(), "/api/device/attachments/00000000"),
     ] {
         let (s, body) = device_patch_path(&env, credential, path, banner("shown")).await;
         assert_eq!(s, 404, "{body}");
@@ -72,7 +72,7 @@ async fn host_app_can_only_change_a_device_carried_by_its_authenticated_pair() {
     let (s, _) = device_patch_path(&env, &credential, &path, banner("dimmed")).await;
     assert_eq!(s, 422);
     assert_eq!(indicator(&env, &alice, ipad).await.0, "hidden");
-    let (s, body) = api(&env, "DELETE", &format!("/api/v2/devices/{ipad}"), &alice, None).await;
+    let (s, body) = api(&env, "DELETE", &format!("/api/devices/{ipad}"), &alice, None).await;
     assert_eq!(s, 204, "{body}");
     // Removing the carried device unpairs it: nothing can change it any more.
     let (s, body) = device_patch_path(&env, &credential, &path, banner("shown")).await;
@@ -88,7 +88,7 @@ fn banner(value: &str) -> Value {
 }
 
 async fn indicator(env: &Env, token: &str, device_id: &str) -> (String, i64) {
-    let (s, v) = api(env, "GET", &format!("/api/v2/devices/{device_id}"), token, None).await;
+    let (s, v) = api(env, "GET", &format!("/api/devices/{device_id}"), token, None).await;
     assert_eq!(s, 200, "{v}");
     (
         v["data"]["in_use_indicator"].as_str().unwrap_or("absent").to_owned(),
@@ -119,14 +119,14 @@ async fn one_setting_per_device_changed_by_its_carbons_or_its_app() {
     // Shown by default, everywhere it is read.
     assert_eq!(indicator(&env, &alice, &d).await.0, "shown");
     assert_eq!(indicator(&env, &chef, &d).await.0, "shown");
-    let (_, me) = device_api(&env, "GET", "/api/v1/device", &cred).await;
+    let (_, me) = device_api(&env, "GET", "/api/device", &cred).await;
     assert_eq!(me["data"]["in_use_indicator"], "shown");
 
     // A Silicon may not change it, even with access.
     let (s, e) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{d}"),
+        &format!("/api/devices/{d}"),
         &chef,
         Some(banner("hidden")),
     )
@@ -136,7 +136,7 @@ async fn one_setting_per_device_changed_by_its_carbons_or_its_app() {
     let (s, e) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{d}"),
+        &format!("/api/devices/{d}"),
         &alice,
         Some(banner("dimmed")),
     )
@@ -150,7 +150,7 @@ async fn one_setting_per_device_changed_by_its_carbons_or_its_app() {
     let (s, v) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{d}"),
+        &format!("/api/devices/{d}"),
         &alice,
         Some(banner("hidden")),
     )
@@ -161,7 +161,7 @@ async fn one_setting_per_device_changed_by_its_carbons_or_its_app() {
     assert_eq!(b_value, "hidden");
     assert!(v2_after > v2_before, "bob's pair's ETag changed with it");
     assert_eq!(indicator(&env, &chef, &d).await.0, "hidden");
-    let (_, me2) = device_api(&env, "GET", "/api/v1/device", &cred2).await;
+    let (_, me2) = device_api(&env, "GET", "/api/device", &cred2).await;
     assert_eq!(me2["data"]["in_use_indicator"], "hidden");
     // Every live connection of the device re-reads it.
     app_a.wait("refresh", |_| true).await;
@@ -184,7 +184,7 @@ async fn one_setting_per_device_changed_by_its_carbons_or_its_app() {
     let (s, _) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{d}"),
+        &format!("/api/devices/{d}"),
         &alice,
         Some(banner("hidden")),
     )
@@ -195,7 +195,7 @@ async fn one_setting_per_device_changed_by_its_carbons_or_its_app() {
     let (s, v) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{d}"),
+        &format!("/api/devices/{d}"),
         &alice,
         Some(json!({"type": "device", "data": {"name": "Alice's Pixel"}})),
     )
@@ -259,7 +259,7 @@ async fn a_carried_devices_banner_reaches_its_computer() {
     let (s, d) = api(
         &env,
         "POST",
-        &format!("/api/v2/devices/{mac}/attachments"),
+        &format!("/api/devices/{mac}/attachments"),
         &alice,
         Some(json!({"type": "attachment", "data": {"os": "ios", "name": "Alice's iPhone"}})),
     )
@@ -274,7 +274,7 @@ async fn a_carried_devices_banner_reaches_its_computer() {
     let (s, v) = api(
         &env,
         "PATCH",
-        &format!("/api/v2/devices/{phone}"),
+        &format!("/api/devices/{phone}"),
         &alice,
         Some(banner("hidden")),
     )
@@ -308,7 +308,7 @@ async fn a_conditional_settings_patch_is_atomic() {
     let (_, version) = indicator(&env, &alice, &d).await;
     let patch = |name: &'static str, indicator: &'static str| {
         reqwest::Client::new()
-            .patch(format!("{}/api/v2/devices/{d}", env.base))
+            .patch(format!("{}/api/devices/{d}", env.base))
             .bearer_auth(&alice)
             .header("if-match", format!("\"{version}\""))
             .json(&json!({"type":"device","data":{"name":name,"in_use_indicator":indicator}}))
@@ -320,7 +320,7 @@ async fn a_conditional_settings_patch_is_atomic() {
     let winner = if a.status().is_success() { "hidden" } else { "shown" };
     let loser = if a.status().is_success() { b } else { a };
     assert!(matches!(loser.status().as_u16(), 409 | 412));
-    let (_, after) = api(&env, "GET", &format!("/api/v2/devices/{d}"), &alice, None).await;
+    let (_, after) = api(&env, "GET", &format!("/api/devices/{d}"), &alice, None).await;
     assert_eq!(after["data"]["in_use_indicator"], winner);
     assert_eq!(
         after["data"]["name"],

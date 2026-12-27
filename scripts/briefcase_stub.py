@@ -4,11 +4,11 @@
     BRIEFCASE_STUB_APP_SECRET=… python3 -I scripts/briefcase_stub.py --port 4222 \\
         --accounts-api http://127.0.0.1:9589 --log .mig/dev-accounts/briefcase-calls.jsonl
 
-It answers the routes Extend calls at Briefcase (`/api/v1/obo/uploads/reserve`, the capability
-transfer `PUT /api/v1/obo/uploads/{id}/content`, `uploads/commit`, `uploads/status`,
+It answers the routes Extend calls at Briefcase (`/api/obo/uploads/reserve`, the capability
+transfer `PUT /api/obo/uploads/{id}/content`, `uploads/commit`, `uploads/status`,
 `uploads/cancel`, `invitations`, `files/read`, `entries/trash`) with the shapes of Briefcase 4.0's
 openapi.yaml, and verifies every `Authorization: Proof sap_…` the way Briefcase does: at Silicon
-Accounts (`POST /v1/proofs/verify`) with Briefcase's own app credentials, on every call. A call is
+Accounts (`POST /proofs/verify`) with Briefcase's own app credentials, on every call. A call is
 refused unless the proof is `valid`, its receiving app is `briefcase`, its issuing app is one this
 stand-in accepts (`--issuers`, default `extend`) and its scopes include the route's scope; it then
 acts as the proof's `user.uuid`. Files live in memory, owned by that account and readable by it and
@@ -52,7 +52,7 @@ SCOPES = {
     "files/read": "briefcase.files.read",
     "entries/trash": "briefcase.entries.trash",
 }
-CONTENT = re.compile(r"^/api/v1/obo/uploads/([0-9a-fA-F-]{36})/content$")
+CONTENT = re.compile(r"^/api/obo/uploads/([0-9a-fA-F-]{36})/content$")
 
 
 def sha(token):
@@ -93,7 +93,7 @@ class Stub:
     def verify(self, token):
         """Silicon Accounts' answer for a proof token, as Briefcase gets it."""
         body = json.dumps({"proof_token": token}).encode()
-        request = Request(f"{self.accounts_api}/v1/proofs/verify", data=body, method="POST",
+        request = Request(f"{self.accounts_api}/proofs/verify", data=body, method="POST",
                           headers={"Authorization": self.basic, "Content-Type": "application/json",
                                    "Accept": "application/json"})
         try:
@@ -181,8 +181,8 @@ def make_handler(stub):
                     out.append({"sha": digest, "valid": bool(v.get("valid")), "proof_id": v.get("proof_id"),
                                 "user": (v.get("user") or {}).get("uuid")})
                 return self.send_json(200, {"proofs": out})
-            route = self.path.removeprefix("/api/v1/obo/")
-            if route not in SCOPES or not self.path.startswith("/api/v1/obo/"):
+            route = self.path.removeprefix("/api/obo/")
+            if route not in SCOPES or not self.path.startswith("/api/obo/"):
                 self.body_bytes()
                 return self.error(404, "not_found", f"The Briefcase stand-in has no POST {self.path}.")
             raw = self.body_bytes()

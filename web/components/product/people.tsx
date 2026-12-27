@@ -25,7 +25,7 @@ export interface Person {
 
 /** The photo saved in the address book first (private, so through this site), then the account's own. */
 const photoOf = (person?: Person): string | undefined =>
-  person?.contact_photo_url?.startsWith("/api/v2/contacts/photos/") ? `/api${person.contact_photo_url}` : person?.pfp_url || undefined;
+  person?.contact_photo_url?.startsWith("/api/contacts/photos/") ? `/api${person.contact_photo_url}` : person?.pfp_url || undefined;
 
 const PERSON_ID = /^(c:|si:|[a-f0-9]{8}-)/i;
 
@@ -34,7 +34,7 @@ function usePerson(id: string) {
   const account = useAccount();
   return useQuery({
     queryKey: ["person", account.uuid, id],
-    queryFn: ({ signal }) => call<Person>(`/api/v2/people/resolve?id=${encodeURIComponent(id)}`, { signal }),
+    queryFn: ({ signal }) => call<Person>(`/api/people/resolve?id=${encodeURIComponent(id)}`, { signal }),
     enabled: PERSON_ID.test(id),
     staleTime: 60_000,
     retry: false,
@@ -80,7 +80,7 @@ export function PersonPicker({ label, kind, value, onChange }: { label: string; 
   const typedId = /^(?:c:|si:)\S+$/i.test(term) || /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(term);
   const results = useQuery({
     queryKey: ["people", account.uuid, kind, term],
-    queryFn: ({ signal }) => call<{ items: Person[] }>(`/api/v2/people?${new URLSearchParams({ q: term, ...(kind ? { kind } : {}) })}`, { signal }),
+    queryFn: ({ signal }) => call<{ items: Person[] }>(`/api/people?${new URLSearchParams({ q: term, ...(kind ? { kind } : {}) })}`, { signal }),
     enabled: (open || typedId) && !value,
     staleTime: 15_000,
     retry: false,

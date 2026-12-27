@@ -53,7 +53,7 @@ export function Devices({ initial }: { initial: Paged<Device> }) {
   const [search, setSearch] = useState("");
   const [removed, setRemoved] = useState(false);
   const term = useDeferredValue(search.trim().toLowerCase());
-  const query = useList(`/api/v2/devices?scope=all&limit=50${removed ? "&include_removed=true" : ""}`, removed ? undefined : initial);
+  const query = useList(`/api/devices?scope=all&limit=50${removed ? "&include_removed=true" : ""}`, removed ? undefined : initial);
   const add = canPair ? <ButtonLink as={Link} href="/devices/new" size="sm">Add a device</ButtonLink> : undefined;
   const shown = { ...query, items: query.items?.filter(device => device.name.toLowerCase().includes(term)) };
 

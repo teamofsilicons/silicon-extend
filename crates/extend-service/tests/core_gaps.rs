@@ -170,7 +170,7 @@ impl Device {
             .await
             .unwrap();
         let mut ews = ws_connect(
-            &client.ws_url(&format!("/api/v1/enrollments/{}/connect", e.enrollment_id)),
+            &client.ws_url(&format!("/api/enrollments/{}/connect", e.enrollment_id)),
             &format!("Extend-Enrollment {}", e.enrollment_secret),
         )
         .await;
@@ -199,7 +199,7 @@ impl Device {
             }
         };
         let mut ws = ws_connect(
-            &client.ws_url("/api/v1/device/connect"),
+            &client.ws_url("/api/device/connect"),
             &format!("Extend-Device {credential}"),
         )
         .await;
@@ -655,7 +655,7 @@ async fn stop_on_the_device_by_frame_and_by_endpoint() {
         ErrorCode::SessionEnded
     );
 
-    // POST /api/v1/device/stop, with a command in flight.
+    // POST /api/device/stop, with a command in flight.
     let s2 = c.start_session(&device_id).await.unwrap().session_id.to_string();
     let mut wait = cmd("wait", &["forever"]);
     wait.timeout_ms = Some(120_000);
@@ -882,7 +882,7 @@ async fn commands_leave_no_telemetry_and_the_telemetry_route_is_gone() {
     assert!(on.run(&sid, &cmd("snapshot", &[])).await.unwrap().ok);
     let http = reqwest::Client::new();
     let quiet = http
-        .post(format!("{}/api/v2/sessions/{sid}/commands", env.base))
+        .post(format!("{}/api/sessions/{sid}/commands", env.base))
         .bearer_auth(&token)
         .header("x-extend-telemetry", "off")
         .json(&serde_json::json!({"type": "command", "data": cmd("snapshot", &[])}))
@@ -896,7 +896,7 @@ async fn commands_leave_no_telemetry_and_the_telemetry_route_is_gone() {
         .unwrap();
     assert_eq!(rows, 0, "nothing is recorded");
     let gone = http
-        .post(format!("{}/api/v2/telemetry", env.base))
+        .post(format!("{}/api/telemetry", env.base))
         .bearer_auth(&token)
         .header("silicon-extend-api-version", "2")
         .json(&serde_json::json!({"type": "telemetry", "data": {
@@ -1088,7 +1088,7 @@ impl FileStore for GatedFiles {
             return Err(AppError::new(
                 ErrorCode::NoAccess,
                 format!(
-                    "Briefcase refused to store {} for {} (/api/v1/obo/uploads/reserve answered 403 forbidden).",
+                    "Briefcase refused to store {} for {} (/api/obo/uploads/reserve answered 403 forbidden).",
                     file.name,
                     silicon.public_id()
                 ),
@@ -1328,7 +1328,7 @@ async fn file_content_is_served_to_its_silicon_and_owner_with_ranges() {
 
     // Headers, and a range past the end.
     let http = reqwest::Client::new();
-    let url = format!("{}/api/v2/files/{id}/content", env.base);
+    let url = format!("{}/api/files/{id}/content", env.base);
     let resp = http.get(&url).bearer_auth(&chef).send().await.unwrap();
     assert_eq!(resp.status(), 200);
     let h = |n: &str| resp.headers().get(n).unwrap().to_str().unwrap().to_owned();
@@ -1398,7 +1398,7 @@ async fn display_resolves_own_stored_files_into_compatible_device_attachments() 
         format!("file:{}", f.file_id),
         f.file_id.to_string(),
         f.url,
-        format!("{}/api/v2/files/{}/content", env.base, f.file_id),
+        format!("{}/api/files/{}/content", env.base, f.file_id),
     ] {
         let result = c
             .run(&sid, &cmd("display", &["show", &format!("--image={value}")]))
@@ -1588,7 +1588,7 @@ async fn briefcase_reads_carry_a_proof_and_are_bounded_even_without_content_leng
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let app = axum::Router::new().route(
-        "/api/v1/obo/files/read",
+        "/api/obo/files/read",
         axum::routing::post(
             |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<serde_json::Value>| async move {
                 let auth = headers["authorization"].to_str().unwrap().to_owned();
@@ -1758,7 +1758,7 @@ async fn each_new_reason_is_delivered_exactly_as_sent() {
     // An Idempotency-Key replays its own request and refuses another body.
     let post = |key: &str, reason: &str| {
         reqwest::Client::new()
-            .post(format!("{}/api/v2/devices/{id}/requests", env.base))
+            .post(format!("{}/api/devices/{id}/requests", env.base))
             .bearer_auth(&sous)
             .header("Idempotency-Key", key)
             .json(&serde_json::json!({"type": "request", "data": {"reason": reason}}))

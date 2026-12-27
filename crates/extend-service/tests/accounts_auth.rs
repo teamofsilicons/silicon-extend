@@ -10,7 +10,7 @@ use extend_service::accounts::local::{LOCAL_KID, LocalAccounts};
 use serde_json::{Value, json};
 
 async fn me(env: &Env, token: &str) -> (u16, Value) {
-    api(env, "GET", "/api/v2/me", token, None).await
+    api(env, "GET", "/api/me", token, None).await
 }
 
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn tokens_that_are_not_for_extend_now_are_refused() {
     }
     // No token at all.
     let resp = reqwest::Client::new()
-        .get(format!("{}/api/v2/me", env.base))
+        .get(format!("{}/api/me", env.base))
         .send()
         .await
         .unwrap();
@@ -124,7 +124,7 @@ async fn tokens_that_are_not_for_extend_now_are_refused() {
     let e: Value = resp.json().await.unwrap();
     assert_eq!(e["data"]["code"], "not_signed_in");
     // An IAM-style bearer for the old Team header changes nothing.
-    let (s, _) = api(&env, "GET", "/api/v2/me", "slt_old_iam_token", None).await;
+    let (s, _) = api(&env, "GET", "/api/me", "slt_old_iam_token", None).await;
     assert_eq!(s, 401);
 }
 
@@ -136,10 +136,10 @@ async fn reads_and_writes_reject_a_revoked_sign_in_before_a_webhook_arrives() {
     // Accounts signs Alice out. Extend has received no webhook.
     env.accounts().sign_out(&uuid("c:alice"));
     for (method, path) in [
-        ("GET", "/api/v2/devices".to_owned()),
-        ("GET", format!("/api/v2/devices/{d}")),
-        ("PUT", format!("/api/v2/devices/{d}/access/si:chef")),
-        ("DELETE", format!("/api/v2/devices/{d}")),
+        ("GET", "/api/devices".to_owned()),
+        ("GET", format!("/api/devices/{d}")),
+        ("PUT", format!("/api/devices/{d}/access/si:chef")),
+        ("DELETE", format!("/api/devices/{d}")),
     ] {
         let (s, e) = api(&env, method, &path, &alice, None).await;
         assert_eq!(
@@ -157,7 +157,7 @@ async fn reads_and_writes_reject_a_revoked_sign_in_before_a_webhook_arrives() {
     let (s, g) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/access/si:chef"),
+        &format!("/api/devices/{d}/access/si:chef"),
         &again,
         None,
     )
@@ -170,7 +170,7 @@ async fn ids_are_resolved_through_silicon_accounts_and_unknown_ones_refused() {
     let env = start().await;
     let alice = login(&env, "c:alice").await;
     let (d, _) = pair(&env, &alice, DeviceOs::Android, "Pixel", &[]).await;
-    let (s, a) = api(&env, "GET", "/api/v2/accounts/lookup?id=si:scout", &alice, None).await;
+    let (s, a) = api(&env, "GET", "/api/accounts/lookup?id=si:scout", &alice, None).await;
     assert_eq!(s, 200, "{a}");
     assert_eq!(
         (a["data"]["id"].as_str(), a["data"]["uuid"].as_str()),
@@ -180,7 +180,7 @@ async fn ids_are_resolved_through_silicon_accounts_and_unknown_ones_refused() {
     let (s, g) = api(
         &env,
         "PUT",
-        &format!("/api/v2/devices/{d}/access/{}", uuid("si:scout")),
+        &format!("/api/devices/{d}/access/{}", uuid("si:scout")),
         &alice,
         None,
     )
@@ -191,7 +191,7 @@ async fn ids_are_resolved_through_silicon_accounts_and_unknown_ones_refused() {
         ("c:bob", "c:bob is not a Silicon id"),
         ("not an id", "is not a Silicon id or uuid"),
     ] {
-        let path = format!("/api/v2/devices/{d}/access/{}", given.replace(' ', "%20"));
+        let path = format!("/api/devices/{d}/access/{}", given.replace(' ', "%20"));
         let (s, e) = api(&env, "PUT", &path, &alice, None).await;
         assert_eq!(
             (s, e["data"]["code"].as_str()),
@@ -200,7 +200,7 @@ async fn ids_are_resolved_through_silicon_accounts_and_unknown_ones_refused() {
         );
         assert!(e["data"]["message"].as_str().unwrap().contains(says), "{given}: {e}");
     }
-    let (s, e) = api(&env, "GET", "/api/v2/accounts/lookup?id=c:nobody", &alice, None).await;
+    let (s, e) = api(&env, "GET", "/api/accounts/lookup?id=c:nobody", &alice, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (422, Some("invalid_input")), "{e}");
 }
 
@@ -224,7 +224,7 @@ async fn the_account_routes_of_api_v1_are_retired_with_the_update_command() {
         assert_eq!(e["data"]["details"], json!({"retired": path, "use_api_version": 2}));
     }
     // The device wire stays on API v1.
-    let (s, e) = device_api(&env, "GET", "/api/v1/device", "edc_not_paired").await;
+    let (s, e) = device_api(&env, "GET", "/api/device", "edc_not_paired").await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("unauthorized")), "{e}");
     // Silicon IAM's webhook went too.
     let r = reqwest::Client::new()

@@ -182,7 +182,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
 
     private fun newLink(pair: StoredPair): PairLink = PairLink(
         pair,
-        port = { credential -> Socket.open(extend.api.client, config.webSocketUrl("/api/v1/device/connect"), "Extend-Device $credential") },
+        port = { credential -> Socket.open(extend.api.client, config.webSocketUrl("/api/device/connect"), "Extend-Device $credential") },
         host = this,
     )
 
@@ -227,7 +227,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
 
         override fun connect(e: EnrollmentCreated): Connection = Socket.open(
             extend.api.client,
-            config.webSocketUrl("/api/v1/enrollments/${e.enrollmentId}/connect"),
+            config.webSocketUrl("/api/enrollments/${e.enrollmentId}/connect"),
             "Extend-Enrollment ${e.enrollmentSecret}",
         )
 
@@ -389,7 +389,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
         wakeChanged(wait = true)
     }
 
-    /** Re-reads [link]'s pair (`GET /api/v1/device`): its name and Carbon, and its session after a reconnect. */
+    /** Re-reads [link]'s pair (`GET /api/device`): its name and Carbon, and its session after a reconnect. */
     private suspend fun refreshPair(link: PairLink) {
         try {
             val d = extend.api.device(link.credential)
@@ -423,7 +423,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
                         d.inUse.siliconId, d.inUse.sessionId, d.inUse.since,
                         stopping = current != null && current.sessionId == d.inUse.sessionId && current.stopping,
                         pairId = d.deviceId, carbon = d.owner.id,
-                        // GET /api/v1/device carries no side: keep the one session_started gave.
+                        // GET /api/device carries no side: keep the one session_started gave.
                         side = current?.takeIf { it.sessionId == d.inUse.sessionId }?.side,
                     )
                     current?.pairId == d.deviceId -> null
@@ -441,12 +441,12 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
             }
             wakeChanged(wait = false)
         } catch (e: ApiException) {
-            Extend.log("GET /api/v1/device for pair ${link.deviceId} failed: ${e.status} ${e.message}")
+            Extend.log("GET /api/device for pair ${link.deviceId} failed: ${e.status} ${e.message}")
             if (e.status == 401) link.unpair()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Extend.log("GET /api/v1/device for pair ${link.deviceId} failed", e)
+            Extend.log("GET /api/device for pair ${link.deviceId} failed", e)
         }
     }
 
@@ -581,7 +581,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
 
     /**
      * The Carbon turned the in-use badge or notification on or off here. It takes effect on this
-     * device at once, then goes to Extend for every pair of it (`PATCH /api/v1/device`); while
+     * device at once, then goes to Extend for every pair of it (`PATCH /api/device`); while
      * this device is offline it waits for the next connection.
      */
     fun setInUseIndicator(shown: Boolean) {
@@ -616,7 +616,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                Extend.log("PATCH /api/v1/device (in_use_indicator) refused: ${e.status} ${e.code} ${e.message}")
+                Extend.log("PATCH /api/device (in_use_indicator) refused: ${e.status} ${e.code} ${e.message}")
                 if (config.inUseIndicatorShown != shown) return@withLock
                 when {
                     e.status == 401 -> continue
@@ -635,7 +635,7 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
                 }
                 break
             } catch (e: Exception) {
-                Extend.log("PATCH /api/v1/device (in_use_indicator) failed", e)
+                Extend.log("PATCH /api/device (in_use_indicator) failed", e)
                 break
             }
         }

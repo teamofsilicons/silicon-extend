@@ -91,7 +91,7 @@ pub enum StopOutcome {
 }
 
 /// Calls made as a signed-in Carbon or Silicon (`Authorization: Bearer <access token>`), on
-/// `/api/v2`. Build it with [`Client::authed`].
+/// `/api`. Build it with [`Client::authed`].
 #[derive(Debug, Clone, Copy)]
 pub struct Authed<'a> {
     c: &'a Client,
@@ -122,13 +122,13 @@ impl<'a> Authed<'a> {
 
     // ── Who, and signing out ──
 
-    /// Who the access token belongs to (`GET /api/v2/me`): uuid, current id, kind, name, photo,
+    /// Who the access token belongs to (`GET /api/me`): uuid, current id, kind, name, photo,
     /// and a Silicon's custodian.
     pub async fn me(&self) -> Result<AccountMe> {
-        self.get("/api/v2/me").await
+        self.get("/api/me").await
     }
 
-    /// Signs this sign-in out of Extend (`POST /api/v2/auth/logout`). With `refresh_token` (the one
+    /// Signs this sign-in out of Extend (`POST /api/auth/logout`). With `refresh_token` (the one
     /// the caller holds), Extend revokes it in Silicon Accounts; without one, the access token's
     /// sign-in. A Silicon's running sessions end; a Carbon's sign-out ends the sessions of the
     /// Silicons they gave access to, through their own pairs only. If Extend can't reach Silicon
@@ -136,7 +136,7 @@ impl<'a> Authed<'a> {
     /// [`crate::auth::SignIn::revoke`].
     pub async fn sign_out(&self, refresh_token: Option<&str>) -> Result<()> {
         let r = self
-            .req(Method::POST, "/api/v2/auth/logout")
+            .req(Method::POST, "/api/auth/logout")
             .header("Idempotency-Key", Uuid::new_v4().to_string())
             .json(&env("logout", SignOut::new(refresh_token.map(str::to_owned))));
         expect_empty(self.c.send(r).await?).await
@@ -146,7 +146,7 @@ impl<'a> Authed<'a> {
     /// nobody has is `422 invalid_input`.
     pub async fn lookup(&self, id: &str) -> Result<AccountRef> {
         self.get(&format!(
-            "/api/v2/accounts/lookup{}",
+            "/api/accounts/lookup{}",
             qs(&[("id", Some(id.to_owned()))])
         ))
         .await
@@ -156,7 +156,7 @@ impl<'a> Authed<'a> {
 
     pub async fn devices(&self, q: DeviceQuery) -> Result<Page<Device>> {
         self.get(&format!(
-            "/api/v2/devices{}",
+            "/api/devices{}",
             qs(&[
                 ("scope", q.scope),
                 ("online", q.online.map(|b| b.to_string())),
@@ -174,7 +174,7 @@ impl<'a> Authed<'a> {
     /// [`Authed::activity`].
     pub async fn devices_including_removed(&self, q: DeviceQuery) -> Result<Page<Device>> {
         self.get(&format!(
-            "/api/v2/devices{}",
+            "/api/devices{}",
             qs(&[
                 ("scope", q.scope),
                 ("online", q.online.map(|b| b.to_string())),
@@ -188,18 +188,18 @@ impl<'a> Authed<'a> {
     }
 
     pub async fn device(&self, id: &str) -> Result<Device> {
-        self.get(&format!("/api/v2/devices/{id}")).await
+        self.get(&format!("/api/devices/{id}")).await
     }
 
     /// Claims the pairing code a device shows: the device becomes the caller's pair of it.
     /// `claim.silicon_ids` gives those Silicons access at once (`si:` ids or uuids).
     pub async fn pair(&self, claim: &PairingClaim) -> Result<Device> {
-        self.post("/api/v2/pairings", "pairing", claim, true).await
+        self.post("/api/pairings", "pairing", claim, true).await
     }
 
     pub async fn attach(&self, host_id: &str, input: &AttachmentCreate) -> Result<Device> {
         self.post(
-            &format!("/api/v2/devices/{host_id}/attachments"),
+            &format!("/api/devices/{host_id}/attachments"),
             "attachment",
             input,
             true,
@@ -209,7 +209,7 @@ impl<'a> Authed<'a> {
 
     pub async fn update_device(&self, id: &str, version: Option<i64>, patch: &DevicePatch) -> Result<Device> {
         let mut r = self
-            .req(Method::PATCH, &format!("/api/v2/devices/{id}"))
+            .req(Method::PATCH, &format!("/api/devices/{id}"))
             .json(&env("device", patch));
         if let Some(v) = version {
             r = r.header("If-Match", format!("\"{v}\""));
@@ -220,7 +220,7 @@ impl<'a> Authed<'a> {
     /// Shows or hides the in-use banner on a device (`in_use_indicator`). One setting for the
     /// physical device, shared by every Carbon who paired it. Carbon only.
     pub async fn set_in_use_indicator(&self, id: &str, value: InUseIndicator) -> Result<Device> {
-        let r = self.req(Method::PATCH, &format!("/api/v2/devices/{id}")).json(&env(
+        let r = self.req(Method::PATCH, &format!("/api/devices/{id}")).json(&env(
             "device",
             &DeviceSettingsPatch {
                 in_use_indicator: Some(value),
@@ -231,20 +231,20 @@ impl<'a> Authed<'a> {
     }
 
     pub async fn remove_device(&self, id: &str, version: Option<i64>) -> Result<()> {
-        let mut r = self.req(Method::DELETE, &format!("/api/v2/devices/{id}"));
+        let mut r = self.req(Method::DELETE, &format!("/api/devices/{id}"));
         if let Some(v) = version {
             r = r.header("If-Match", format!("\"{v}\""));
         }
         expect_empty(self.c.send(r).await?).await
     }
 
-    /// Stops the Silicon using a device (`POST /api/v2/devices/{device_id}/stop`), through any
+    /// Stops the Silicon using a device (`POST /api/devices/{device_id}/stop`), through any
     /// Carbon's pair of it: every Carbon who paired a device may stop it. On a computer it also
     /// stops devices it carries that the caller paired. When only a carried device the caller
     /// didn't pair is busy, it fails with `conflict` (stop it at the computer).
     pub async fn stop(&self, id: &str) -> Result<StopOutcome> {
         let r = self
-            .req(Method::POST, &format!("/api/v2/devices/{id}/stop"))
+            .req(Method::POST, &format!("/api/devices/{id}/stop"))
             .json(&env("stop", serde_json::json!({})));
         let a = decode_envelope(self.c.send(r).await?).await?;
         if a.kind.as_deref() == Some("device_stopped") {
@@ -255,7 +255,7 @@ impl<'a> Authed<'a> {
     }
 
     pub async fn setup(&self, id: &str) -> Result<Setup> {
-        self.get(&format!("/api/v2/devices/{id}/setup")).await
+        self.get(&format!("/api/devices/{id}/setup")).await
     }
 
     /// Runs a device's failed setup step again now, or every failed step when `step` is `None`.
@@ -269,7 +269,7 @@ impl<'a> Authed<'a> {
             None => SetupRetryInput::all(),
         };
         self.post(
-            &format!("/api/v2/devices/{id}/setup/retry"),
+            &format!("/api/devices/{id}/setup/retry"),
             "setup_retry",
             input,
             false,
@@ -279,7 +279,7 @@ impl<'a> Authed<'a> {
 
     pub async fn setup_code(&self, id: &str, code: &str) -> Result<Setup> {
         self.post(
-            &format!("/api/v2/devices/{id}/setup/code"),
+            &format!("/api/devices/{id}/setup/code"),
             "setup_code",
             serde_json::json!({"code": code}),
             false,
@@ -295,7 +295,7 @@ impl<'a> Authed<'a> {
         struct Items {
             items: Vec<AccessGrant>,
         }
-        Ok(self.get::<Items>(&format!("/api/v2/devices/{id}/access")).await?.items)
+        Ok(self.get::<Items>(&format!("/api/devices/{id}/access")).await?.items)
     }
 
     /// Gives a Silicon access to the Carbon's device: any active Silicon, by its current `si:` id or
@@ -304,7 +304,7 @@ impl<'a> Authed<'a> {
     pub async fn grant(&self, id: &str, silicon: &str) -> Result<AccessGrant> {
         decode(
             self.c
-                .send(self.req(Method::PUT, &format!("/api/v2/devices/{id}/access/{}", seg(silicon))))
+                .send(self.req(Method::PUT, &format!("/api/devices/{id}/access/{}", seg(silicon))))
                 .await?,
         )
         .await
@@ -312,7 +312,7 @@ impl<'a> Authed<'a> {
 
     /// Takes a Silicon's access to the device away, and ends its running session there.
     pub async fn revoke(&self, id: &str, silicon: &str) -> Result<()> {
-        self.delete(&format!("/api/v2/devices/{id}/access/{}", seg(silicon)))
+        self.delete(&format!("/api/devices/{id}/access/{}", seg(silicon)))
             .await
     }
 
@@ -325,12 +325,12 @@ impl<'a> Authed<'a> {
         struct Items {
             items: Vec<SiliconSummary>,
         }
-        Ok(self.get::<Items>("/api/v2/silicons").await?.items)
+        Ok(self.get::<Items>("/api/silicons").await?.items)
     }
 
     /// One Silicon the caller looks after or gave access to, by `si:` id or uuid.
     pub async fn silicon(&self, silicon: &str) -> Result<SiliconSummary> {
-        self.get(&format!("/api/v2/silicons/{}", seg(silicon))).await
+        self.get(&format!("/api/silicons/{}", seg(silicon))).await
     }
 
     /// Every device a Silicon the caller looks after can use, whoever gave the access (its
@@ -341,7 +341,7 @@ impl<'a> Authed<'a> {
             items: Vec<AccessGrant>,
         }
         Ok(self
-            .get::<Items>(&format!("/api/v2/silicons/{}/grants", seg(silicon)))
+            .get::<Items>(&format!("/api/silicons/{}/grants", seg(silicon)))
             .await?
             .items)
     }
@@ -349,7 +349,7 @@ impl<'a> Authed<'a> {
     /// Gives up a Silicon's access to a device, as its custodian or as the Silicon itself: its
     /// running session there ends and its open wake requests there are withdrawn.
     pub async fn renounce(&self, silicon: &str, device_id: &str) -> Result<()> {
-        self.delete(&format!("/api/v2/silicons/{}/grants/{device_id}", seg(silicon)))
+        self.delete(&format!("/api/silicons/{}/grants/{device_id}", seg(silicon)))
             .await
     }
 
@@ -357,7 +357,7 @@ impl<'a> Authed<'a> {
 
     pub async fn activity(&self, id: &str, q: ActivityQuery) -> Result<Page<ActivityEntry>> {
         self.get(&format!(
-            "/api/v2/devices/{id}/activity{}",
+            "/api/devices/{id}/activity{}",
             qs(&[
                 ("silicon_id", q.silicon_id),
                 ("session_id", q.session_id),
@@ -372,7 +372,7 @@ impl<'a> Authed<'a> {
 
     pub async fn device_requests(&self, id: &str, q: ListQuery) -> Result<Page<RequestInfo>> {
         self.get(&format!(
-            "/api/v2/devices/{id}/requests{}",
+            "/api/devices/{id}/requests{}",
             qs(&[("limit", q.limit.map(|l| l.to_string())), ("cursor", q.cursor)])
         ))
         .await
@@ -384,7 +384,7 @@ impl<'a> Authed<'a> {
     /// that Silicon access: `to_hidden` is set and `to` reads [`crate::protocol::REQUEST_TO_HIDDEN`].
     pub async fn send_request(&self, device_id: &str, reason: &str) -> Result<RequestInfo> {
         self.post(
-            &format!("/api/v2/devices/{device_id}/requests"),
+            &format!("/api/devices/{device_id}/requests"),
             "request",
             RequestCreate {
                 reason: reason.to_owned(),
@@ -398,7 +398,7 @@ impl<'a> Authed<'a> {
     /// `q.silicon`, a Silicon's the caller looks after.
     pub async fn requests(&self, q: ListQuery) -> Result<Page<RequestInfo>> {
         self.get(&format!(
-            "/api/v2/requests{}",
+            "/api/requests{}",
             qs(&[
                 ("direction", q.direction),
                 ("device_id", q.device_id),
@@ -418,7 +418,7 @@ impl<'a> Authed<'a> {
     /// or its Carbon turned wake requests off, and `device_in_use` when another Silicon is using it.
     pub async fn wake(&self, device_id: &str, reason: &str) -> Result<WakeRequest> {
         self.post(
-            &format!("/api/v2/devices/{device_id}/wake-requests"),
+            &format!("/api/devices/{device_id}/wake-requests"),
             "wake_request",
             WakeCreate::new(reason),
             true,
@@ -428,7 +428,7 @@ impl<'a> Authed<'a> {
 
     /// Withdraws a wake request: the Silicon's own, or one of a Silicon the caller looks after.
     pub async fn cancel_wake(&self, device_id: &str, wake_id: Uuid) -> Result<()> {
-        self.delete(&format!("/api/v2/devices/{device_id}/wake-requests/{wake_id}"))
+        self.delete(&format!("/api/devices/{device_id}/wake-requests/{wake_id}"))
             .await
     }
 
@@ -436,7 +436,7 @@ impl<'a> Authed<'a> {
     /// its own. `q.state` is `open` or `all` (the default); `limit` and `cursor` page.
     pub async fn wake_requests(&self, device_id: &str, q: ListQuery) -> Result<Page<WakeRequest>> {
         self.get(&format!(
-            "/api/v2/devices/{device_id}/wake-requests{}",
+            "/api/devices/{device_id}/wake-requests{}",
             qs(&[
                 ("state", q.state),
                 ("limit", q.limit.map(|l| l.to_string())),
@@ -453,7 +453,7 @@ impl<'a> Authed<'a> {
         let r = self
             .req(
                 Method::POST,
-                &format!("/api/v2/devices/{device_id}/wake-requests/answer"),
+                &format!("/api/devices/{device_id}/wake-requests/answer"),
             )
             .header("Idempotency-Key", Uuid::new_v4().to_string())
             .json(&env("wake_answer", answer));
@@ -470,7 +470,7 @@ impl<'a> Authed<'a> {
         decode(
             self.c
                 .send(
-                    self.req(Method::PUT, &format!("/api/v2/devices/{device_id}/wake-settings"))
+                    self.req(Method::PUT, &format!("/api/devices/{device_id}/wake-settings"))
                         .json(&env("wake_settings", settings)),
                 )
                 .await?,
@@ -484,7 +484,7 @@ impl<'a> Authed<'a> {
     /// Extend off in Ting) or `pending`; Extend's types Ting reported missing; and
     /// `delivery_enabled`, false while this server sends no notifications through Ting.
     pub async fn ting_registration(&self) -> Result<TingRegistration> {
-        self.get("/api/v2/ting-registration").await
+        self.get("/api/ting-registration").await
     }
 
     /// "Turn on": enrols the caller with Ting again and sends the Tings that waited for it.
@@ -493,7 +493,7 @@ impl<'a> Authed<'a> {
         decode(
             self.c
                 .send(
-                    self.req(Method::PUT, "/api/v2/ting-registration")
+                    self.req(Method::PUT, "/api/ting-registration")
                         .json(&env("ting_registration", serde_json::json!({}))),
                 )
                 .await?,
@@ -505,7 +505,7 @@ impl<'a> Authed<'a> {
 
     pub async fn start_session(&self, device_id: &DeviceId) -> Result<Session> {
         self.post(
-            "/api/v2/sessions",
+            "/api/sessions",
             "session",
             SessionCreate {
                 device_id: device_id.clone(),
@@ -519,7 +519,7 @@ impl<'a> Authed<'a> {
     /// sessions of a Silicon the caller looks after.
     pub async fn sessions(&self, q: ListQuery) -> Result<Page<Session>> {
         self.get(&format!(
-            "/api/v2/sessions{}",
+            "/api/sessions{}",
             qs(&[
                 ("device_id", q.device_id),
                 ("state", q.state),
@@ -532,14 +532,14 @@ impl<'a> Authed<'a> {
     }
 
     pub async fn session(&self, id: &str) -> Result<Session> {
-        self.get(&format!("/api/v2/sessions/{id}")).await
+        self.get(&format!("/api/sessions/{id}")).await
     }
 
     /// Ends a session: the Silicon's own, or, as the custodian of the Silicon using it (or a Carbon
     /// who paired its device), stops it.
     pub async fn end_session(&self, id: &str) -> Result<Session> {
         self.post(
-            &format!("/api/v2/sessions/{id}/end"),
+            &format!("/api/sessions/{id}/end"),
             "end",
             serde_json::json!({}),
             false,
@@ -549,7 +549,7 @@ impl<'a> Authed<'a> {
 
     pub async fn takeover(&self, id: &str, reason: &str) -> Result<Takeover> {
         self.post(
-            &format!("/api/v2/sessions/{id}/takeover"),
+            &format!("/api/sessions/{id}/takeover"),
             "takeover",
             TakeoverCreate {
                 reason: reason.to_owned(),
@@ -560,17 +560,17 @@ impl<'a> Authed<'a> {
     }
 
     pub async fn takeover_status(&self, id: &str) -> Result<Option<Takeover>> {
-        self.get(&format!("/api/v2/sessions/{id}/takeover")).await
+        self.get(&format!("/api/sessions/{id}/takeover")).await
     }
 
     pub async fn release_takeover(&self, id: &str) -> Result<()> {
-        self.delete(&format!("/api/v2/sessions/{id}/takeover")).await
+        self.delete(&format!("/api/sessions/{id}/takeover")).await
     }
 
     /// Runs one command in a session and waits for the device's answer.
     pub async fn run(&self, session_id: &str, cmd: &CommandRequest) -> Result<CommandResult> {
         self.post(
-            &format!("/api/v2/sessions/{session_id}/commands"),
+            &format!("/api/sessions/{session_id}/commands"),
             "command",
             cmd,
             false,
@@ -584,7 +584,7 @@ impl<'a> Authed<'a> {
     /// after (narrowed with `q.silicon`).
     pub async fn files(&self, q: ListQuery) -> Result<Page<FileInfo>> {
         self.get(&format!(
-            "/api/v2/files{}",
+            "/api/files{}",
             qs(&[
                 ("session_id", q.session_id),
                 ("device_id", q.device_id),
@@ -598,12 +598,12 @@ impl<'a> Authed<'a> {
     }
 
     pub async fn file(&self, id: &str) -> Result<FileInfo> {
-        self.get(&format!("/api/v2/files/{id}")).await
+        self.get(&format!("/api/files/{id}")).await
     }
 
     pub async fn keep_file(&self, id: &str) -> Result<FileInfo> {
         self.post(
-            &format!("/api/v2/files/{id}/keep"),
+            &format!("/api/files/{id}/keep"),
             "keep",
             serde_json::json!({}),
             false,
@@ -611,7 +611,7 @@ impl<'a> Authed<'a> {
         .await
     }
 
-    /// A file's bytes, read through Extend (`GET /api/v2/files/{file_id}/content`). Works for files
+    /// A file's bytes, read through Extend (`GET /api/files/{file_id}/content`). Works for files
     /// stored in Briefcase, which Extend reads on the caller's behalf: for the Silicon that made the
     /// file, the Carbon who paired its device, and the Silicon's custodian.
     pub async fn file_content(&self, id: &str) -> Result<FileContent> {
@@ -622,7 +622,7 @@ impl<'a> Authed<'a> {
     /// to the end), to take in chunks with [`FileDownload::chunk`] (large recordings) or at once
     /// with [`FileDownload::content`].
     pub async fn file_download(&self, id: &str, range: Option<(u64, Option<u64>)>) -> Result<FileDownload> {
-        let path = format!("/api/v2/files/{id}/content");
+        let path = format!("/api/files/{id}/content");
         let mut r = self.req(Method::GET, &path);
         if let Some((first, last)) = range {
             let value = match last {
@@ -659,7 +659,7 @@ impl<'a> Authed<'a> {
     // ── Operations ──
 
     pub async fn report(&self, input: &ReportInput) -> Result<ReportReceipt> {
-        self.post("/api/v2/reports", "report", input, true).await
+        self.post("/api/reports", "report", input, true).await
     }
 
     /// Sends nothing and returns `Ok(())`: Extend records no telemetry.

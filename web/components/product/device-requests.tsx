@@ -52,7 +52,7 @@ export function DeviceRequests({ root, muted }: { root: string; muted: boolean }
 /** For whoever may only use the device: ask, and see what was asked. */
 export function MemberRequests({ device, root }: { device: Device; root: string }) {
   const wakes = useList<Wake>(`${root}/wake-requests`);
-  const requests = useList<Request>(`/api/v2/requests?device_id=${device.device_id}`);
+  const requests = useList<Request>(`/api/requests?device_id=${device.device_id}`);
   const action = useAction();
   const [reason, setReason] = useState("");
   const busy = Boolean(device.in_use || device.in_use_by_other);

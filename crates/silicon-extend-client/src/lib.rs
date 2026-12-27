@@ -7,10 +7,10 @@
 //! - Every Carbon and Silicon signs in with **Silicon Accounts**. The [`auth`] module does it the
 //!   way Extend's own tools do: the device flow for Carbons, a short-lived token for Silicons, and
 //!   rotating refresh tokens. The access token goes to [`Client::authed`].
-//! - The account API is **API v2** (`/api/v2/…`): devices, access, sessions, commands, requests,
+//! - The account API is **API v2** (`/api/…`): devices, access, sessions, commands, requests,
 //!   waking, files, and the custodian views of the Silicons a Carbon looks after. A device belongs
 //!   to the Carbon who paired it, and a Silicon uses what it was given access to.
-//! - The device wire (`/api/v1/device…`, `/api/v1/enrollments…`) is unchanged for the Extend apps on
+//! - The device wire (`/api/device…`, `/api/enrollments…`) is unchanged for the Extend apps on
 //!   devices; [`Client::enroll`] and the other device-side calls speak it.
 //!
 //! ```no_run
@@ -48,7 +48,7 @@ use uuid::Uuid;
 
 /// API majors this crate agrees on for the account API: 2 (Silicon Accounts sign-in).
 pub const SUPPORTED_API_VERSIONS: &[u32] = &[ACCOUNT_API_VERSION];
-/// The device wire's major, pinned on every `/api/v1/…` call (the Extend apps' API).
+/// The device wire's major, pinned on every `/api/…` call (the Extend apps' API).
 pub const DEVICE_API_VERSION: u32 = API_VERSION;
 
 #[derive(Debug, thiserror::Error)]
@@ -260,10 +260,10 @@ impl Client {
         self.api_version
     }
 
-    /// A request to `path`, pinned to the major its path names: the device wire (`/api/v1/…`)
+    /// A request to `path`, pinned to the major its path names: the device wire (`/api/…`)
     /// stays on 1, the account API on the agreed version.
     pub(crate) fn req(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
-        let pin = if path.starts_with("/api/v1/") {
+        let pin = if path.starts_with("/api/") {
             DEVICE_API_VERSION
         } else {
             self.api_version
@@ -292,17 +292,17 @@ impl Client {
         Authed::new(self, access_token)
     }
 
-    /// Where Extend's accounts come from (no sign-in, `GET /api/v2/accounts`): its app id in
+    /// Where Extend's accounts come from (no sign-in, `GET /api/accounts`): its app id in
     /// Silicon Accounts, the Silicon Accounts it trusts (`accounts_url`, the `iss` of every token it
     /// accepts), its links, and whether it delivers notifications through Ting.
     pub async fn accounts(&self) -> Result<AccountsInfo> {
-        decode(self.send(self.req(Method::GET, "/api/v2/accounts")).await?).await
+        decode(self.send(self.req(Method::GET, "/api/accounts")).await?).await
     }
 
-    /// The compatibility matrix (`GET /api/v2/contracts`): every API major's state and the client,
+    /// The compatibility matrix (`GET /api/contracts`): every API major's state and the client,
     /// CLI and device app versions that work with it.
     pub async fn contracts(&self) -> Result<serde_json::Value> {
-        decode(self.send(self.req(Method::GET, "/api/v2/contracts")).await?).await
+        decode(self.send(self.req(Method::GET, "/api/contracts")).await?).await
     }
 
     // ── Device side (the Extend apps on devices; API v1, unchanged) ──
@@ -310,7 +310,7 @@ impl Client {
     pub async fn enroll(&self, input: &EnrollmentCreate) -> Result<EnrollmentCreated> {
         decode(
             self.send(
-                self.req(Method::POST, "/api/v1/enrollments")
+                self.req(Method::POST, "/api/enrollments")
                     .json(&env("enrollment", input)),
             )
             .await?,
@@ -320,18 +320,18 @@ impl Client {
 
     pub async fn enrollment(&self, id: Uuid, secret: &str) -> Result<EnrollmentState> {
         let r = self
-            .req(Method::GET, &format!("/api/v1/enrollments/{id}"))
+            .req(Method::GET, &format!("/api/enrollments/{id}"))
             .header("authorization", format!("Extend-Enrollment {secret}"));
         decode(self.send(r).await?).await
     }
 
-    /// "Pair with another Carbon" (`POST /api/v1/device/enrollments`, 1.1): an app that is already
+    /// "Pair with another Carbon" (`POST /api/device/enrollments`, 1.1): an app that is already
     /// paired starts an enrollment with the credential of any of its live pairs, so another Carbon
     /// can pair the same device. The answer is shaped like [`Client::enroll`]'s; follow it with
     /// [`Client::enrollment`] and the enrollment socket as for a first pairing.
     pub async fn pair_enrollment(&self, credential: &str) -> Result<EnrollmentCreated> {
         let r = self
-            .req(Method::POST, "/api/v1/device/enrollments")
+            .req(Method::POST, "/api/device/enrollments")
             .header("authorization", format!("Extend-Device {credential}"))
             .json(&env("enrollment", serde_json::json!({})));
         decode(self.send(r).await?).await
@@ -339,17 +339,17 @@ impl Client {
 
     pub async fn device_self(&self, credential: &str) -> Result<DeviceSelf> {
         let r = self
-            .req(Method::GET, "/api/v1/device")
+            .req(Method::GET, "/api/device")
             .header("authorization", format!("Extend-Device {credential}"));
         decode(self.send(r).await?).await
     }
 
-    /// The device's own Extend app changes the device's settings (`PATCH /api/v1/device`, 1.1),
+    /// The device's own Extend app changes the device's settings (`PATCH /api/device`, 1.1),
     /// with any of its pair credentials: today whether it shows the in-use banner, which every pair
     /// of the device shares. Answers the device as [`Client::device_self`] reads it.
     pub async fn update_device_self(&self, credential: &str, patch: &DeviceSelfPatch) -> Result<DeviceSelf> {
         let r = self
-            .req(Method::PATCH, "/api/v1/device")
+            .req(Method::PATCH, "/api/device")
             .header("authorization", format!("Extend-Device {credential}"))
             .json(&env("device_self", patch));
         decode(self.send(r).await?).await
@@ -357,17 +357,17 @@ impl Client {
 
     pub async fn revoke_pair(&self, credential: &str) -> Result<()> {
         let r = self
-            .req(Method::DELETE, "/api/v1/device")
+            .req(Method::DELETE, "/api/device")
             .header("authorization", format!("Extend-Device {credential}"));
         expect_empty(self.send(r).await?).await
     }
 
-    /// The Carbon tapped Stop on the device (`POST /api/v1/device/stop`): ends the session running
+    /// The Carbon tapped Stop on the device (`POST /api/device/stop`): ends the session running
     /// on it, and on a host, on every device it carries. The fallback when the socket's `stop`
     /// frame can't be sent.
     pub async fn device_stop(&self, credential: &str) -> Result<()> {
         let r = self
-            .req(Method::POST, "/api/v1/device/stop")
+            .req(Method::POST, "/api/device/stop")
             .header("authorization", format!("Extend-Device {credential}"));
         expect_empty(self.send(r).await?).await
     }
@@ -382,7 +382,7 @@ impl Client {
     ) -> Result<()> {
         use sha2_lite::sha256_hex;
         let r = self
-            .req(Method::PUT, &format!("/api/v1/device/artifacts/{upload_id}"))
+            .req(Method::PUT, &format!("/api/device/artifacts/{upload_id}"))
             .header("authorization", format!("Extend-Device {credential}"))
             .header("content-type", content_type)
             .header("x-file-name", name)
@@ -391,7 +391,7 @@ impl Client {
         expect_empty(self.send(r).await?).await
     }
 
-    /// The WebSocket URL for a path (`/api/v1/device/connect`).
+    /// The WebSocket URL for a path (`/api/device/connect`).
     pub fn ws_url(&self, path: &str) -> String {
         let base = self
             .base

@@ -54,7 +54,7 @@ async fn enroll(t: &Test) -> anyhow::Result<(String, String, String)> {
         t,
         "",
         "POST",
-        "/api/v1/enrollments",
+        "/api/enrollments",
         data("enrollment", json!({"os": "macos", "app_version": "1.2.0"})),
     )
     .await?;
@@ -68,7 +68,7 @@ async fn enroll(t: &Test) -> anyhow::Result<(String, String, String)> {
 
 /// Sends a small file from the device; its id.
 async fn a_file(t: &Test, session: &str) -> anyhow::Result<String> {
-    let path = format!("/api/v2/sessions/{session}/commands");
+    let path = format!("/api/sessions/{session}/commands");
     let r = must(
         t,
         "si:chef",
@@ -89,8 +89,8 @@ async fn pair(
     (enrollment, secret, code): (String, String, String),
 ) -> anyhow::Result<(String, String)> {
     claim["pairing_code"] = json!(code);
-    let paired = must(t, who, "POST", "/api/v2/pairings", data("pairing", claim)).await?;
-    let state = must_as(t, &secret, "GET", &format!("/api/v1/enrollments/{enrollment}"), None).await?;
+    let paired = must(t, who, "POST", "/api/pairings", data("pairing", claim)).await?;
+    let state = must_as(t, &secret, "GET", &format!("/api/enrollments/{enrollment}"), None).await?;
     let key = text(&state["data"]["device_credential"])?;
     tokio::spawn(super::device(
         app.clone(),
@@ -108,7 +108,7 @@ async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
     let claim = json!({"name": "Mac", "silicon_ids": ["si:chef"]});
     let (device, key) = pair(t, device_app, "c:alice", claim, enroll(t).await?).await?;
 
-    let of = format!("/api/v2/devices/{device}");
+    let of = format!("/api/devices/{device}");
     must(
         t,
         "c:alice",
@@ -122,7 +122,7 @@ async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
         t,
         "c:alice",
         "PUT",
-        "/api/v2/contacts/connection",
+        "/api/contacts/connection",
         data("connection", json!({"enabled": true})),
     )
     .await?;
@@ -130,24 +130,24 @@ async fn fill(t: &Test, device_app: &Arc<Device>) -> anyhow::Result<Saved> {
         t,
         "si:chef",
         "POST",
-        "/api/v2/sessions",
+        "/api/sessions",
         data("session", json!({"device_id": device})),
     )
     .await?;
     let old = text(&old["data"]["session_id"])?;
     a_file(t, &old).await?;
-    must(t, "si:chef", "POST", &format!("/api/v2/sessions/{old}/end"), None).await?;
+    must(t, "si:chef", "POST", &format!("/api/sessions/{old}/end"), None).await?;
     let s = must(
         t,
         "si:chef",
         "POST",
-        "/api/v2/sessions",
+        "/api/sessions",
         data("session", json!({"device_id": device})),
     )
     .await?;
     let session = text(&s["data"]["session_id"])?;
     let files = vec![a_file(t, &session).await?, a_file(t, &session).await?];
-    must(t, "si:chef", "POST", &format!("/api/v2/files/{}/keep", files[0]), None).await?;
+    must(t, "si:chef", "POST", &format!("/api/files/{}/keep", files[0]), None).await?;
     let reason = json!({"reason": "Five minutes, please."});
     must(t, "si:sous", "POST", &format!("{of}/requests"), data("request", reason)).await?;
 
@@ -217,23 +217,23 @@ fn missing(at: &str, before: &Value, now: &Value) -> Option<String> {
 impl Saved {
     /// Writes down how the API shows everything now.
     async fn look(&mut self, t: &Test) -> anyhow::Result<()> {
-        let of = format!("/api/v2/devices/{}", self.device);
+        let of = format!("/api/devices/{}", self.device);
         let mut paths = vec![
             ("c:alice", of.clone()),
             ("c:alice", format!("{of}/access")),
             ("c:alice", format!("{of}/setup")),
             ("c:alice", format!("{of}/requests")),
-            ("c:alice", "/api/v2/devices".into()),
-            ("c:alice", "/api/v2/silicons".into()),
-            ("c:alice", "/api/v2/silicons/si:chef/grants".into()),
-            ("c:alice", "/api/v2/contacts/connection".into()),
-            ("si:chef", "/api/v2/devices".into()),
-            ("si:chef", "/api/v2/sessions".into()),
-            ("si:chef", format!("/api/v2/sessions/{}", self.session)),
-            ("si:chef", "/api/v2/files?limit=100".into()),
-            ("si:sous", "/api/v2/requests".into()),
+            ("c:alice", "/api/devices".into()),
+            ("c:alice", "/api/silicons".into()),
+            ("c:alice", "/api/silicons/si:chef/grants".into()),
+            ("c:alice", "/api/contacts/connection".into()),
+            ("si:chef", "/api/devices".into()),
+            ("si:chef", "/api/sessions".into()),
+            ("si:chef", format!("/api/sessions/{}", self.session)),
+            ("si:chef", "/api/files?limit=100".into()),
+            ("si:sous", "/api/requests".into()),
         ];
-        paths.extend(self.files.iter().map(|f| ("si:chef", format!("/api/v2/files/{f}"))));
+        paths.extend(self.files.iter().map(|f| ("si:chef", format!("/api/files/{f}"))));
         self.history = history(t).await?;
         self.shown.clear();
         for (who, path) in paths {
@@ -261,7 +261,7 @@ impl Saved {
         for file in &self.files {
             let r = t
                 .http
-                .get(format!("{}/api/v2/files/{file}/content", t.copies[0]))
+                .get(format!("{}/api/files/{file}/content", t.copies[0]))
                 .bearer_auth(t.token("si:chef")?)
                 .send()
                 .await?;
@@ -269,12 +269,12 @@ impl Saved {
             ensure!(r.bytes().await?.len() == 70000, "file {file} has another length");
         }
         let (id, secret, code) = &self.waiting;
-        let screen = must_as(t, secret, "GET", &format!("/api/v1/enrollments/{id}"), None).await?;
+        let screen = must_as(t, secret, "GET", &format!("/api/enrollments/{id}"), None).await?;
         ensure!(
             screen["data"]["pairing_code"] == **code,
             "the pairing screen that waits: {screen}"
         );
-        let own = must_as(t, &d.signs_in(&self.key), "GET", "/api/v1/device", None).await?;
+        let own = must_as(t, &d.signs_in(&self.key), "GET", "/api/device", None).await?;
         ensure!(own["data"]["device_id"] == *self.device, "the device's own view: {own}");
         ensure!(
             d.bad.lock().unwrap().is_empty() && !d.closed.lock().unwrap().iter().any(|c| [4401, 4409].contains(c)),
@@ -282,7 +282,7 @@ impl Saved {
             d.bad.lock().unwrap(),
             d.closed.lock().unwrap()
         );
-        let path = format!("/api/v2/sessions/{}/commands", self.session);
+        let path = format!("/api/sessions/{}/commands", self.session);
         let r = must(t, "si:chef", "POST", &path, Some(command("wait", &["0".into()]))).await?;
         ensure!(r["data"]["ok"] == true, "a command in the same session: {r}");
         let ran = d.ran.lock().unwrap().clone();
@@ -321,8 +321,8 @@ async fn work(
     commands_too: bool,
 ) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
     let (alice, chef) = (t.token("c:alice")?, t.token("si:chef")?);
-    let device = format!("/api/v2/devices/{}", saved.device);
-    let commands = format!("/api/v2/sessions/{}/commands", saved.session);
+    let device = format!("/api/devices/{}", saved.device);
+    let commands = format!("/api/sessions/{}/commands", saved.session);
     let names = {
         let (t, w) = (t.clone(), w.clone());
         tokio::spawn(async move {
@@ -458,7 +458,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
         let ran = d.ran.lock().unwrap().len();
         let (t2, path, chef) = (
             t.clone(),
-            format!("/api/v2/sessions/{}/commands", saved.session),
+            format!("/api/sessions/{}/commands", saved.session),
             t.token("si:chef")?,
         );
         let asked = tokio::spawn(async move { t2.api(0, "POST", &path, &chef, Some(command)).await });
@@ -531,7 +531,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
             "a request that was taken wasn't answered: {failed:?}"
         );
     }
-    let shown = must(t, "c:alice", "GET", &format!("/api/v2/devices/{}", saved.device), None).await?;
+    let shown = must(t, "c:alice", "GET", &format!("/api/devices/{}", saved.device), None).await?;
     let name = text(&shown["data"]["name"])?;
     let known: Vec<&str> = names.iter().rev().take(2).map(|n| n.trim_start_matches('?')).collect();
     ensure!(
@@ -565,7 +565,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
         let again: usize = t.s.counted.trashed.lock().unwrap().values().map(|n| n - 1).sum();
         let mailed = t.s.counted.mails.load(Ordering::SeqCst) - mails;
         ensure!(again <= 1 && mailed == 1, "{again} deletions repeated, {mailed} mails");
-        let path = format!("/api/v2/files/{}", due[0]);
+        let path = format!("/api/files/{}", due[0]);
         let (status, _) = t.api(0, "GET", &path, &t.token("si:chef")?, None).await?;
         ensure!(status == 404, "a deleted file still shows: {status}");
         println!(
@@ -636,7 +636,7 @@ async fn round(t: &Arc<Test>, d: &Arc<Device>, saved: &mut Saved, how: &str, dur
 async fn a_mail_that_waits(t: &Test) -> anyhow::Result<()> {
     t.s.mail_down.store(true, Ordering::SeqCst);
     let report = json!({"message": "A test.", "client_version": "4.2.0"});
-    let r = must(t, "c:alice", "POST", "/api/v2/reports", data("report", report)).await?;
+    let r = must(t, "c:alice", "POST", "/api/reports", data("report", report)).await?;
     t.s.mail_down.store(false, Ordering::SeqCst);
     ensure!(r["data"]["notification"] == "queued", "{r}");
     Ok(())
@@ -753,7 +753,7 @@ async fn works(t: &Test, who: &str, device: &str) -> anyhow::Result<()> {
         t,
         who,
         "POST",
-        "/api/v2/sessions",
+        "/api/sessions",
         data("session", json!({"device_id": device})),
     )
     .await?;
@@ -763,12 +763,12 @@ async fn works(t: &Test, who: &str, device: &str) -> anyhow::Result<()> {
         t,
         who,
         "POST",
-        &format!("/api/v2/sessions/{session}/commands"),
+        &format!("/api/sessions/{session}/commands"),
         Some(shot),
     )
     .await?;
     text(&r["data"]["files"][0]["file_id"])?;
-    must(t, who, "POST", &format!("/api/v2/sessions/{session}/end"), None).await?;
+    must(t, who, "POST", &format!("/api/sessions/{session}/end"), None).await?;
     Ok(())
 }
 
@@ -882,7 +882,7 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
     // What only the new database knows: a device paired here, and keys replaced here. That happens when
     // a session ends on a computer that two people paired.
     let (bobs, new) = (Device::new(None), Device::new(None));
-    let more = must_as(t, &d.signs_in(&saved.key), "POST", "/api/v1/device/enrollments", None).await?;
+    let more = must_as(t, &d.signs_in(&saved.key), "POST", "/api/device/enrollments", None).await?;
     let more = &more["data"];
     let shows = (
         text(&more["enrollment_id"])?,
@@ -897,7 +897,7 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
         t,
         "si:chef",
         "POST",
-        &format!("/api/v2/sessions/{}/end", saved.session),
+        &format!("/api/sessions/{}/end", saved.session),
         None,
     )
     .await?;
@@ -922,7 +922,7 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
             &t.http,
             &t.copies[0],
             "GET",
-            "/api/v1/device",
+            "/api/device",
             &format!("Extend-Device {old}"),
             None,
         )
@@ -930,7 +930,7 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
         ensure!(status == 401, "a key that was replaced still works: {status}");
     }
     let s = data("session", json!({"device_id": saved.device}));
-    let s = must(t, "si:chef", "POST", "/api/v2/sessions", s).await?;
+    let s = must(t, "si:chef", "POST", "/api/sessions", s).await?;
     saved.session = text(&s["data"]["session_id"])?;
     used(t, &mut saved).await?;
     let all = [&d, &bobs, &new];
@@ -978,7 +978,7 @@ pub async fn upgrade(t: &Arc<Test>) -> anyhow::Result<()> {
 async fn used(t: &Test, saved: &mut Saved) -> anyhow::Result<()> {
     saved.files.push(a_file(t, &saved.session).await?);
     let name = json!({"name": format!("Mac after {} files", saved.files.len())});
-    let path = format!("/api/v2/devices/{}", saved.device);
+    let path = format!("/api/devices/{}", saved.device);
     must(t, "c:alice", "PATCH", &path, data("device", name)).await?;
     saved.look(t).await
 }

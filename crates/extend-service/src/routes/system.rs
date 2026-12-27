@@ -1,9 +1,9 @@
 //! Health, version negotiation, contract discovery, and where Extend's accounts come from.
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, fs, process::Command, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU64, Ordering}}, time::Instant};
 
-use axum::Extension;
-use axum::extract::State;
+use axum::{Extension, Json, middleware::Next, extract::Request};
+use axum::extract::{MatchedPath, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use extend_protocol::account::AccountsInfo;
@@ -23,6 +23,68 @@ pub async fn live() -> StatusCode {
 /// `/healthz`: the process runs, with the status expected by the load balancer.
 pub async fn healthz() -> StatusCode {
     StatusCode::OK
+}
+
+static STARTED: OnceLock<Instant> = OnceLock::new();
+static REQUESTS_TOTAL: AtomicU64 = AtomicU64::new(0);
+static REQUESTS_BY_ENDPOINT: OnceLock<Mutex<BTreeMap<String, u64>>> = OnceLock::new();
+
+/// Counts requests for `/health` metrics, excluding the metrics request itself.
+pub async fn count_requests(request: Request, next: Next) -> axum::response::Response {
+    STARTED.get_or_init(Instant::now);
+    let endpoint = request.extensions().get::<MatchedPath>().map(|matched| matched.as_str().to_owned()).unwrap_or_else(|| "<unmatched>".to_owned());
+    if !matches!(endpoint.as_str(), "/health" | "/healthz" | "/readyz") {
+        REQUESTS_TOTAL.fetch_add(1, Ordering::Relaxed);
+        let mut by_endpoint = REQUESTS_BY_ENDPOINT.get_or_init(|| Mutex::new(BTreeMap::new())).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *by_endpoint.entry(endpoint).or_default() += 1;
+    }
+    next.run(request).await
+}
+
+/// `/health`: a small process and request snapshot for operators.
+pub async fn health() -> impl axum::response::IntoResponse {
+    Json(snapshot())
+}
+
+fn snapshot() -> serde_json::Value {
+    let by_endpoint = REQUESTS_BY_ENDPOINT.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map(|values| values.clone()).unwrap_or_default();
+    let (memory_used, memory_total) = memory();
+    let (storage_used, storage_total) = storage();
+    serde_json::json!({
+        "status": "ok", "service": "silicon-extend",
+        "uptime_seconds": STARTED.get_or_init(Instant::now).elapsed().as_secs(),
+        "memory": {"used_bytes": memory_used, "total_bytes": memory_total},
+        "storage": {"used_bytes": storage_used, "total_bytes": storage_total},
+        "requests_total": REQUESTS_TOTAL.load(Ordering::Relaxed),
+        "requests_by_endpoint": by_endpoint,
+        "process": {"pid": std::process::id()}
+    })
+}
+
+fn memory() -> (Option<u64>, Option<u64>) {
+    let used = fs::read_to_string("/proc/self/status").ok().and_then(|status| status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse::<u64>().ok().map(|kb| kb * 1024)));
+    let total = fs::read_to_string("/proc/meminfo").ok().and_then(|info| info.lines().find_map(|line| line.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse::<u64>().ok().map(|kb| kb * 1024)));
+    (used, total)
+}
+
+fn storage() -> (Option<u64>, Option<u64>) {
+    let Ok(output) = Command::new("df").args(["-kP", "/"]).output() else { return (None, None) };
+    let Some(line) = String::from_utf8_lossy(&output.stdout).lines().nth(1) else { return (None, None) };
+    let mut fields = line.split_whitespace();
+    let total = fields.nth(1).and_then(|value| value.parse::<u64>().ok()).map(|kb| kb * 1024);
+    let used = fields.next().and_then(|value| value.parse::<u64>().ok()).map(|kb| kb * 1024);
+    (used, total)
+}
+
+#[cfg(test)]
+mod health_tests {
+    #[test]
+    fn health_snapshot_has_stable_fields() {
+        let value = super::snapshot();
+        for key in ["status", "service", "uptime_seconds", "memory", "storage", "requests_total", "requests_by_endpoint", "process"] {
+            assert!(value.get(key).is_some(), "missing {key}");
+        }
+    }
 }
 
 /// `/ready`: this copy can take requests: its database answers, and it isn't stopping. Never asks
@@ -121,7 +183,7 @@ pub async fn contracts(
     )
 }
 
-/// `GET /api/v2/accounts` (no sign-in): Extend's app id and where to sign in.
+/// `GET /api/accounts` (no sign-in): Extend's app id and where to sign in.
 pub async fn accounts(State(state): State<Shared>) -> Response {
     ok(
         "accounts",

@@ -1,7 +1,7 @@
 # Contract file. Agents: propose changes to a Carbon and get approval before editing.
 # Extend 4 review copy (2026-10-10), proposed for the Carbon's approval; understanding/cli.yaml is unchanged. Everyone
 # signs in with Silicon Accounts (Carbons approve a code, Silicons hand over a short-lived token), devices aren't shared
-# through groups any more, there are no test environments, the account calls use API v2, and Silicon Apps installs and updates the CLI. Removed: --team,
+# through groups any more, there are no test environments, the account calls use unversioned /api routes, and Silicon Apps installs and updates the CLI. Removed: --team,
 # --test, team, permission, env, config test, login contexts/use, device import/importable/visibility; each is refused
 # with exit 2 and what to do instead. Kept for the Silicon runtime for one release: `extend login <slt>` and a hidden
 # `extend iam --json` (the same answer as `extend accounts --json`).
@@ -161,12 +161,12 @@ commands:
     takes:
       --open: 'Open the approval page in the browser here.'
       --label: 'Names this sign-in on the approval page and in the Carbon''s list of sign-ins (≤ 100 characters; default "extend CLI on <host>").'
-    behaviour: 'Before anything is sent: the two backend addresses are checked (https, or http for this machine), the state directory must be writable, and the Extend service is asked which Silicon Accounts it trusts (GET /api/v2/accounts); a different one is refused (invalid_input, details.reason accounts_mismatch). Then it polls every interval seconds (5, plus 5 after each slow_down) until the code is approved, denied or expires (10 minutes). The tokens (Extend''s, aud extend) are saved to {home}/.extend/auth.json (0600) and checked with GET /api/v2/me. A state directory holds one sign-in: another account''s sign-in it replaces is revoked; the same account''s is left to lapse (revoking it would end the account''s running sessions).'
+    behaviour: 'Before anything is sent: the two backend addresses are checked (https, or http for this machine), the state directory must be writable, and the Extend service is asked which Silicon Accounts it trusts (GET /api/accounts); a different one is refused (invalid_input, details.reason accounts_mismatch). Then it polls every interval seconds (5, plus 5 after each slow_down) until the code is approved, denied or expires (10 minutes). The tokens (Extend''s, aud extend) are saved to {home}/.extend/auth.json (0600) and checked with GET /api/me. A state directory holds one sign-in: another account''s sign-in it replaces is revoked; the same account''s is left to lapse (revoking it would end the account''s running sessions).'
     gives:
       text: '(stderr) To sign in to Extend, open https://accounts.teamofsilicons.com/device and enter the code MVHB-KQAW … Then: "Signed in to Extend as c:ada (Ada Lovelace), a Carbon."'
       json: 'One JSON object per line on stdout: {event: "device_code", user_code, verification_uri, verification_uri_complete, expires_in, expires_at, interval, accounts_url}; {event: "slow_down", interval}; {event: "retrying", message, retry_in}; then {event: "signed_in", authenticated: true, uuid, id, kind, display_name, custodian, method: "device", expires_at, refresh_expires_at, verified, accounts_url, api_url}.'
     errors: 'not_signed_in (exit 3) with details.reason device_denied or device_expired; unauthorized (exit 3) with device_flow_off when Extend''s sign-in setup doesn''t allow it; service_unavailable (exit 14) when Silicon Accounts can''t be reached; rate_limited (exit 12).'
-    api: POST {ACCOUNTS}/v1/device/authorize, POST {ACCOUNTS}/v1/oauth/token (device-code grant, client_id extend), GET /api/v2/accounts, GET /api/v2/me
+    api: POST {ACCOUNTS}/device/authorize, POST {ACCOUNTS}/oauth/token (device-code grant, client_id extend), GET /api/accounts, GET /api/me
 
   - usage: extend login --slt-stdin | extend login --slt <slt> | extend login <slt>
     who: silicon (or a Carbon holding a short-lived token)
@@ -178,23 +178,23 @@ commands:
       text: '"Signed in to Extend as si:scout, a Silicon looked after by c:ada."'
       json: '{event: "signed_in", authenticated: true, uuid, id, kind, custodian, method: "slt", expires_at, refresh_expires_at, verified, accounts_url, api_url}'
     errors: 'slt_invalid (exit 3) with details.reason: slt_already_used, slt_expired, slt_wrong_app, slt_unknown, slt_wrong_kind, slt_sign_in_ended, not_an_slt; the message is Silicon Accounts'' own reason and the hint says to mint a fresh one with `silicon-accounts login --app extend -q`. unauthorized (exit 3) with public_client_off when Extend''s sign-in setup doesn''t allow it.'
-    api: POST {ACCOUNTS}/v1/oauth/token (grant_type urn:silicon:params:oauth:grant-type:slt, client_id extend)
+    api: POST {ACCOUNTS}/oauth/token (grant_type urn:silicon:params:oauth:grant-type:slt, client_id extend)
 
   - usage: extend login status [--offline] [--json]
     who: anyone
-    summary: Who is signed in, checked with Extend now (GET /api/v2/me, refreshing the sign-in when less than a minute is left), or with --offline from the saved sign-in only.
+    summary: Who is signed in, checked with Extend now (GET /api/me, refreshing the sign-in when less than a minute is left), or with --offline from the saved sign-in only.
     gives:
       text: '"Signed in to Extend as si:scout, a Silicon looked after by c:ada (uuid aB3). checked with Extend just now · access token until … · sign-in until …" or "Not signed in to Extend." with how to sign in.'
       json: '{authenticated: true, uuid, id, kind, display_name?, custodian?, expires_at, refresh_expires_at, verified, method, accounts_url, api_url, verify_error?}; signed out: {authenticated: false}, with a reason only when a saved sign-in exists but can''t be used (Extend 3''s, unreadable, for another Extend, or ended).'
       exit: '--json: always 0. Without --json: 1 when signed out, 0 when signed in (as silicon-accounts login status does). verified is false when Extend couldn''t be asked (verify_error says why).'
-    api: GET /api/v2/me
+    api: GET /api/me
 
   - usage: extend logout
     who: both
     summary: 'Sign out and delete the saved sign-in. A Silicon signing out ends its running sessions. A Carbon signing out ends the running sessions of the Silicons that Carbon gave access to, on that Carbon''s own pairs; Silicons other Carbons gave access to keep theirs, and devices and grants stay.'
-    behaviour: 'Extend revokes the refresh token at Silicon Accounts (POST /api/v2/auth/logout); when Extend can''t do it, the CLI revokes it there directly (public client). The saved sign-in is deleted either way, with a warning when it couldn''t be revoked. Signed out already: says so and exits 0. An Extend 3 or unreadable file is deleted.'
+    behaviour: 'Extend revokes the refresh token at Silicon Accounts (POST /api/auth/logout); when Extend can''t do it, the CLI revokes it there directly (public client). The saved sign-in is deleted either way, with a warning when it couldn''t be revoked. Signed out already: says so and exits 0. An Extend 3 or unreadable file is deleted.'
     gives: {text: 'Silicon: "Signed out si:chef. Ended session a3f." Carbon: "Signed out c:alice. Ended the sessions of the Silicons you gave access to: si:chef (a3f on Living room TV)."', json: '{signed_out: true, authenticated: false, revoked, via: extend|silicon-accounts, uuid, id, kind, ended_sessions}; signed out already: {signed_out: false, authenticated: false, reason}'}
-    api: POST /api/v2/auth/logout, POST {ACCOUNTS}/v1/oauth/revoke
+    api: POST /api/auth/logout, POST {ACCOUNTS}/oauth/revoke
 
   - usage: extend accounts [--json]
     who: anyone, no sign-in needed
@@ -212,7 +212,7 @@ commands:
         si:chef   aB3   Chef   yes                1             2       1
         si:scout  Zz9   Scout  no                 1             —       —
       json: 'ls: {items: [SiliconSummary]}; show: {silicon: SiliconSummary, grants: [AccessGrant] | null}; renounce: {silicon, device_id, renounced: true}'
-    api: GET /api/v2/silicons, GET /api/v2/silicons/{silicon}, GET /api/v2/silicons/{silicon}/grants, DELETE /api/v2/silicons/{silicon}/grants/{device_id}
+    api: GET /api/silicons, GET /api/silicons/{silicon}, GET /api/silicons/{silicon}/grants, DELETE /api/silicons/{silicon}/grants/{device_id}
 
   - usage: extend config home <dir> [--use-existing]
     who: both
@@ -264,7 +264,7 @@ commands:
         NAME ends in "(shared)" when another Carbon also paired it. ", asked": you have an open wake request on it.
         (with --removed, ONLINE says "removed" for a removed device and a REMOVED column gives when and why)
       json: '{items: [Device], next_cursor: null | "<cursor where it stopped>"}'
-    api: GET /api/v2/devices (include_removed=true with --removed)
+    api: GET /api/devices (include_removed=true with --removed)
 
   - usage: extend device show <device_id> [--json]
     who: both
@@ -281,7 +281,7 @@ commands:
         - a carried device refused as a duplicate, or waiting to be recognised: its setup step;
         - Silicons: their own open wake request, and "Same device as 3a2b0c1d" when another Carbon's pair of it is theirs too.
       json: '{...Device, capabilities: [..], missing: [{capability, reason}], commands: [..]}'
-    api: GET /api/v2/devices/{device_id}
+    api: GET /api/devices/{device_id}
 
   - usage: extend device pair <pairing_code> --name <name> [--ttl-days <1-30>] [--access <si:id>]...
     who: carbon
@@ -295,12 +295,12 @@ commands:
       text: 'Paired 7c1e09ab "Saket''s Pixel" (android). Next: finish the device''s own setup — watch it with `extend device setup 7c1e09ab --watch`. When another Carbon also paired it, "This device is also paired by another Carbon; your pair is separate (own name, access and lifetime)." comes before Next, with the shared-computer note for a computer.'
       json: '{Device}'
     errors: 'conflict (exit 6): you already paired this device, named by your own id for it. --visibility was removed in Extend 4 (exit 2).'
-    api: POST /api/v2/pairings
+    api: POST /api/pairings
   - usage: extend device attach <host_device_id> --os ios|ipados|tvos|samsung_tv|lg_tv --name <name>
     who: carbon
     summary: Pair an iPhone, iPad, Apple TV or Samsung/LG TV through a paired Mac or computer on the same network.
     gives: {text: 'Created 51ab93c0 "Saket''s iPhone" through 2e7f00d1 (MacBook). Next: plug the iPhone into the Mac and tap Trust. Follow with: extend device setup 51ab93c0'}
-    api: POST /api/v2/devices/{device_id}/attachments
+    api: POST /api/devices/{device_id}/attachments
 
   - usage: extend device setup <device_id> [--watch] [--retry [--step <key>]]
     who: carbon
@@ -315,23 +315,23 @@ commands:
         With --retry: "Retrying Turn on wireless debugging on Saket's Pixel." then progress lines until done or failed.
       json: '{Setup}; with --retry {retrying: [keys], setup: Setup} once they finish or fail'
     errors: 'invalid_input (exit 2): no step with that key, listing the steps. conflict (exit 6): "Nothing to retry: no setup step has failed." device_offline (exit 7): "<name> is offline. Setup carries on when it reconnects." upgrade_required (exit 13): the device''s app can''t retry from here; tap Retry on the device. rate_limited (exit 12).'
-    api: GET /api/v2/devices/{device_id}/setup, POST /api/v2/devices/{device_id}/setup/retry
+    api: GET /api/devices/{device_id}/setup, POST /api/devices/{device_id}/setup/retry
 
   - usage: extend device setup-code <device_id> <code>
     who: carbon
     summary: Enter the 4-digit code an Apple TV shows during setup.
-    api: POST /api/v2/devices/{device_id}/setup/code
+    api: POST /api/devices/{device_id}/setup/code
 
   - usage: extend device rename <device_id> <name>
     who: carbon (owner)
-    api: PATCH /api/v2/devices/{device_id}
+    api: PATCH /api/devices/{device_id}
 
   - usage: extend device banner <device_id> on|off
     who: carbon (owner)
     summary: 'Show or hide the in-use banner, notification and desktop icon change. One choice applies to every Carbon''s pair of the physical device, including carried aliases.'
     behaviour: 'On shows the banner for 10 seconds per session; off suppresses in-use announcements. Takeover prompts remain until answered and the app and website retain Stop. Android''s quiet running notification, Apple''s Automation Running banner and the test-environment label remain. Native desktop banners are movable and collapsible, with their position retained. Native offline choices are saved locally and synchronized when possible. A 1.0 device app may ignore the shared setting.'
     gives: {text: 'Saved in-use banner off for Living room TV. This applies to every Carbon''s pair of this device. The device app, or the computer it pairs through, needs Silicon Extend 1.1 or later; offline devices apply it when they reconnect.', json: '{Device, including in_use_indicator: shown|hidden}'}
-    api: PATCH /api/v2/devices/{device_id}
+    api: PATCH /api/devices/{device_id}
 
   - usage: extend device visibility <device_id> team|personal
     who: carbon (owner)
@@ -340,48 +340,48 @@ commands:
     who: carbon (owner)
     summary: Set how long the device stays paired without activity. 1–30 days.
     gives: {text: 'Saket''s Pixel stays paired until 2026-10-10 unless used (14 days without activity).'}
-    api: PATCH /api/v2/devices/{device_id}
+    api: PATCH /api/devices/{device_id}
 
   - usage: extend device stop <device_id>
     who: carbon (owner)
     summary: 'Stop the Silicon using the device right now. 1.1: any Carbon who paired the device can stop it, whichever Carbon gave that Silicon access; on a computer it also stops the devices it carries that you paired.'
     gives: {text: '"Stopped si:chef (session a3f) on Saket''s Pixel." or, when another Carbon gave it access, "Stopped the Silicon using Living room TV (another Carbon gave it access)."'}
     errors: 'device_not_in_use (exit 6). conflict (exit 6): "A device carried by Studio Mac is in use. It can be stopped by the Carbon who paired it, or from Studio Mac''s Extend app."'
-    api: POST /api/v2/devices/{device_id}/stop
+    api: POST /api/devices/{device_id}/stop
 
   - usage: extend device rm <device_id> --yes
     who: carbon (owner)
     summary: Remove the device from your account. Ends any session through your pair and every grant you gave on it, and unpairs your pair. Devices paired through it are removed too. Other Carbons' pairs of the same device are untouched (1.1).
     gives: {text: 'Without --yes: what would be removed, then exit 2. With --yes: "Removed 7c1e09ab."'}
-    api: DELETE /api/v2/devices/{device_id}
+    api: DELETE /api/devices/{device_id}
 
   - usage: extend device access ls <device_id>
     who: carbon (owner)
     summary: Every grant on your pair, with the Silicon's id and uuid.
     gives: {text: 'SILICON  UUID  GRANTED  LAST USED  WAKE REQUESTS', json: '{items: [AccessGrant]}'}
-    api: GET /api/v2/devices/{device_id}/access
+    api: GET /api/devices/{device_id}/access
   - usage: extend device access grant <device_id> <si:id>...
     who: carbon (owner)
     summary: 'Give one or more Silicons access: any active Silicon, by its si: id or uuid. It is your decision about your device, so the Silicon doesn''t accept it; the grant shows to that Silicon and its custodian. One grant per Silicon on your pair; granting again changes nothing.'
     gives: {text: 'Granted si:scout access to 0d44e1f2. It can use it now (one Silicon at a time) and its custodian can see it. When Ting reported Extend''s notification types missing, stderr lists them with what they are for.', json: '{device_id, grant: [ids], grants: [AccessGrant], ting_missing_types}'}
     errors: 'invalid_input (exit 2): no account has that id, it is a Carbon''s, or the Silicon''s custodian hasn''t accepted it yet.'
-    api: PUT /api/v2/devices/{device_id}/access/{silicon_id}, GET /api/v2/ting-registration
+    api: PUT /api/devices/{device_id}/access/{silicon_id}, GET /api/ting-registration
   - usage: extend device access revoke <device_id> <si:id>...
     who: carbon (owner)
     summary: 'Take access away. A running session by that Silicon through your pair ends at once, and its open wake requests there are withdrawn.'
-    api: DELETE /api/v2/devices/{device_id}/access/{silicon_id}
+    api: DELETE /api/devices/{device_id}/access/{silicon_id}
   - usage: extend device activity <device_id> [--silicon <id>] [--session <id>] [--since <time>] [--until <time>] [--limit <n>]
     who: carbon (owner)
     summary: Every action on the device, which Silicon did it, and when. Typed text is redacted.
     takes: {--since/--until: 'RFC 3339, or relative like 2h, 3d'}
     gives: {text: 'TIME  WHO  SESSION  ACTION  OUTCOME  FILES. Another Carbon''s actions appear only as "another Carbon paired this device" and "stopped by another Carbon who paired this device".', json: '{items: [ActivityEntry], next_cursor}'}
-    api: GET /api/v2/devices/{device_id}/activity
+    api: GET /api/devices/{device_id}/activity
 
   - usage: extend device requests <device_id>
     who: carbon (owner)
     summary: 'Requests for this device, with their reasons: the ones your Silicons sent, and (1.1) the ones sent to you because a Silicon you gave access to was using it ("to you", naming the Silicon that asked).'
     gives: {text: 'TIME  FROM  TO  DEVICE  DELIVERY  REASON'}
-    api: GET /api/v2/devices/{device_id}/requests
+    api: GET /api/devices/{device_id}/requests
 
   - usage: extend device wake <device_id> --reason "<text>" | extend device wake <device_id> --cancel
     who: silicon
@@ -398,20 +398,20 @@ commands:
         Carried device: "Studio Mac, which it pairs through, must be awake too."
       json: '{WakeRequest}'
     exit: '0 asked; 2 usage; 4 no access; 5 not found; 6 in use by another Silicon, already awake, or its Carbon turned wake requests off; 12 asked less than 5 minutes ago'
-    api: POST /api/v2/devices/{device_id}/wake-requests, DELETE /api/v2/devices/{device_id}/wake-requests/{wake_id}
+    api: POST /api/devices/{device_id}/wake-requests, DELETE /api/devices/{device_id}/wake-requests/{wake_id}
 
   - usage: extend device wake-requests ls <device_id> [--open] | answer <device_id> woken|declined [--wake-id <id>]... | mute <device_id> [--silicon <si:id>] | unmute <device_id> [--silicon <si:id>]
     who: 'ls: both; answer, mute, unmute: carbon (owner)'
     summary: 'Wake requests on a device (1.1). ls: yours (Silicon), or every one on your pair (Carbon). answer woken ("It''s awake") ends every open request on the device, whichever Carbon''s, and each asking Silicon is told; answer declined ends the ones on your pair (or the --wake-id ones). mute turns wake requests off for your pair of the device, or for one Silicon; unmute turns them on again. --only-team was removed in Extend 4 (exit 2).'
     gives: {text: 'TIME  SILICON  STATE  EXPIRES  SHOWN  TING  REASON', json: 'ls: {items: [WakeRequest], next_cursor}; answer: {answer, ended}; mute/unmute: {device_id, muted, silicons_muted}'}
-    api: GET /api/v2/devices/{device_id}/wake-requests, POST /api/v2/devices/{device_id}/wake-requests/answer, PUT /api/v2/devices/{device_id}/wake-settings
+    api: GET /api/devices/{device_id}/wake-requests, POST /api/devices/{device_id}/wake-requests/answer, PUT /api/devices/{device_id}/wake-settings
   - usage: extend ting status | extend ting on
     who: both
     summary: 'Whether Extend''s notifications reach you through Ting (one registration per account), and Extend''s notification types Ting reported missing. on registers you again and sends the notifications that waited. While the Extend server sends no notifications through Ting (delivery_enabled false), it says so: requests and wake requests still show on the website, in the CLI and on the device. --all-teams was removed in Extend 4 (exit 2).'
     gives:
       text: '"Extend''s notifications reach you through Ting." / "You turned Extend''s notifications off in Ting. Turn them on: extend ting on" / "Extend hasn''t registered you with Ting yet…" / "Notifications through Ting are off on this Extend server…", then any missing types with what each is for.'
       json: '{TingRegistration}: {member, member_uuid, status, registered_at, refused_at, last_error, missing_types, delivery_enabled}'
-    api: GET /api/v2/ting-registration, PUT /api/v2/ting-registration
+    api: GET /api/ting-registration, PUT /api/ting-registration
   # ───────────────────────────── Sessions (Silicon) ─────────────────────────────
   - usage: extend session new <device_id> [--connect]
     who: silicon
@@ -423,13 +423,13 @@ commands:
         (stderr, 1.1, when the device isn't awake) note: Living room TV isn't awake (standby); commands that need its screen will fail until its Carbon turns it on. Ask: extend device wake 0d44e1f2 --reason "..."
       json: '{Session}'
     errors: [device_in_use, device_offline, device_not_ready, no_access]
-    api: POST /api/v2/sessions
+    api: POST /api/sessions
 
   - usage: extend session connect <session_id>
     who: silicon
     summary: Make this the session later commands run in, and load its device's commands into --help.
     gives: {text: 'Connected to a3f on Saket''s Pixel (android). Try: extend snapshot -i'}
-    api: GET /api/v2/sessions/{session_id}
+    api: GET /api/sessions/{session_id}
 
   - usage: extend session disconnect
     who: silicon
@@ -439,24 +439,24 @@ commands:
     who: silicon
     summary: State, device, started, last command, when it will end for inactivity.
     gives: {text: 'a3f active on Saket''s Pixel since 10:00, 12 commands, idle end at 10:09:12', json: '{Session + device + capabilities}'}
-    api: GET /api/v2/sessions/{session_id}
+    api: GET /api/sessions/{session_id}
 
   - usage: extend session ls [--device <device_id>] [--state active|paused|ended] [--silicon <si:id>]
     who: both
     summary: 'Silicon: its sessions. Carbon: sessions through its devices, or with --silicon the sessions of a Silicon it looks after (its custodian; no_access otherwise), which it can end with `extend session end <session_id>`.'
-    api: GET /api/v2/sessions
+    api: GET /api/sessions
   - usage: extend session end [<session_id>]
     who: silicon
     summary: Finish and free the device for other Silicons. Defaults to the connected session.
     gives: {text: 'Ended a3f after 14m (23 commands). Saket''s Pixel is free.'}
-    api: POST /api/v2/sessions/{session_id}/end
+    api: POST /api/sessions/{session_id}/end
 
   - usage: extend takeover --reason "<text>" | extend takeover status | extend takeover release
     who: silicon
     needs: [session, capability takeover]
     summary: Hand the device to its Carbon (Face ID, a payment, an admin prompt). Commands are refused until the Carbon taps Done or you release. Up to 30 minutes.
     takes: {--reason: '1–300 characters, shown on the device and website'}
-    api: POST|GET|DELETE /api/v2/sessions/{session_id}/takeover
+    api: POST|GET|DELETE /api/sessions/{session_id}/takeover
 
   # ───────────────────────────── Requests (Silicon) ─────────────────────────────
   - usage: extend request send <device_id> --reason "<text>"
@@ -465,20 +465,20 @@ commands:
     takes: {--reason: '1–300 characters not counting the spaces and line breaks around it (at most 1,000 with them), sent exactly as written; required'}
     gives: {text: '"Sent to si:sous (using 7c1e09ab in session a3f). Delivery: delivered." or "Sent to the Carbon who gave access to the Silicon using it; it''s in use by a Silicon you can''t see. Delivery: <delivered | pending, retried | …>." When delivery failed, the line keeps the error visible (Ting is off on this server, or doesn''t know Extend''s type).', json: '{Request}'}
     errors: [device_not_in_use, no_access]
-    api: POST /api/v2/devices/{device_id}/requests
+    api: POST /api/devices/{device_id}/requests
 
   - usage: extend request ls [--sent|--received] [--device <device_id>] [--silicon <si:id>]
     who: both
     summary: 'Silicon: the requests it sent and received. Carbon: with --silicon, those of a Silicon it looks after.'
-    api: GET /api/v2/requests
+    api: GET /api/requests
   # ───────────────────────────── Files ─────────────────────────────
   - usage: extend file ls [--session <id>] [--device <id>] [--kind screenshot|recording|log|replay_script|diff] [--silicon <si:id>]
     who: both
     summary: 'Files made in your sessions (Silicon) or on your devices and by the Silicons you look after (Carbon; --silicon narrows to one), with Briefcase links and self-destruct times.'
-    api: GET /api/v2/files
+    api: GET /api/files
   - usage: extend file show <file_id>
     who: both
-    api: GET /api/v2/files/{file_id}
+    api: GET /api/files/{file_id}
 
   - usage: extend file get <file_id> [--out <path>]
     who: 'the Silicon that made the file, the Carbon whose device made it, and the Silicon''s custodian'
@@ -486,12 +486,12 @@ commands:
     takes: {--out: 'A file path, or a directory (existing, or ending in /) to save under the file''s own name. Default: download_dir, else the current directory. The file''s name is reduced to its last path component.'}
     gives: {text: '<file line with link>, then "Saved to <path> (<size>)"', json: '{file: File, saved_to, bytes}'}
     errors: 'A refused download says which file failed and why, and the hint gives its Briefcase link.'
-    api: GET /api/v2/files/{file_id}, GET /api/v2/files/{file_id}/content
+    api: GET /api/files/{file_id}, GET /api/files/{file_id}/content
 
   - usage: extend file keep <file_id>
     who: silicon (that made it)
     summary: Make a file permanent before it self-destructs.
-    api: POST /api/v2/files/{file_id}/keep
+    api: POST /api/files/{file_id}/keep
 
   # ───────────────────────────── Help, versions, reports ─────────────────────────────
   - usage: extend --help | extend <command> --help
@@ -499,11 +499,11 @@ commands:
 
   - usage: extend version [--json]
     summary: CLI version, client crate version, API version negotiated, and whether this CLI is current, deprecated or sunset (from the compatibility matrix).
-    behaviour: 'Status is current (the API major is current and its cli range includes this CLI), deprecated (update before it is retired; says since when, the sunset rule and sunset_earliest_at), sunset (Extend answered api_version_sunset, or the matrix says so), unsupported (this CLI is outside the major''s cli range, or no API version in common), or unknown (Extend could not be asked, or the matrix does not list the major). Exits 0 in every case.'
+    behaviour: 'Status is current when the compatibility metadata includes this CLI, deprecated when an older client contract is being retired, unsupported when the compatibility metadata excludes this CLI, or unknown when Extend could not be asked. Exits 0 in every case.'
     gives:
-      text: "extend 4.0.0 (silicon-extend-client 4.0.0), API v2 at https://backend.extend.teamofsilicons.com (service 4.0.0)\nStatus: current. API v2 is current, and it works with CLI >=4.0.0, <5.0.0, which includes 4.0.0."
+      text: "extend 4.0.0 (silicon-extend-client 4.0.0) at https://backend.extend.teamofsilicons.com (service 4.0.0)\nStatus: current. Account routes use the unversioned /api paths."
       json: '{cli, client_crate, api_version, api_url, service_version, status, api_state, cli_range, deprecated_at, sunset_at, sunset_earliest_at, sunset_rule, message}'
-    api: GET /api/version, GET /api/v2/contracts
+    api: GET /api/version, GET /api/contracts
 
   - usage: extend docs
     summary: Print the repository, docs, website and crate links, where state is kept, and how to install (`silicon-apps install extend`); Silicon Apps keeps the CLI up to date.
@@ -512,17 +512,17 @@ commands:
     who: both
     summary: Report a bug. Attach a PR if you already fixed it. Without --pr, prints the repository link and invites one.
     gives: {text: 'Report 4e1b… sent to Extend''s maintainers. You can also open a PR at https://github.com/teamofsilicons/silicon-extend'}
-    api: POST /api/v2/reports
+    api: POST /api/reports
 
 # ───────────────────────────── Device commands (need a session) ─────────────────────────────
 # These are the device engine's commands, run through Extend on the session's device. Arguments and output are the engine's;
-# `command` + `args` (the tokens after the name) is what the client sends in POST /api/v2/sessions/{session_id}/commands. Each needs the listed capability
+# `command` + `args` (the tokens after the name) is what the client sends in POST /api/sessions/{session_id}/commands. Each needs the listed capability
 # (TECHNICAL.md §5). Flags every one of them accepts: --session, --timeout, --json.
 # Commands that make files also accept --ttl <1m–30d> (default 1d), --keep (permanent), and --out <path> (also save locally).
 # Files are returned with their Briefcase link. For `adb`, all of these go before its first argument (see grammar).
 # Text output: the device's text, then one line per file with its Briefcase link, then one `warning: …` line on stderr per
 # entry in the result's warnings (a file Briefcase refused to store or share, and why; the exit code is unchanged), then,
-# with --out, each file is downloaded through GET /api/v2/files/{file_id}/content and "Saved <name> to <path>" is printed.
+# with --out, each file is downloaded through GET /api/files/{file_id}/content and "Saved <name> to <path>" is printed.
 # The links come first so they are there even if a download fails. --out is a file path or a directory (existing, or
 # ending in /); when a command makes several files and --out is a file path, the second is saved as <stem>-2.<ext>, etc.
 # --json: the CommandResult itself (with `warnings`), plus `saved_to: [paths]` when --out was given; if a download fails,

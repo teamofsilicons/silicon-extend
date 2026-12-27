@@ -43,7 +43,7 @@ class MultiCarbonTest {
     }
 
     @Test fun addingAPairExplainsAFinalRefusal() {
-        val old = ApiException(404, "not_found", "No such endpoint: POST /api/v1/device/enrollments")
+        val old = ApiException(404, "not_found", "No such endpoint: POST /api/device/enrollments")
         assertTrue(AddPairMessages.final(old))
         assertEquals(
             "The Extend service this TV uses is too old for this. Pairing with another Carbon needs Silicon Extend 1.1 on the service.",

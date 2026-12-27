@@ -1,7 +1,7 @@
 //! Where files a command produces end up (TECHNICAL.md section 6).
 //!
 //! [`BriefcaseFiles`] stores each file in the Silicon's own Briefcase (its app folder for Extend)
-//! through Briefcase's delegated routes (`/api/v1/obo/…`), with a Silicon Accounts User
+//! through Briefcase's delegated routes (`/api/obo/…`), with a Silicon Accounts User
 //! verification proof for the Silicon (`Authorization: Proof sap_…`), and shares it with the
 //! Carbon who paired the device. [`LocalFiles`] keeps files on disk for development and tests,
 //! refused in production.
@@ -239,7 +239,7 @@ pub struct BriefcaseFiles {
 impl BriefcaseFiles {
     pub fn new(api_url: String, web_url: String, app_id: String, proofs: Arc<ProofStore>) -> Self {
         let api = api_url.trim().trim_end_matches('/');
-        let api = api.strip_suffix("/api/v1").unwrap_or(api).to_owned();
+        let api = api.strip_suffix("/api/v1").or_else(|| api.strip_suffix("/api")).unwrap_or(api).to_owned();
         Self {
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(120))
@@ -253,7 +253,7 @@ impl BriefcaseFiles {
         }
     }
 
-    /// One delegated JSON call: `POST /api/v1/obo/{path}` with `Authorization: Proof …`.
+    /// One delegated JSON call: `POST /api/obo/{path}` with `Authorization: Proof …`.
     async fn call(
         &self,
         proof: &str,
@@ -277,7 +277,7 @@ impl BriefcaseFiles {
     ) -> AppResult<reqwest::Response> {
         let mut request = self
             .http
-            .post(format!("{}/api/v1/obo/{path}", self.api_url))
+            .post(format!("{}/api/obo/{path}", self.api_url))
             .header("authorization", format!("Proof {proof}"))
             .json(body);
         if let Some(within) = within {
@@ -295,7 +295,7 @@ impl BriefcaseFiles {
         Err(briefcase_error(
             status,
             &body,
-            &format!("/api/v1/obo/{path}"),
+            &format!("/api/obo/{path}"),
             doing,
             member,
         ))
@@ -438,7 +438,7 @@ impl FileStore for BriefcaseFiles {
             // of the account the reservation belongs to (Briefcase reads it from X-Org-ID).
             let sent = self
                 .http
-                .put(format!("{}/api/v1/obo/uploads/{upload_id}/content", self.api_url))
+                .put(format!("{}/api/obo/uploads/{upload_id}/content", self.api_url))
                 .header("x-briefcase-upload-capability", capability)
                 .header("x-org-id", silicon.uuid())
                 .header("content-type", "application/octet-stream")

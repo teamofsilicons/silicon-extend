@@ -9,6 +9,6 @@ export const metadata: Metadata = { title: "Device" };
 
 export default async function DevicePage({ params }: PageProps<"/devices/[id]">) {
   const id = decodeURIComponent((await params).id);
-  const device = await tryApiFetch<Envelope<Device>>(`/api/v2/devices/${encodeURIComponent(id)}`, { notFound: true });
+  const device = await tryApiFetch<Envelope<Device>>(`/api/devices/${encodeURIComponent(id)}`, { notFound: true });
   return device.error ? <LoadProblem title="Device" error={device.error} /> : <DeviceDetail initial={device.data.data} />;
 }

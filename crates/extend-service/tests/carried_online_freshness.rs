@@ -18,7 +18,7 @@ async fn carried_online_requires_a_report_from_the_current_host_connection() {
         let (status, created) = api(
             &env,
             "POST",
-            &format!("/api/v2/devices/{host}/attachments"),
+            &format!("/api/devices/{host}/attachments"),
             &alice,
             Some(json!({"type":"attachment", "data":{"os":"tvos", "name":"Carried TV"}})),
         )
@@ -31,7 +31,7 @@ async fn carried_online_requires_a_report_from_the_current_host_connection() {
             "setup":{"state":"complete", "steps":[]}});
         old.send(report.clone());
         eventually("initial carried report online and ready", || async {
-            let (_, view) = api(&env, "GET", &format!("/api/v2/devices/{child}"), &alice, None).await;
+            let (_, view) = api(&env, "GET", &format!("/api/devices/{child}"), &alice, None).await;
             view["data"]["online"] == true && view["data"]["state"] == "ready"
         })
         .await;
@@ -39,7 +39,7 @@ async fn carried_online_requires_a_report_from_the_current_host_connection() {
         // The helper fences the replacement Hello with a WebSocket Pong. No carried report is
         // sent by that connection until after the assertions below.
         let current = App::connect(&env, &credential, hello(DeviceOs::Macos, version)).await;
-        let (status, view) = api(&env, "GET", &format!("/api/v2/devices/{child}"), &alice, None).await;
+        let (status, view) = api(&env, "GET", &format!("/api/devices/{child}"), &alice, None).await;
         assert_eq!(status, 200, "{view}");
         assert_eq!(
             view["data"]["online"], false,
@@ -48,7 +48,7 @@ async fn carried_online_requires_a_report_from_the_current_host_connection() {
         let (status, refused) = api(
             &env,
             "POST",
-            "/api/v2/sessions",
+            "/api/sessions",
             &chef,
             Some(json!({"type":"session", "data":{"device_id":child}})),
         )
@@ -58,14 +58,14 @@ async fn carried_online_requires_a_report_from_the_current_host_connection() {
 
         current.send(report);
         eventually("fresh carried report online", || async {
-            let (_, view) = api(&env, "GET", &format!("/api/v2/devices/{child}"), &alice, None).await;
+            let (_, view) = api(&env, "GET", &format!("/api/devices/{child}"), &alice, None).await;
             view["data"]["online"] == true
         })
         .await;
         let (status, session) = api(
             &env,
             "POST",
-            "/api/v2/sessions",
+            "/api/sessions",
             &chef,
             Some(json!({"type":"session", "data":{"device_id":child}})),
         )
@@ -75,7 +75,7 @@ async fn carried_online_requires_a_report_from_the_current_host_connection() {
         drop(old);
         drop(current);
         eventually("host disconnect clears carried online state", || async {
-            let (_, view) = api(&env, "GET", &format!("/api/v2/devices/{child}"), &alice, None).await;
+            let (_, view) = api(&env, "GET", &format!("/api/devices/{child}"), &alice, None).await;
             view["data"]["online"] == false
         })
         .await;

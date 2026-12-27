@@ -17,29 +17,29 @@ use crate::error::{AppError, AppResult};
 pub trait AccountsApi: Send + Sync {
     /// The signing keys (`/.well-known/jwks.json`).
     async fn jwks(&self) -> AppResult<Jwks>;
-    /// `POST /v1/oauth/introspect` with Extend's app credentials.
+    /// `POST /oauth/introspect` with Extend's app credentials.
     async fn introspect(&self, token: &str) -> AppResult<Introspection>;
-    /// `GET /v1/accounts/{uuid}`; `None` when Accounts knows no such account.
+    /// `GET /accounts/{uuid}`; `None` when Accounts knows no such account.
     async fn lookup(&self, uuid: &str) -> AppResult<Option<AccountSummary>>;
-    /// `GET /v1/accounts/by-id/{id}` (current ids only); `None` when no account has that id.
+    /// `GET /accounts/by-id/{id}` (current ids only); `None` when no account has that id.
     async fn lookup_by_id(&self, id: &str) -> AppResult<Option<AccountSummary>>;
-    /// `GET /v1/apps/{app_id}/users?status=…`, every page: the accounts that ever used Extend and
+    /// `GET /apps/{app_id}/users?status=…`, every page: the accounts that ever used Extend and
     /// are `deleted`, or whose access is `access_removed`, now.
     async fn users_with(&self, status: &str) -> AppResult<Vec<AppUser>>;
-    /// `POST /v1/oauth/revoke` with Extend's app credentials (signs that sign-in out of Extend).
+    /// `POST /oauth/revoke` with Extend's app credentials (signs that sign-in out of Extend).
     async fn revoke_token(&self, token: &str) -> AppResult<()>;
-    /// `POST /v1/proofs/user-verification`.
+    /// `POST /proofs/user-verification`.
     async fn issue_user_verification(
         &self,
         req: &IssueUserVerification,
         idempotency_key: &str,
     ) -> AppResult<IssuedProof>;
-    /// `POST /v1/proofs/app-verification`.
+    /// `POST /proofs/app-verification`.
     async fn issue_app_verification(&self, req: &IssueAppVerification, idempotency_key: &str)
     -> AppResult<IssuedProof>;
-    /// `POST /v1/proofs/refresh` (the refresh token rotates; reusing an old one revokes the proof).
+    /// `POST /proofs/refresh` (the refresh token rotates; reusing an old one revokes the proof).
     async fn refresh_proof(&self, proof_refresh_token: &str) -> AppResult<IssuedProof>;
-    /// `POST /v1/proofs/revoke` by proof id.
+    /// `POST /proofs/revoke` by proof id.
     async fn revoke_proof(&self, proof_id: &str) -> AppResult<()>;
 }
 
@@ -258,7 +258,7 @@ impl AccountsApi for SdkApi {
         let key = refresh_idempotency_key(proof_refresh_token);
         let resp = self
             .http
-            .post(format!("{}/v1/proofs/refresh", self.api_url))
+            .post(format!("{}/proofs/refresh", self.api_url))
             .basic_auth(&self.app_id, Some(&self.app_secret))
             .header("Idempotency-Key", key)
             .header(ACCOUNTS_TELEMETRY_HEADER, "off")

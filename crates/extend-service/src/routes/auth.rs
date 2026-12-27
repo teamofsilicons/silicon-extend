@@ -12,7 +12,7 @@ use super::{no_content, ok};
 use crate::error::{AppError, AppResult};
 use crate::state::{Auth, Shared};
 
-/// `GET /api/v2/me`.
+/// `GET /api/me`.
 pub async fn me(State(state): State<Shared>, auth: Auth) -> AppResult<Response> {
     let row = state.accounts.directory.get(auth.p.uuid()).await?;
     let me = AccountRef::new(auth.p.uuid(), auth.p.public_id(), auth.p.kind)
@@ -28,7 +28,7 @@ pub async fn me(State(state): State<Shared>, auth: Auth) -> AppResult<Response> 
     Ok(ok("me", AccountMe::new(me, custodian)))
 }
 
-/// `POST /api/v2/auth/logout`: signs this sign-in out of Extend. Silicon Accounts revokes the
+/// `POST /api/auth/logout`: signs this sign-in out of Extend. Silicon Accounts revokes the
 /// refresh token sent (or, without one, the sign-in of the access token used). Then a Silicon's
 /// running sessions end; a Carbon's sign-out ends the sessions of the Silicons they gave access
 /// to, through their own pairs only, never another Carbon's (Carbon decision, 2026-09-27).

@@ -5,7 +5,7 @@
 //! | `account.id_changed` | the cached public id changes; everything stays keyed on the uuid |
 //! | `account.updated` | cached name, photo and custodian, when the event's version is newer |
 //! | `silicon.custodian_changed` | the new custodian sees the Silicon; the grants the previous custodian gave it end (their sessions end as `access_removed`); other Carbons' grants stay, and their devices' logs say the custodian changed |
-//! | `membership.signed_out` (`app_revoked`) | Extend revoked one sign-in (a logout): what that account runs ends as in `POST /api/v2/auth/logout` (only sessions started before the logout; a no-op when the logout already ended them), its other sign-ins stay valid |
+//! | `membership.signed_out` (`app_revoked`) | Extend revoked one sign-in (a logout): what that account runs ends as in `POST /api/auth/logout` (only sessions started before the logout; a no-op when the logout already ended them), its other sign-ins stay valid |
 //! | `membership.signed_out` (any other reason), `membership.access_removed` | tokens issued before the event are refused; a Silicon's sessions end, a Carbon's Silicons' sessions on their pairs end; held proofs end; pairs and grants stay |
 //! | `account.deleted` | as above, and: a Carbon's pairs end (their devices are unpaired); a Silicon's grants are archived and its wake requests withdrawn; the account shows as "deleted account" in others' history |
 //!
@@ -152,7 +152,7 @@ async fn apply(state: &AppState, world: &World, event: &WebhookEvent) -> AppResu
         WebhookPayload::MembershipSignedOut(d) => {
             if d.reason.as_deref() == Some("app_revoked") {
                 // Extend revoked one sign-in of the account: a logout (one machine's CLI, or the
-                // website). `POST /api/v2/auth/logout` already ended what it runs; when the CLI or
+                // website). `POST /api/auth/logout` already ended what it runs; when the CLI or
                 // website could only revoke at Silicon Accounts directly, it ends now. Sessions
                 // started after the logout stay, and the account's other sign-ins stay valid.
                 let kind = directory.get(&d.uuid).await?.map(|r| r.kind());
