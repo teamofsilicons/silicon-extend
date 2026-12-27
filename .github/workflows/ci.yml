@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [staging]
   # A draft doesn't run the full suite; marking it ready does.
   pull_request:
     branches: [staging]

@@ -3,7 +3,7 @@ name: Pod
 # (deploy/pods/test.sh). It publishes nothing and holds no secret.
 on:
   push:
-    branches: [main, next/pods]
+    branches: [staging, next/pods]
   # No paths: filter here or above. A required check that never starts blocks a pull request forever;
   # the job always starts, and ends after its first steps when nothing of the backend changed.
   pull_request:
