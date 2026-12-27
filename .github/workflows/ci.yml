@@ -4,6 +4,7 @@ on:
     branches: [main]
   # A draft doesn't run the full suite; marking it ready does.
   pull_request:
+    branches: [staging]
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
