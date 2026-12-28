@@ -166,7 +166,7 @@ impl Person {
         p.contact_photo_url = c["photo_id"]
             .as_str()
             .and_then(|s| s.parse::<Uuid>().ok())
-            .map(|id| format!("/api/contacts/photos/{id}"));
+            .map(|id| format!("/api/v2/contacts/photos/{id}"));
         Ok(p)
     }
 }

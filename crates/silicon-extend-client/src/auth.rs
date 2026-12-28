@@ -394,7 +394,7 @@ impl SignIn {
         Ok(extend_protocol::endpoints::trimmed(&d.issuer).to_owned())
     }
 
-    /// `POST /device/authorize` with `client_id` alone: starts a Carbon's sign-in. `label` names
+    /// `POST /v1/device/authorize` with `client_id` alone: starts a Carbon's sign-in. `label` names
     /// this sign-in on the approval page and in the Carbon's list of sign-ins (≤ 100 characters).
     pub async fn start_device(&self, label: Option<&str>) -> Result<DeviceCode, AuthError> {
         let label = label.map(|l| l.chars().take(100).collect::<String>());
@@ -490,7 +490,7 @@ impl SignIn {
             ("slt", slt),
             ("client_id", self.app_id.as_str()),
         ];
-        let answer = self.post_form("/oauth/token", &form).await?;
+        let answer = self.post_form("/v1/oauth/token", &form).await?;
         if answer.status < 300 {
             let r: TokenResponse = serde_json::from_slice(&answer.body)
                 .map_err(|e| unexpected(&self.base, answer.status, &e.to_string()))?;
@@ -510,7 +510,7 @@ impl SignIn {
             .map_err(|e| self.accounts_error(e, Step::Refresh))
     }
 
-    /// Ends the sign-in behind a refresh (or access) token (`POST /oauth/revoke` with
+    /// Ends the sign-in behind a refresh (or access) token (`POST /v1/oauth/revoke` with
     /// `client_id` alone). Silicon Accounts answers 200 even for a token it doesn't know as
     /// Extend's; `revoked` says which.
     pub async fn revoke(&self, token: &str) -> Result<Revoked, AuthError> {
@@ -525,7 +525,7 @@ impl SignIn {
             ("token_type_hint", hint),
             ("client_id", self.app_id.as_str()),
         ];
-        let answer = self.post_form("/oauth/revoke", &form).await?;
+        let answer = self.post_form("/v1/oauth/revoke", &form).await?;
         if answer.status < 300 {
             return Ok(serde_json::from_slice(&answer.body).unwrap_or(Revoked {
                 revoked: true,
@@ -559,7 +559,7 @@ impl SignIn {
         })
     }
 
-    /// A refused `/oauth/*` call, in Extend's words.
+    /// A refused `/v1/oauth/*` call, in Extend's words.
     fn oauth_failure(&self, a: &Answer, step: Step) -> AuthError {
         let v: serde_json::Value = serde_json::from_slice(&a.body).unwrap_or_default();
         let mut e = if let Some(error) = v.get("error").and_then(|e| e.as_str()) {

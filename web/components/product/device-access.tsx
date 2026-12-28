@@ -58,7 +58,7 @@ export function OrganizationAccess({ device, organization }: { device: Device; o
   }
   const selected = draft?.teams ?? organization.team_ids;
   const save = async () => {
-    await call(`/api/devices/${device.device_id}/teams`, { method: "PUT", headers: { "If-Match": `"${draft?.version ?? device.version}"` }, body: { type: "team_access", data: { team_ids: selected } } });
+    await call(`/api/v2/devices/${device.device_id}/teams`, { method: "PUT", headers: { "If-Match": `"${draft?.version ?? device.version}"` }, body: { type: "team_access", data: { team_ids: selected } } });
     setDraft(null);
   };
   return (

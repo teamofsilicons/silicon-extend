@@ -30,7 +30,7 @@ def request(url,method='GET',token=None,body=None,headers=None):
  except ValueError:value=raw
  return r.status,value
 def api(path,token,method='GET',data=None,kind=None,headers=None):
- return request(API+'/api/'+path,method,token,{'type':kind or path.split('/')[0],'data':data} if data is not None else None,headers)
+ return request(API+'/api/v2/'+path,method,token,{'type':kind or path.split('/')[0],'data':data} if data is not None else None,headers)
 def mint(*args):
  p=subprocess.run([str(SA/'testkit/node_modules/.bin/tsx'),str(ROOT/'scripts/mint-accounts.mts'),*args],capture_output=True,text=True,timeout=120)
  if p.returncode:raise RuntimeError('Accounts identity setup failed: '+p.stderr[-300:])
@@ -57,7 +57,7 @@ try:
  c=carbon('owner');other=carbon('other');ct=c['tokens']['access_token'];ot=other['tokens']['access_token']
  check('Carbon hosted sign-in accepted as exact Accounts uuid',api('me',ct)[1]['data']['uuid']==c['uuid'])
  check('Wrong audience refused',api('me',c['access_token'])[0]==401)
- s,created=request(ACCOUNTS+'/me/silicons','POST',c['access_token'],{'id':f'si:extend-e2e-{RUN}','display_name':'Extend rehearsal'}, {'Idempotency-Key':str(uuid.uuid4())});check('Silicon created under custodian',s==201)
+ s,created=request(ACCOUNTS+'/v1/me/silicons','POST',c['access_token'],{'id':f'si:extend-e2e-{RUN}','display_name':'Extend rehearsal'}, {'Idempotency-Key':str(uuid.uuid4())});check('Silicon created under custodian',s==201)
  silicon=created['silicon'];slt=mint('slt','--silicon',silicon['id'],'--stk',created['stk'],'--app','extend')['slt']
  cli('silicon','login','--slt-stdin',input=slt+'\n');status=json.loads(cli('silicon','login','status','--json').stdout);check('Silicon CLI sign-in and custody',status['authenticated'] and status['uuid']==silicon['uuid'])
  # First-party device flow approval uses the Carbon's existing token and spends no email code.
@@ -65,7 +65,7 @@ try:
  log=OUT/'device-flow.log'
  with log.open('w') as f:login=subprocess.Popen([str(BIN/'extend'),'login'],env=env,stdout=f,stderr=f)
  code=wait(lambda: (re.search(r'\b[A-Z0-9]{4}-[A-Z0-9]{4}\b',log.read_text()) or [None])[0])
- s,_=request(ACCOUNTS+f'/device/{code}/approve','POST',c['access_token'],{});check('Carbon approves CLI device flow',s in (200,204))
+ s,_=request(ACCOUNTS+f'/v1/device/{code}/approve','POST',c['access_token'],{});check('Carbon approves CLI device flow',s in (200,204))
  check('CLI device flow completes',login.wait(timeout=30)==0);check('Carbon CLI reports identity',json.loads(cli('carbon-cli','login','status','--json').stdout)['uuid']==c['uuid'])
  device_log=OUT/'device.log'
  with device_log.open('w') as f:DEVICE=subprocess.Popen([str(BIN/'examples/fake_device'),API,'linux'],stdout=f,stderr=f,env={**os.environ,'FAKE_RECONNECT':'1'})
@@ -84,7 +84,7 @@ try:
  cli('silicon','file','keep',files[0]['file_id']);check('Keep file command',json.loads(cli('silicon','file','ls','--json').stdout)['items'][0]['permanent'])
  calls=[json.loads(l) for l in (ROOT/'.mig/dev-accounts/briefcase-calls.jsonl').read_text().splitlines()];check('Briefcase stand-in received delegated operations',len(calls)>0)
  # id changes arrive over the actual signed Accounts webhook.
- new_id=f'si:extend-e2e-renamed-{RUN}';s,_=request(ACCOUNTS+f'/me/silicons/{silicon["uuid"]}/id','POST',c['access_token'],{'id':new_id},{'Idempotency-Key':str(uuid.uuid4())});check('Custodian renames Silicon',s==200)
+ new_id=f'si:extend-e2e-renamed-{RUN}';s,_=request(ACCOUNTS+f'/v1/me/silicons/{silicon["uuid"]}/id','POST',c['access_token'],{'id':new_id},{'Idempotency-Key':str(uuid.uuid4())});check('Custodian renames Silicon',s==200)
  wait(lambda:new_id in cli('silicon','login','status','--json').stdout);check('Real webhook updates CLI identity',True)
  check('Forged webhook refused',request(API+'/webhooks/accounts','POST',body={'event_id':str(uuid.uuid4()),'type':'ping','data':{}},headers={'X-Accounts-Timestamp':str(int(time.time())),'X-Accounts-Signature':'v1=bad'})[0]==401)
  # Restart keeps Accounts keys and device credentials, and the native reconnect is accepted.

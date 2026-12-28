@@ -34,7 +34,7 @@ pub struct StoredCredential {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_credential: Option<String>,
     /// Whether this pair was made by the app's first enrollment (the Carbon who installed Silicon
-    /// Extend here) rather than "Pair with another Carbon". `GET /api/device` says so from 1.1;
+    /// Extend here) rather than "Pair with another Carbon". `GET /api/v1/device` says so from 1.1;
     /// kept here so the terminal rule for shared computers holds before that answer arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_pair: Option<bool>,

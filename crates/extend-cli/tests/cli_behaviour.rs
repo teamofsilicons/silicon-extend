@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 #[test]
 fn json_prints_the_data_itself_and_errors_on_stderr() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/me") => Some(ok("me", me("si:chef"))),
-        ("GET", "/api/devices/7c1e09ab") => {
+        ("GET", "/api/v2/me") => Some(ok("me", me("si:chef"))),
+        ("GET", "/api/v2/devices/7c1e09ab") => {
             Some(err(404, "device_not_found", "No device 7c1e09ab is visible to you."))
         }
         _ => None,
@@ -62,7 +62,7 @@ fn json_prints_the_data_itself_and_errors_on_stderr() {
         (Some("invalid_input"), Some(2))
     );
     // Every call went to API v2 with the access token, and no Team header.
-    let shown = fake.requests("GET", "/api/devices/7c1e09ab");
+    let shown = fake.requests("GET", "/api/v2/devices/7c1e09ab");
     assert_eq!(shown[0].headers["authorization"], "Bearer test-access");
     assert_eq!(shown[0].headers["silicon-extend-api-version"], "2");
     assert!(!shown[0].headers.contains_key("x-org-id"));
@@ -71,7 +71,7 @@ fn json_prints_the_data_itself_and_errors_on_stderr() {
 #[test]
 fn device_ls_reads_every_page() {
     let fake = Fake::start(|r| {
-        if r.path_only() != "/api/devices" {
+        if r.path_only() != "/api/v2/devices" {
             return None;
         }
         let online_only = r.query("online").as_deref() == Some("true");
@@ -111,7 +111,7 @@ fn device_ls_reads_every_page() {
         .collect();
     assert_eq!(names, ["one", "three"]);
     assert_eq!(json_out(&o)["next_cursor"], Value::Null);
-    let asked = fake.requests("GET", "/api/devices");
+    let asked = fake.requests("GET", "/api/v2/devices");
     assert!(asked.iter().all(|r| r.query("limit").as_deref() == Some("100")));
     assert!(asked.iter().any(|r| r.query("online").as_deref() == Some("true")));
     assert!(
@@ -123,7 +123,7 @@ fn device_ls_reads_every_page() {
 #[test]
 fn device_ls_says_when_it_stops_early() {
     let fake = Fake::start(|r| {
-        (r.path_only() == "/api/devices").then(|| {
+        (r.path_only() == "/api/v2/devices").then(|| {
             ok(
                 "devices",
                 json!({"items": [device("00000001", "loop", true)], "next_cursor": "00000001"}),
@@ -144,8 +144,8 @@ fn device_ls_says_when_it_stops_early() {
 fn removed_model_commands_leave_ordinary_ref_and_android_commands_usable() {
     let commands = ["snapshot", "click", "fill", "press", "type", "adb"];
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/sessions/a3f") => Some(ok("session", session("a3f", "active", &commands))),
-        ("POST", "/api/sessions/a3f/commands") => {
+        ("GET", "/api/v2/sessions/a3f") => Some(ok("session", session("a3f", "active", &commands))),
+        ("POST", "/api/v2/sessions/a3f/commands") => {
             let mut result = command_result(json!([]), json!([]));
             result["command"] = r.body["data"]["command"].clone();
             result["output"] = json!({"nodes":[{"ref":"e2","role":"button","label":"Search"}]});
@@ -160,7 +160,7 @@ fn removed_model_commands_leave_ordinary_ref_and_android_commands_usable() {
         let out = cli.run(&[removed, "Click Search", "--json"]);
         assert!(!out.status.success());
         assert_eq!(json_err(&out)["error"]["code"], "unknown_command");
-        assert!(fake.requests("POST", "/api/sessions/a3f/commands").is_empty());
+        assert!(fake.requests("POST", "/api/v2/sessions/a3f/commands").is_empty());
     }
     let help = stdout(&cli.run(&["--help"]));
     assert!(!help.contains("extend act") && !help.contains("bench-ref"), "{help}");
@@ -177,7 +177,7 @@ fn removed_model_commands_leave_ordinary_ref_and_android_commands_usable() {
         let out = cli.run(argv);
         assert!(out.status.success(), "{}: {}", argv.join(" "), stderr(&out));
     }
-    let sent = fake.requests("POST", "/api/sessions/a3f/commands");
+    let sent = fake.requests("POST", "/api/v2/sessions/a3f/commands");
     assert_eq!(sent.len(), ordinary.len());
     for (request, expected) in sent.iter().zip(ordinary) {
         assert_eq!(request.body["type"], "command");
@@ -192,10 +192,10 @@ fn help_follows_the_connected_device() {
     let state = Arc::new(Mutex::new("active"));
     let (c2, s2) = (commands.clone(), state.clone());
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/sessions/a3f") => {
+        ("GET", "/api/v2/sessions/a3f") => {
             Some(ok("session", session("a3f", *s2.lock().unwrap(), &c2.lock().unwrap())))
         }
-        ("POST", "/api/sessions/a3f/commands") => {
+        ("POST", "/api/v2/sessions/a3f/commands") => {
             let mut result = command_result(json!([]), json!([]));
             if *s2.lock().unwrap() == "ended" {
                 result["ok"] = json!(false);
@@ -244,7 +244,7 @@ fn help_follows_the_connected_device() {
 #[test]
 fn a_session_ended_error_disconnects() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/sessions/b4c/commands") => Some(err(
+        ("POST", "/api/v2/sessions/b4c/commands") => Some(err(
             409,
             "session_ended",
             "Session b4c ended while `snapshot` was running.",
@@ -264,7 +264,7 @@ fn a_session_ended_error_disconnects() {
 #[test]
 fn unknown_flags_and_settings_are_refused_with_the_choices() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/devices/7c1e09ab/requests") => Some(ok(
+        ("POST", "/api/v2/devices/7c1e09ab/requests") => Some(ok(
             "request",
             json!({"request_id": FILE_ID, "device_id": "7c1e09ab", "from": "si:sous", "to": "si:chef", "reason": r.body["data"]["reason"],
                    "created_at": "2026-09-27T00:00:00Z", "delivery": "delivered"}),
@@ -291,7 +291,7 @@ fn unknown_flags_and_settings_are_refused_with_the_choices() {
     let o = cli.run(&["request", "send", "7c1e09ab", "--reason", "-h"]);
     assert!(o.status.success(), "{}", stderr(&o));
     assert_eq!(
-        fake.requests("POST", "/api/devices/7c1e09ab/requests")[0].body["data"]["reason"],
+        fake.requests("POST", "/api/v2/devices/7c1e09ab/requests")[0].body["data"]["reason"],
         "-h"
     );
 
@@ -344,7 +344,7 @@ fn unknown_flags_and_settings_are_refused_with_the_choices() {
 #[test]
 fn telemetry_is_gone_and_its_setting_is_a_quiet_no_op() {
     let fake = Fake::start(|r| {
-        (r.path_only() == "/api/devices").then(|| ok("devices", json!({"items": [], "next_cursor": null})))
+        (r.path_only() == "/api/v2/devices").then(|| ok("devices", json!({"items": [], "next_cursor": null})))
     });
     let cli = Cli::new("no-telemetry", &fake.url)
         .signed_in("si:chef")
@@ -509,8 +509,8 @@ fn color_follows_the_setting_and_no_color() {
 #[test]
 fn verbose_shows_each_call_its_time_and_request_id() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/devices/7c1e09ab") => Some(ok("device", device("7c1e09ab", "box", true))),
-        ("GET", "/api/devices/0000dead") => Some(err(404, "device_not_found", "No device 0000dead.")),
+        ("GET", "/api/v2/devices/7c1e09ab") => Some(ok("device", device("7c1e09ab", "box", true))),
+        ("GET", "/api/v2/devices/0000dead") => Some(err(404, "device_not_found", "No device 0000dead.")),
         _ => None,
     });
     let cli = Cli::new("verbose", &fake.url).signed_in("c:alice");
@@ -520,11 +520,11 @@ fn verbose_shows_each_call_its_time_and_request_id() {
         err.contains("[extend] GET ") && err.contains("/api/version: API v2 in "),
         "{err}"
     );
-    assert!(err.contains("[extend] GET /api/devices/7c1e09ab: ok in "), "{err}");
+    assert!(err.contains("[extend] GET /api/v2/devices/7c1e09ab: ok in "), "{err}");
     assert!(err.contains("[extend] finished in "), "{err}");
     let o = cli.run(&["--verbose", "device", "show", "0000dead"]);
     assert!(
-        stderr(&o).contains("[extend] GET /api/devices/0000dead: 404 device_not_found in ")
+        stderr(&o).contains("[extend] GET /api/v2/devices/0000dead: 404 device_not_found in ")
             && stderr(&o).contains(", request req-0192"),
         "{}",
         stderr(&o)
@@ -537,7 +537,7 @@ fn verbose_shows_each_call_its_time_and_request_id() {
 #[test]
 fn a_reader_that_goes_away_does_not_crash_the_command() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/devices/7c1e09ab") => Some(ok("device", device("7c1e09ab", "Lab box", true))),
+        ("GET", "/api/v2/devices/7c1e09ab") => Some(ok("device", device("7c1e09ab", "Lab box", true))),
         _ => None,
     });
     let cli = Cli::new("reader-gone", &fake.url).signed_in("c:alice");
@@ -560,7 +560,7 @@ fn a_reader_that_goes_away_does_not_crash_the_command() {
 
 #[test]
 fn config_home_moves_the_sign_in_and_settings() {
-    let fake = Fake::start(|r| (r.path_only() == "/api/me").then(|| ok("me", me("si:chef"))));
+    let fake = Fake::start(|r| (r.path_only() == "/api/v2/me").then(|| ok("me", me("si:chef"))));
     let cli = Cli::new("home-move", &fake.url).signed_in("si:chef");
     assert!(cli.run(&["config", "set", "screenshot_scale", "0.5"]).status.success());
     let target = cli.home.join("elsewhere");
@@ -617,8 +617,8 @@ fn file_fake(content: Resp) -> Fake {
     Fake::start(move |r| {
         let url = "https://briefcase.example/f/shot";
         match (r.method.as_str(), r.path_only()) {
-            ("GET", p) if p == format!("/api/files/{FILE_ID}") => Some(ok("file", file_info(url))),
-            ("GET", p) if p == format!("/api/files/{FILE_ID}/content") => {
+            ("GET", p) if p == format!("/api/v2/files/{FILE_ID}") => Some(ok("file", file_info(url))),
+            ("GET", p) if p == format!("/api/v2/files/{FILE_ID}/content") => {
                 let c = content.lock().unwrap();
                 let c = c.as_ref().unwrap();
                 Some(Resp {
@@ -627,8 +627,8 @@ fn file_fake(content: Resp) -> Fake {
                     body: c.body.clone(),
                 })
             }
-            ("GET", "/api/files") => Some(ok("files", json!({"items": [file_info(url)], "next_cursor": null}))),
-            ("POST", "/api/sessions/a3f/commands") => Some(ok(
+            ("GET", "/api/v2/files") => Some(ok("files", json!({"items": [file_info(url)], "next_cursor": null}))),
+            ("POST", "/api/v2/sessions/a3f/commands") => Some(ok(
                 "command_result",
                 command_result(
                     json!([file_info(url)]),
@@ -665,7 +665,7 @@ fn files_download_through_extend_after_their_links() {
         .expect("the link is printed");
     assert!(link < out.find("Saved to").unwrap(), "{out}");
     assert_eq!(std::fs::read(cli.home.join("shot.png")).unwrap(), b"PNG-BYTES!!");
-    let asked = fake.requests("GET", &format!("/api/files/{FILE_ID}/content"));
+    let asked = fake.requests("GET", &format!("/api/v2/files/{FILE_ID}/content"));
     assert_eq!(
         asked[0].headers["authorization"], "Bearer test-access",
         "Extend's token goes to Extend"
@@ -684,7 +684,7 @@ fn files_download_through_extend_after_their_links() {
         stdout(&o)
     );
     assert_eq!(
-        fake.requests("GET", "/api/files")[0].query("silicon").as_deref(),
+        fake.requests("GET", "/api/v2/files")[0].query("silicon").as_deref(),
         Some("si:chef")
     );
 
@@ -776,7 +776,7 @@ fn version_reads_the_compatibility_matrix() {
             "Status: deprecated. API v2 is deprecated since 2026-09-01; Extend retires it after 7 consecutive days with zero requests, no earlier than 2026-10-04. Update with `silicon-apps update extend` before then.",
         ),
     ] {
-        let fake = Fake::start(move |r| (r.path_only() == "/api/contracts").then(|| ok("contracts", matrix(state))));
+        let fake = Fake::start(move |r| (r.path_only() == "/api/v2/contracts").then(|| ok("contracts", matrix(state))));
         let cli = Cli::new(&format!("version-{state}"), &fake.url);
         let o = cli.run(&["version"]);
         assert!(o.status.success(), "{}", stderr(&o));
@@ -816,7 +816,7 @@ fn version_reads_the_compatibility_matrix() {
 #[test]
 fn device_ls_shows_awake_and_in_use_as_each_viewer_may_see_them() {
     let fake = Fake::start(|r| {
-        (r.path_only() == "/api/devices").then(|| {
+        (r.path_only() == "/api/v2/devices").then(|| {
             let items = if r.headers.get("authorization").is_some_and(|a| a.contains("silicon")) {
                 json!([
                     device_with("0d44e1f2", "Family TV", json!({"os": "android_tv", "kind": "tv", "awake": false, "sleep_state": "standby",
@@ -865,7 +865,7 @@ fn device_ls_shows_awake_and_in_use_as_each_viewer_may_see_them() {
 #[test]
 fn pairing_keeps_the_device_private_and_grants_by_id() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/pairings") => Some(answer(
+        ("POST", "/api/v2/pairings") => Some(answer(
             201,
             "device",
             device_with(
@@ -889,7 +889,7 @@ fn pairing_keeps_the_device_private_and_grants_by_id() {
         "sCoUt",
     ]);
     assert!(o.status.success(), "{}", stderr(&o));
-    let sent = &fake.requests("POST", "/api/pairings")[0];
+    let sent = &fake.requests("POST", "/api/v2/pairings")[0];
     assert_eq!(
         sent.body,
         json!({"type": "pairing", "data": {"pairing_code": "4f9c2a", "name": "Family Mac", "silicon_ids": ["si:chef", "sCoUt"]}}),
@@ -912,7 +912,7 @@ fn wake_asks_refreshes_and_cancels() {
     let asks = Arc::new(Mutex::new(0));
     let a2 = asks.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/devices/0d44e1f2/wake-requests") => {
+        ("POST", "/api/v2/devices/0d44e1f2/wake-requests") => {
             let mut n = a2.lock().unwrap();
             *n += 1;
             Some(match *n {
@@ -934,15 +934,15 @@ fn wake_asks_refreshes_and_cancels() {
                 _ => err(409, "conflict", "Family TV is already awake."),
             })
         }
-        ("GET", "/api/devices/0d44e1f2") => Some(ok(
+        ("GET", "/api/v2/devices/0d44e1f2") => Some(ok(
             "device",
             device_with("0d44e1f2", "Family TV", json!({"os": "tvos"})),
         )),
-        ("GET", "/api/devices/0d44e1f2/wake-requests") => Some(ok(
+        ("GET", "/api/v2/devices/0d44e1f2/wake-requests") => Some(ok(
             "wake_requests",
             json!({"items": [wake(1, json!({"from": "si:chef"}))], "next_cursor": null}),
         )),
-        ("DELETE", "/api/devices/0d44e1f2/wake-requests/0192f3a4-0000-7000-8000-000000000001") => Some(no_content()),
+        ("DELETE", "/api/v2/devices/0d44e1f2/wake-requests/0192f3a4-0000-7000-8000-000000000001") => Some(no_content()),
         _ => None,
     });
     let cli = Cli::new("wake", &fake.url).signed_in("si:chef");
@@ -959,14 +959,14 @@ fn wake_asks_refreshes_and_cancels() {
     ] {
         assert!(out.contains(want), "no {want:?} in:\n{out}");
     }
-    let sent = &fake.requests("POST", "/api/devices/0d44e1f2/wake-requests")[0];
+    let sent = &fake.requests("POST", "/api/v2/devices/0d44e1f2/wake-requests")[0];
     assert_eq!(
         sent.body,
         json!({"type": "wake_request", "data": {"reason": "Need the TV on"}})
     );
     assert!(sent.headers.contains_key("idempotency-key"));
     assert!(
-        fake.requests("POST", "/oauth/token").is_empty(),
+        fake.requests("POST", "/v1/oauth/token").is_empty(),
         "a working sign-in isn't refreshed just to ask"
     );
 
@@ -989,7 +989,7 @@ fn wake_asks_refreshes_and_cancels() {
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(stdout(&o).contains("Withdrew your request to wake 0d44e1f2."));
     assert_eq!(
-        fake.requests("GET", "/api/devices/0d44e1f2/wake-requests")[0]
+        fake.requests("GET", "/api/v2/devices/0d44e1f2/wake-requests")[0]
             .query("state")
             .as_deref(),
         Some("open")
@@ -1007,15 +1007,15 @@ fn wake_asks_refreshes_and_cancels() {
 #[test]
 fn wake_requests_are_listed_answered_and_muted() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/devices/0d44e1f2/wake-requests") => Some(ok(
+        ("GET", "/api/v2/devices/0d44e1f2/wake-requests") => Some(ok(
             "wake_requests",
             json!({"items": [wake(1, json!({"ting_last_error": "Ting doesn't know extend.deviceWakeRequested."}))], "next_cursor": null}),
         )),
-        ("POST", "/api/devices/0d44e1f2/wake-requests/answer") => Some(ok(
+        ("POST", "/api/v2/devices/0d44e1f2/wake-requests/answer") => Some(ok(
             "wake_answer",
             json!({"answer": r.body["data"]["answer"], "ended": [wake(1, json!({"state": "declined"}))]}),
         )),
-        ("PUT", "/api/devices/0d44e1f2/wake-settings") => Some(ok(
+        ("PUT", "/api/v2/devices/0d44e1f2/wake-settings") => Some(ok(
             "wake_settings",
             json!({"device_id": "0d44e1f2", "muted": false, "silicons_muted": [{"silicon_id": "si:chef"}]}),
         )),
@@ -1049,7 +1049,7 @@ fn wake_requests_are_listed_answered_and_muted() {
         "{}",
         stdout(&o)
     );
-    let answers = fake.requests("POST", "/api/devices/0d44e1f2/wake-requests/answer");
+    let answers = fake.requests("POST", "/api/v2/devices/0d44e1f2/wake-requests/answer");
     assert_eq!(answers[0].body["data"], json!({"answer": "woken"}));
     assert_eq!(
         answers[1].body["data"],
@@ -1073,7 +1073,7 @@ fn wake_requests_are_listed_answered_and_muted() {
         stdout(&o)
     );
     assert_eq!(
-        fake.requests("PUT", "/api/devices/0d44e1f2/wake-settings")[0].body["data"],
+        fake.requests("PUT", "/api/v2/devices/0d44e1f2/wake-settings")[0].body["data"],
         json!({"muted": true, "silicon_id": "si:chef"})
     );
     let o = cli.run(&["device", "wake-requests", "ls", "0d44e1f2", "--silicon", "si:chef"]);
@@ -1085,7 +1085,7 @@ fn requests_say_where_they_went() {
     let routed = Arc::new(Mutex::new(true));
     let r2 = routed.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/devices/7c1e09ab/requests") => Some(answer(
+        ("POST", "/api/v2/devices/7c1e09ab/requests") => Some(answer(
             201,
             "request",
             if *r2.lock().unwrap() {
@@ -1098,7 +1098,7 @@ fn requests_say_where_they_went() {
                        "delivery": "delivered", "routed_to": "holder"})
             },
         )),
-        ("GET", "/api/devices/7c1e09ab/requests") | ("GET", "/api/requests") => Some(ok(
+        ("GET", "/api/v2/devices/7c1e09ab/requests") | ("GET", "/api/v2/requests") => Some(ok(
             "requests",
             json!({"items": [{"request_id": "0192f3a4-0000-7000-8000-000000000002", "device_id": "7c1e09ab", "from": "si:scout",
                               "to": "c:alice", "session_id": "a3f", "reason": "OTP", "created_at": "2026-09-27T10:00:00Z",
@@ -1128,7 +1128,7 @@ fn requests_say_where_they_went() {
     // A custodian reads its Silicon's requests.
     assert!(alice.run(&["request", "ls", "--silicon", "si:chef"]).status.success());
     assert_eq!(
-        fake.requests("GET", "/api/requests")[0].query("silicon").as_deref(),
+        fake.requests("GET", "/api/v2/requests")[0].query("silicon").as_deref(),
         Some("si:chef")
     );
 }
@@ -1138,7 +1138,7 @@ fn device_stop_reads_both_answers() {
     let other = Arc::new(Mutex::new(false));
     let o2 = other.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/devices/0d44e1f2/stop") => Some(if *o2.lock().unwrap() {
+        ("POST", "/api/v2/devices/0d44e1f2/stop") => Some(if *o2.lock().unwrap() {
             ok(
                 "device_stopped",
                 json!({"device_id": "0d44e1f2", "stopped_at": "2026-09-27T10:00:00Z", "in_use_by_other": true}),
@@ -1146,8 +1146,8 @@ fn device_stop_reads_both_answers() {
         } else {
             ok("session", session("a3f", "ended", &[]))
         }),
-        ("GET", "/api/devices/0d44e1f2") => Some(ok("device", device_with("0d44e1f2", "Living room TV", json!({})))),
-        ("POST", "/api/devices/2e7f00d1/stop") => Some(err(
+        ("GET", "/api/v2/devices/0d44e1f2") => Some(ok("device", device_with("0d44e1f2", "Living room TV", json!({})))),
+        ("POST", "/api/v2/devices/2e7f00d1/stop") => Some(err(
             409,
             "conflict",
             "A device carried by Studio Mac is in use. It can be stopped by the Carbon who paired it, or from Studio Mac's Extend app.",
@@ -1176,21 +1176,21 @@ fn device_stop_reads_both_answers() {
 #[test]
 fn access_is_given_to_any_silicon_by_id() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("PUT", "/api/devices/7c1e09ab/access/si:nobody") => Some(err(
+        ("PUT", "/api/v2/devices/7c1e09ab/access/si:nobody") => Some(err(
             422,
             "invalid_input",
             "No account si:nobody exists in Silicon Accounts.",
         )),
-        ("PUT", p) if p.starts_with("/api/devices/7c1e09ab/access/") => Some(ok(
+        ("PUT", p) if p.starts_with("/api/v2/devices/7c1e09ab/access/") => Some(ok(
             "access_grant",
             json!({"device_id": "7c1e09ab", "silicon_id": "si:chef", "silicon_uuid": "cHeF1", "granted_by": "c:alice",
                    "granted_at": "2026-09-27T10:00:00Z", "last_used_at": null}),
         )),
-        ("GET", "/api/ting-registration") => Some(ok(
+        ("GET", "/api/v2/ting-registration") => Some(ok(
             "ting_registration",
             json!({"member": "c:alice", "status": "on", "missing_types": ["extend.deviceWakeRequested"], "delivery_enabled": true}),
         )),
-        ("GET", "/api/devices/7c1e09ab/access") => Some(ok(
+        ("GET", "/api/v2/devices/7c1e09ab/access") => Some(ok(
             "access",
             json!({"items": [
                 {"device_id": "7c1e09ab", "silicon_id": "si:chef", "silicon_uuid": "cHeF1", "granted_by": "c:alice", "granted_at": "2026-09-27T10:00:00Z", "last_used_at": null},
@@ -1233,7 +1233,7 @@ fn access_is_given_to_any_silicon_by_id() {
         stdout(&o).trim(),
         "Revoked access for si:chef and si:scout on 7c1e09ab; any running session of theirs there has ended."
     );
-    let deletes = fake.requests("DELETE", "/api/devices/7c1e09ab/access/si:chef");
+    let deletes = fake.requests("DELETE", "/api/v2/devices/7c1e09ab/access/si:chef");
     assert_eq!(deletes.len(), 1);
     assert!(deletes[0].query("team").is_none());
 }
@@ -1243,12 +1243,12 @@ fn ting_status_and_on() {
     let delivery = Arc::new(Mutex::new(true));
     let d2 = delivery.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/ting-registration") => Some(ok(
+        ("GET", "/api/v2/ting-registration") => Some(ok(
             "ting_registration",
             json!({"member": "c:alice", "member_uuid": "aLiCe", "status": "off", "missing_types": ["extend.deviceWoken"],
                    "delivery_enabled": *d2.lock().unwrap()}),
         )),
-        ("PUT", "/api/ting-registration") => Some(ok(
+        ("PUT", "/api/v2/ting-registration") => Some(ok(
             "ting_registration",
             json!({"member": "c:alice", "status": "on", "missing_types": [], "delivery_enabled": true}),
         )),
@@ -1265,7 +1265,7 @@ fn ting_status_and_on() {
     let o = cli.run(&["ting", "on"]);
     assert!(stdout(&o).contains("reach you through Ting again"), "{}", stdout(&o));
     assert!(
-        fake.requests("PUT", "/api/ting-registration")[0]
+        fake.requests("PUT", "/api/v2/ting-registration")[0]
             .query("team")
             .is_none()
     );
@@ -1280,28 +1280,28 @@ fn ting_status_and_on() {
 #[test]
 fn a_custodian_sees_and_stops_what_its_silicons_do() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/silicons") => Some(ok(
+        ("GET", "/api/v2/silicons") => Some(ok(
             "silicons",
             json!({"items": [
                 {"uuid": "cHeF1", "id": "si:chef", "display_name": "Chef", "looked_after": true, "granted_by_you": 1, "grants": 2, "running_sessions": 1},
                 {"uuid": "sCoUt", "id": "si:scout", "looked_after": false, "granted_by_you": 1}
             ]}),
         )),
-        ("GET", "/api/silicons/si:chef") => Some(ok(
+        ("GET", "/api/v2/silicons/si:chef") => Some(ok(
             "silicon",
             json!({"uuid": "cHeF1", "id": "si:chef", "display_name": "Chef", "looked_after": true, "granted_by_you": 1, "grants": 2, "running_sessions": 1}),
         )),
-        ("GET", "/api/silicons/si:chef/grants") => Some(ok(
+        ("GET", "/api/v2/silicons/si:chef/grants") => Some(ok(
             "access",
             json!({"items": [{"device_id": "0d44e1f2", "silicon_id": "si:chef", "granted_by": "c:bob", "granted_at": "2026-09-27T10:00:00Z",
                               "last_used_at": null, "device_name": "Bob's TV", "device_os": "android_tv", "owner": {"type": "carbon", "id": "c:bob"}}]}),
         )),
-        ("DELETE", "/api/silicons/si:chef/grants/0d44e1f2") => Some(no_content()),
-        ("GET", "/api/sessions") => Some(ok(
+        ("DELETE", "/api/v2/silicons/si:chef/grants/0d44e1f2") => Some(no_content()),
+        ("GET", "/api/v2/sessions") => Some(ok(
             "sessions",
             json!({"items": [session("a3f", "active", &[])], "next_cursor": null}),
         )),
-        ("POST", "/api/sessions/a3f/end") => Some(ok("session", session("a3f", "ended", &[]))),
+        ("POST", "/api/v2/sessions/a3f/end") => Some(ok("session", session("a3f", "ended", &[]))),
         _ => None,
     });
     let cli = Cli::new("custodian", &fake.url).signed_in("c:alice");
@@ -1323,7 +1323,7 @@ fn a_custodian_sees_and_stops_what_its_silicons_do() {
     let o = cli.run(&["silicon", "renounce", "si:chef", "0d44e1f2"]);
     assert!(o.status.success(), "{}", stderr(&o));
     assert_eq!(
-        fake.requests("DELETE", "/api/silicons/si:chef/grants/0d44e1f2")
+        fake.requests("DELETE", "/api/v2/silicons/si:chef/grants/0d44e1f2")
             .len(),
         1
     );
@@ -1333,7 +1333,7 @@ fn a_custodian_sees_and_stops_what_its_silicons_do() {
         "{}",
         stdout(&o)
     );
-    let asked = &fake.requests("GET", "/api/sessions")[0];
+    let asked = &fake.requests("GET", "/api/v2/sessions")[0];
     assert_eq!(
         (asked.query("silicon").as_deref(), asked.query("state").as_deref()),
         (Some("si:chef"), Some("active"))
@@ -1348,7 +1348,7 @@ fn setup_retry_follows_the_step() {
     let reads = Arc::new(Mutex::new(0));
     let r2 = reads.clone();
     let fake = Fake::start(move |r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/devices/7c1e09ab/setup") => {
+        ("GET", "/api/v2/devices/7c1e09ab/setup") => {
             let mut n = r2.lock().unwrap();
             *n += 1;
             let status = match *n {
@@ -1363,16 +1363,16 @@ fn setup_retry_follows_the_step() {
                      "error": "Wireless debugging is off. Turn it on in Developer options."}]}),
             ))
         }
-        ("POST", "/api/devices/7c1e09ab/setup/retry") => {
+        ("POST", "/api/v2/devices/7c1e09ab/setup/retry") => {
             Some(answer(202, "setup_retry", json!({"retrying": ["wireless_debugging"]})))
         }
-        ("POST", "/api/devices/2e7f00d1/setup/retry") => Some(err(
+        ("POST", "/api/v2/devices/2e7f00d1/setup/retry") => Some(err(
             426,
             "upgrade_required",
             "Studio Mac runs Silicon Extend 1.0.0, which can't retry from here. Update it to 1.1, or tap Retry on the device.",
         )),
-        ("GET", "/api/devices/2e7f00d1/setup") => Some(ok("setup", json!({"state": "needs_carbon", "steps": []}))),
-        ("GET", "/api/devices/7c1e09ab") => Some(ok("device", device("7c1e09ab", "Pixel", true))),
+        ("GET", "/api/v2/devices/2e7f00d1/setup") => Some(ok("setup", json!({"state": "needs_carbon", "steps": []}))),
+        ("GET", "/api/v2/devices/7c1e09ab") => Some(ok("device", device("7c1e09ab", "Pixel", true))),
         _ => None,
     });
     let cli = Cli::new("setup-retry", &fake.url).signed_in("c:alice");
@@ -1391,7 +1391,7 @@ fn setup_retry_follows_the_step() {
         "{out}"
     );
     assert_eq!(
-        fake.requests("POST", "/api/devices/7c1e09ab/setup/retry")[0].body,
+        fake.requests("POST", "/api/v2/devices/7c1e09ab/setup/retry")[0].body,
         json!({"type": "setup_retry", "data": {"step": "wireless_debugging"}})
     );
     let o = cli.run(&["device", "setup", "2e7f00d1", "--retry"]);
@@ -1404,7 +1404,7 @@ fn setup_retry_follows_the_step() {
 #[test]
 fn a_session_on_a_device_that_is_not_awake_starts_with_a_note() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("POST", "/api/sessions") => {
+        ("POST", "/api/v2/sessions") => {
             let mut s = session("a3f", "active", &["terminal"]);
             s["device"] = device_with(
                 "0d44e1f2",
@@ -1434,7 +1434,7 @@ fn a_session_on_a_device_that_is_not_awake_starts_with_a_note() {
 #[test]
 fn device_show_explains_waking_sharing_and_access() {
     let fake = Fake::start(|r| match (r.method.as_str(), r.path_only()) {
-        ("GET", "/api/devices/2e7f00d1") => Some(ok(
+        ("GET", "/api/v2/devices/2e7f00d1") => Some(ok(
             "device",
             device_with(
                 "2e7f00d1",
@@ -1445,7 +1445,7 @@ fn device_show_explains_waking_sharing_and_access() {
                        "missing": [{"capability": "terminal", "reason": "Several Carbons paired this computer. Only Silicons given access by the Carbon who installed Silicon Extend on it can use its terminal. The screen, keyboard and apps work as usual."}]}),
             ),
         )),
-        ("GET", "/api/devices/2e7f00d1/access") => Some(ok(
+        ("GET", "/api/v2/devices/2e7f00d1/access") => Some(ok(
             "access",
             json!({"items": [
                 {"device_id": "2e7f00d1", "silicon_id": "si:chef", "granted_by": "c:alice", "granted_at": "2026-09-27T10:00:00Z", "last_used_at": null},
@@ -1477,7 +1477,7 @@ fn device_show_explains_waking_sharing_and_access() {
 #[test]
 fn banner_setting_uses_only_the_new_field_and_checks_arguments() {
     let f = Fake::start(|r| {
-        if r.method == "PATCH" && r.path_only() == "/api/devices/7c1e09ab" {
+        if r.method == "PATCH" && r.path_only() == "/api/v2/devices/7c1e09ab" {
             let mut d = device("7c1e09ab", "Living room TV", true);
             d["in_use_indicator"] = r.body["data"]["in_use_indicator"].clone();
             Some(ok("device", d))
@@ -1491,7 +1491,7 @@ fn banner_setting_uses_only_the_new_field_and_checks_arguments() {
         assert!(o.status.success(), "{}", stderr(&o));
         assert_eq!(json_out(&o)["in_use_indicator"], value);
     }
-    let requests = f.requests("PATCH", "/api/devices/7c1e09ab");
+    let requests = f.requests("PATCH", "/api/v2/devices/7c1e09ab");
     assert_eq!(requests.len(), 2);
     assert_eq!(
         requests[0].body,
@@ -1504,5 +1504,5 @@ fn banner_setting_uses_only_the_new_field_and_checks_arguments() {
     ] {
         assert_eq!(c.run(&args).status.code(), Some(2));
     }
-    assert_eq!(f.requests("PATCH", "/api/devices/7c1e09ab").len(), 2);
+    assert_eq!(f.requests("PATCH", "/api/v2/devices/7c1e09ab").len(), 2);
 }

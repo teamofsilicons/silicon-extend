@@ -241,7 +241,7 @@ pub async fn contracts(
     )
 }
 
-/// `GET /api/accounts` (no sign-in): Extend's app id and where to sign in.
+/// `GET /api/v2/accounts` (no sign-in): Extend's app id and where to sign in.
 pub async fn accounts(State(state): State<Shared>) -> Response {
     ok(
         "accounts",

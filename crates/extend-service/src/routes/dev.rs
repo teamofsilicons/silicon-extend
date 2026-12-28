@@ -81,8 +81,8 @@ pub async fn openid_configuration(State(state): State<Shared>) -> AppResult<Resp
     Ok(Json(serde_json::json!({
         "issuer": base,
         "authorization_endpoint": format!("{base}/authorize"),
-        "token_endpoint": format!("{base}/oauth/token"),
-        "revocation_endpoint": format!("{base}/oauth/revoke"),
+        "token_endpoint": format!("{base}/v1/oauth/token"),
+        "revocation_endpoint": format!("{base}/v1/oauth/revoke"),
         "jwks_uri": format!("{base}/.well-known/jwks.json"),
     }))
     .into_response())

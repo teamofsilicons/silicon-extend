@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
  *   and the app's own screen always shows who is using the device, with Stop.
  *
  * One setting per physical device, shared by every Carbon's pair of it: `in_use_indicator` in
- * `GET /api/device`, changed with `PATCH /api/device` (any pair's credential).
+ * `GET /api/v1/device`, changed with `PATCH /api/v1/device` (any pair's credential).
  */
 object InUseIndicator {
     const val SHOWN = "shown"

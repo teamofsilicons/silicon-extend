@@ -18,7 +18,7 @@ export default function InterfaceGuide() {
         interface secret and refresh flow. The API also accepts browser
         requests with an explicit bearer token and credentials omitted.
       </p>
-      <CodeBlock lang="ts" title="Read devices" code={`const origin = "${base}";\n` + 'const headers = { Authorization: "Bearer " + apps.extend.access_token };\nconst response = await fetch(origin + "/api/devices?limit=25", { headers, credentials: "omit" });\nconst reply = await response.json();\nif (!response.ok) throw new Error(reply.data.message);\nconst { items, next_cursor } = reply.data;'} />
+      <CodeBlock lang="ts" title="Read devices" code={`const origin = "${base}";\n` + 'const headers = { Authorization: "Bearer " + apps.extend.access_token };\nconst response = await fetch(origin + "/api/v2/devices?limit=25", { headers, credentials: "omit" });\nconst reply = await response.json();\nif (!response.ok) throw new Error(reply.data.message);\nconst { items, next_cursor } = reply.data;'} />
       <p>
         Responses use a type and data envelope. An empty device page is{" "}
         <code>
@@ -35,24 +35,24 @@ export default function InterfaceGuide() {
       </p>
       <h2>Pair, share and use devices</h2>
       <p>
-        Read <code>/api/organizations</code> for the caller’s current
+        Read <code>/api/v2/organizations</code> for the caller’s current
         organizations, capabilities and team targets. A personal Carbon
         pairs a device using its displayed code. An organization owner or
         admin may pair as either account kind. On an organization pairing,
         pass its ID and the team IDs within that organization.
       </p>
-      <CodeBlock lang="http" title="Pair a device" code={'POST /api/pairings\nAuthorization: Bearer TOKEN\nContent-Type: application/json\nIdempotency-Key: YOUR_OPERATION_UUID\n\n{"type":"pairing","data":{"pairing_code":"4F9C2A","name":"Design tablet","organization_id":"studio","team_ids":["design"]}}'} />
+      <CodeBlock lang="http" title="Pair a device" code={'POST /api/v2/pairings\nAuthorization: Bearer TOKEN\nContent-Type: application/json\nIdempotency-Key: YOUR_OPERATION_UUID\n\n{"type":"pairing","data":{"pairing_code":"4F9C2A","name":"Design tablet","organization_id":"studio","team_ids":["design"]}}'} />
       <p>
         The response is a 201 device envelope. Use its{" "}
         <code>device_id</code> for setup, settings and access. Personal
         grants name one Silicon by immutable UUID. Organization managers
         can replace a device’s teams with{" "}
-        <code>PUT /api/devices/{"{device_id}"}/teams</code>. Every
+        <code>PUT /api/v2/devices/{"{device_id}"}/teams</code>. Every
         current Carbon and Silicon on a shared team can start a session.
         Extend rechecks membership when the device is used.
       </p>
       <p>
-        <code>POST /api/sessions</code> takes a device ID. Read the
+        <code>POST /api/v2/sessions</code> takes a device ID. Read the
         session and device capabilities before issuing a command. The API
         also covers attachments, takeover, stop, activity, wake and
         device-use requests, recordings, ranged downloads, retention,
@@ -61,9 +61,9 @@ export default function InterfaceGuide() {
       </p>
       <h2>Choose people and save contacts</h2>
       <p>
-        Query <code>/api/people?q=ada</code> while someone types. Pass{" "}
+        Query <code>/api/v2/people?q=ada</code> while someone types. Pass{" "}
         <code>kind=silicon</code> for a personal device grant. Resolve an
-        entered ID with <code>/api/people/resolve?id=si:scout</code>.
+        entered ID with <code>/api/v2/people/resolve?id=si:scout</code>.
         Use the returned UUID for the action. Show the saved contact photo
         first, then the Accounts picture, then initials. Fetch a private
         contact photo from the API using the same account bearer.
@@ -73,8 +73,8 @@ export default function InterfaceGuide() {
         <code>
           {'{"type":"contacts_connection","data":{"enabled":true}}'}
         </code>{" "}
-        to <code>PUT /api/contacts/connection</code>. Save a contact
-        with <code>POST /api/contacts</code> and{" "}
+        to <code>PUT /api/v2/contacts/connection</code>. Save a contact
+        with <code>POST /api/v2/contacts</code> and{" "}
         <code>
           {
             '{"type":"contact","data":{"id":"si:scout","name":"Scout","trust":2}}'
@@ -108,7 +108,7 @@ export default function InterfaceGuide() {
         configured notifications, and Accounts sends signed lifecycle
         webhooks to Extend. For integration failures, capture{" "}
         <code>X-Request-ID</code> and submit the details through Settings
-        or <code>POST /api/reports</code>.
+        or <code>POST /api/v2/reports</code>.
       </p>
     </SitePage>
   );

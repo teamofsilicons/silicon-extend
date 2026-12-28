@@ -163,7 +163,7 @@ async fn main() -> anyhow::Result<()> {
 /// `label`.
 async fn wait_paired(client: &Client, e: &EnrollmentCreated, label: &str) -> anyhow::Result<(String, String)> {
     let mut req = client
-        .ws_url(&format!("/api/enrollments/{}/connect", e.enrollment_id))
+        .ws_url(&format!("/api/v1/enrollments/{}/connect", e.enrollment_id))
         .into_client_request()?;
     req.headers_mut().insert(
         "authorization",
@@ -194,7 +194,7 @@ async fn wait_paired(client: &Client, e: &EnrollmentCreated, label: &str) -> any
 /// One pair's device connection: hello (and awake), then answers until the pair ends.
 async fn serve(fake: &Fake, credential: &str) -> anyhow::Result<()> {
     let client = &fake.client;
-    let mut req = client.ws_url("/api/device/connect").into_client_request()?;
+    let mut req = client.ws_url("/api/v1/device/connect").into_client_request()?;
     req.headers_mut()
         .insert("authorization", format!("Extend-Device {credential}").parse()?);
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await?;

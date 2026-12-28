@@ -1,10 +1,10 @@
 /**
  * The browser's way to the app's service: same-origin calls to the API proxy, JSON in and out, errors as ApiError
- * (the service's code, message and hint). Paths are the service's own (`/api/items`); this sends them to `/api/api/items`,
+ * (the service's code, message and hint). Paths are the service's own (`/api/v2/items`); this sends them to `/api/api/v2/items`,
  * where the server adds the bearer token from the sealed session. The browser never holds a token.
  *
- *   const items = await api.get<Item[]>("/api/items", { query: { q: "notes" } });
- *   await api.post("/api/items", { title: "Write the report" }, { idempotencyKey: true });
+ *   const items = await api.get<Item[]>("/api/v2/items", { query: { q: "notes" } });
+ *   await api.post("/api/v2/items", { title: "Write the report" }, { idempotencyKey: true });
  *
  * Before a call, the session keeper (lib/client/session.ts) refreshes the sign-in once if it is about to expire, so
  * many calls at once never race to refresh it. A 401 means the sign-in ended (the proxy cleared it): the keeper sends

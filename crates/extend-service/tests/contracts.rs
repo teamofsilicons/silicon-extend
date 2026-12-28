@@ -868,13 +868,13 @@ async fn pair_another(
     let (status, e) = call(
         base,
         reqwest::Method::POST,
-        "/api/device/enrollments",
+        "/api/v1/device/enrollments",
         &format!("Extend-Device {credential}"),
         None,
     )
     .await;
     if status != 201 {
-        return Err(format!("POST /api/device/enrollments answered {status}: {e}"));
+        return Err(format!("POST /api/v1/device/enrollments answered {status}: {e}"));
     }
     let data = &e["data"];
     let claimed = V2::new(base, bob_token)
@@ -910,7 +910,7 @@ const ARTIFACT: &[u8] = b"\x89PNG device contract fixture";
 async fn upload(base: &str, credential: &str, upload_id: &str, bytes: &[u8]) {
     use sha2::Digest as _;
     let r = reqwest::Client::new()
-        .put(format!("{base}/api/device/artifacts/{upload_id}"))
+        .put(format!("{base}/api/v1/device/artifacts/{upload_id}"))
         .header("authorization", format!("Extend-Device {credential}"))
         .header("content-type", "image/png")
         .header("x-file-name", "screenshot.png")
@@ -938,7 +938,7 @@ async fn pair(client: &Client, base: &str, carbon_token: &str, os: DeviceOs, sil
         .await
         .unwrap();
     let mut ews = ws_connect(
-        &client.ws_url(&format!("/api/enrollments/{}/connect", e.enrollment_id)),
+        &client.ws_url(&format!("/api/v1/enrollments/{}/connect", e.enrollment_id)),
         &[(
             "authorization".into(),
             format!("Extend-Enrollment {}", e.enrollment_secret),
@@ -982,7 +982,7 @@ impl Device {
         hello: Value,
     ) -> (tokio::task::JoinHandle<()>, tokio::sync::mpsc::UnboundedSender<Value>) {
         let mut ws = ws_connect(
-            &client.ws_url("/api/device/connect"),
+            &client.ws_url("/api/v1/device/connect"),
             &[("authorization".into(), format!("Extend-Device {}", self.credential))],
         )
         .await;
@@ -1319,7 +1319,7 @@ impl<'a> Provider<'a> {
                     let (status, w) = call(
                         &base,
                         reqwest::Method::POST,
-                        &format!("/api/devices/{id}/wake-requests"),
+                        &format!("/api/v2/devices/{id}/wake-requests"),
                         &format!("Bearer {}", self.var("silicon_token")),
                         Some(json!({"type": "wake_request", "data": {"reason": "Contract: the order screen"}})),
                     )
@@ -1516,12 +1516,12 @@ fn check_response(spec: &Value, body: &[u8], sent: Option<&Value>) -> Result<(),
 fn still_served(path: &str) -> bool {
     let p = path.split('?').next().unwrap_or(path);
     p == "/api/version"
-        || p.starts_with("/api/")
+        || p.starts_with("/api/v2/")
         || p == "/api/v1/contracts"
-        || p == "/api/device"
-        || p.starts_with("/api/device/")
-        || p == "/api/enrollments"
-        || p.starts_with("/api/enrollments/")
+        || p == "/api/v1/device"
+        || p.starts_with("/api/v1/device/")
+        || p == "/api/v1/enrollments"
+        || p.starts_with("/api/v1/enrollments/")
 }
 
 /// A fixture of a retired route: it gets the 4.0 answer. An API v1 account route answers `410
@@ -1553,7 +1553,7 @@ async fn replay_retired(p: &mut Provider<'_>, f: &Value) -> Result<(), String> {
     let status = resp.status().as_u16();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     let e = &body["data"];
-    if path.starts_with("/internal/") || path.starts_with("/api/") {
+    if path.starts_with("/internal/") || path.starts_with("/api/v2/") {
         return if status == 404 {
             Ok(())
         } else {
@@ -1663,7 +1663,7 @@ async fn device_enrollment_effect(p: &mut Provider<'_>, bytes: &[u8]) -> Result<
             let (status, me) = call(
                 &base,
                 reqwest::Method::GET,
-                "/api/device",
+                "/api/v1/device",
                 &format!("Extend-Device {cred}"),
                 None,
             )
@@ -2002,7 +2002,7 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
                 let (status, w) = call(
                     &base,
                     reqwest::Method::POST,
-                    &format!("/api/devices/{}/wake-requests", d.id),
+                    &format!("/api/v2/devices/{}/wake-requests", d.id),
                     &format!("Bearer {}", p.var("silicon_token")),
                     Some(json!({"type": "wake_request", "data": {"reason": "Contract: the order screen"}})),
                 )
@@ -2067,7 +2067,7 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
                 let (status, r) = call(
                     &base,
                     reqwest::Method::POST,
-                    &format!("/api/devices/{target}/setup/retry"),
+                    &format!("/api/v2/devices/{target}/setup/retry"),
                     &format!("Bearer {}", p.var("carbon_token")),
                     Some(json!({"step": key})),
                 )
@@ -2136,7 +2136,7 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
                         let (_, list) = call(
                             base,
                             reqwest::Method::GET,
-                            &format!("/api/devices/{device_id}/wake-requests?state=all"),
+                            &format!("/api/v2/devices/{device_id}/wake-requests?state=all"),
                             &format!("Bearer {token}"),
                             None,
                         )
@@ -2163,7 +2163,7 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
                     let (_, list) = call(
                         base,
                         reqwest::Method::GET,
-                        &format!("/api/devices/{device_id}/wake-requests?state=all"),
+                        &format!("/api/v2/devices/{device_id}/wake-requests?state=all"),
                         &format!("Bearer {token}"),
                         None,
                     )
@@ -2187,7 +2187,7 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
                     call(
                         base,
                         reqwest::Method::GET,
-                        "/api/device",
+                        "/api/v1/device",
                         &format!("Extend-Device {new}"),
                         None,
                     )
@@ -2198,7 +2198,7 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
                 let (status, _) = call(
                     base,
                     reqwest::Method::GET,
-                    "/api/device",
+                    "/api/v1/device",
                     &format!("Extend-Device {old}"),
                     None,
                 )

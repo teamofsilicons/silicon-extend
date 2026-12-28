@@ -27,7 +27,7 @@ info:
       token (`silicon-accounts login --app extend -q | extend login --slt-stdin`), the website with its own server.
       Each authenticated request verifies the signature, issuer, audience and expiry and checks active status,
       access-token type, client ID and subject through Accounts introspection. Revocation applies on the next request.
-    - Device routes keep their device credentials. Carbon and Silicon management routes use the same unversioned `/api`
+    - Device routes keep their device credentials. Carbon and Silicon management routes use `/api/v2`
       namespace and Silicon Accounts access tokens.
     - There are no test environments: a request that still sends `X-Testing-Application-Secret` is `401
       testing_secret_invalid` and nothing runs.
@@ -46,7 +46,7 @@ info:
       own pair of it, with its own `device_id`, name, access list, lifetime and activity log. A device is private to
       the Carbon who paired it and the Silicons they give access to: one grant per pair and Silicon.
     - A Silicon has one custodian (a Carbon, set in Silicon Accounts). The custodian sees what its Silicons do in
-      Extend (`GET /api/silicons`, their grants, sessions, files and requests) and can stop it; it never acts as the
+      Extend (`GET /api/v2/silicons`, their grants, sessions, files and requests) and can stop it; it never acts as the
       Silicon. A Silicon, its custodian and the custodian's other Silicons are one circle: a Silicon is never reached
       from outside its circle unasked (a request goes to the Carbon who gave the holder access instead).
     - One authorized account uses a physical device at a time, across every pair. A viewer sees only their own side: another side's
@@ -94,7 +94,7 @@ paths:
             application/json:
               schema:
                 type: object
-  "/api/people":
+  "/api/v2/people":
     get:
       tags:
       - People
@@ -148,7 +148,7 @@ paths:
           minimum: 1
           maximum: 100
           default: 12
-  "/api/people/resolve":
+  "/api/v2/people/resolve":
     get:
       tags:
       - People
@@ -178,7 +178,7 @@ paths:
         required: true
         schema:
           type: string
-  "/api/contacts/connection":
+  "/api/v2/contacts/connection":
     get:
       tags:
       - People
@@ -252,7 +252,7 @@ paths:
               required:
               - type
               - data
-  "/api/contacts":
+  "/api/v2/contacts":
     get:
       tags:
       - People
@@ -353,7 +353,7 @@ paths:
               required:
               - type
               - data
-  "/api/contacts/photos/{id}":
+  "/api/v2/contacts/photos/{id}":
     get:
       tags:
       - People
@@ -376,7 +376,7 @@ paths:
                 format: binary
         default:
           "$ref": "#/components/responses/Error"
-  "/api/organizations":
+  "/api/v2/organizations":
     get:
       tags:
       - Organizations
@@ -452,7 +452,7 @@ paths:
                 - data
         default:
           "$ref": "#/components/responses/Error"
-  "/api/devices/{device_id}/teams":
+  "/api/v2/devices/{device_id}/teams":
     put:
       tags:
       - Organizations
@@ -581,7 +581,7 @@ paths:
                       deprecated: {type: array, items: {type: integer}, description: The supported majors that are deprecated}
         '400': {$ref: '#/components/responses/Error'}
         '410': {description: 'api_version_sunset: every major the client speaks is retired', $ref: '#/components/responses/Error'}
-  /api/auth/logout:
+  /api/v2/auth/logout:
     post:
       tags: [Auth]
       operationId: logout
@@ -614,7 +614,7 @@ paths:
         '204': {description: Signed out}
         '401': {$ref: '#/components/responses/Error'}
         '503': {description: 'Silicon Accounts could not be reached; nothing was revoked or ended', $ref: '#/components/responses/Error'}
-  /api/me:
+  /api/v2/me:
     get:
       tags: [Auth]
       operationId: me
@@ -636,14 +636,14 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Enrollment (unpaired app) ─────────────────────────────
-  /api/enrollments:
+  /api/v1/enrollments:
     post:
       tags: [Enrollment]
       operationId: createEnrollment
       summary: An unpaired Extend app asks for a pairing code
       description: |
         No sign-in. An Extend app that isn't paired yet asks for a 6-character pairing code and an enrollment secret, then
-        holds `/api/enrollments/{enrollment_id}/connect` open to get new codes and, once a Carbon claims one, its device
+        holds `/api/v1/enrollments/{enrollment_id}/connect` open to get new codes and, once a Carbon claims one, its device
         credential. An app older than `EXTEND_DEVICE_APP_MIN_VERSION` is `426 upgrade_required`. At most 10 enrollments per
         address every 10 minutes. The device wire is unchanged in Extend 4: apps installed before it keep working.
       security: []
@@ -698,7 +698,7 @@ paths:
         '422': {description: 'invalid_input, for example an OS that pairs through a host (ios, tvos, samsung_tv…)', $ref: '#/components/responses/Error'}
         '426': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
-  /api/enrollments/{enrollment_id}:
+  /api/v1/enrollments/{enrollment_id}:
     parameters:
       - {$ref: '#/components/parameters/EnrollmentId'}
     get:
@@ -732,7 +732,7 @@ paths:
       responses:
         '204': {description: Discarded; its code no longer works}
         '401': {$ref: '#/components/responses/Error'}
-  /api/enrollments/{enrollment_id}/connect:
+  /api/v1/enrollments/{enrollment_id}/connect:
     parameters:
       - {$ref: '#/components/parameters/EnrollmentId'}
     get:
@@ -750,7 +750,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Pairing (Carbon) ─────────────────────────────
-  /api/pairings:
+  /api/v2/pairings:
     post:
       tags: [Pairing]
       operationId: claimPairingCode
@@ -815,7 +815,7 @@ paths:
         '409': {description: 'test_device_limit; conflict (1.1: you already paired this device, named by your own id for it)', $ref: '#/components/responses/Error'}
         '422': {description: 'invalid_input: an unknown or unaccepted Silicon in silicon_ids, or visibility other than personal', $ref: '#/components/responses/Error'}
         '429': {description: 'rate_limited: too many wrong codes, or the test environment is busy adding other devices', $ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/attachments:
+  /api/v2/devices/{device_id}/attachments:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -863,7 +863,7 @@ paths:
         '422': {$ref: '#/components/responses/Error'}
         '429': {description: 'rate_limited: the test environment is busy adding other devices', $ref: '#/components/responses/Error'}
         '503': {description: device_offline (the host), $ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/setup:
+  /api/v2/devices/{device_id}/setup:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     get:
@@ -885,7 +885,7 @@ paths:
                   data: {$ref: '#/components/schemas/Setup'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/setup/code:
+  /api/v2/devices/{device_id}/setup/code:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -928,7 +928,7 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
         '503': {description: device_offline (the host), $ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/setup/retry:
+  /api/v2/devices/{device_id}/setup/retry:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -986,7 +986,7 @@ paths:
         '429': {description: rate_limited, $ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Devices ─────────────────────────────
-  /api/devices:
+  /api/v2/devices:
     get:
       tags: [Devices]
       operationId: listDevices
@@ -1078,7 +1078,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
-  /api/devices/{device_id}:
+  /api/v2/devices/{device_id}:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     get:
@@ -1177,7 +1177,7 @@ paths:
         Owner only. Ends this Carbon's pair of the device: any session running through it (`device_removed`; a
         command in flight answers `409 session_ended` at once), every grant on it and its open wake requests; unpairs it
         (`unpaired` goes to that pair's connection only), and keeps it readable to its owner as a removed device (see
-        `GET /api/devices/{device_id}`), with its activity log. Other Carbons' pairs of the same device, and sessions
+        `GET /api/v2/devices/{device_id}`), with its activity log. Other Carbons' pairs of the same device, and sessions
         through them, are untouched (1.1). Clients must confirm with the Carbon first; the CLI needs `--yes`. For a host
         computer, also removes every device paired through this pair. Removing a removed device again is
         `404 device_not_found`, not 204.
@@ -1188,7 +1188,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '412': {$ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/stop:
+  /api/v2/devices/{device_id}/stop:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -1231,7 +1231,7 @@ paths:
         '409': {description: 'device_not_in_use; conflict (only a carried device someone else paired is busy)', $ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Access ─────────────────────────────
-  /api/devices/{device_id}/access:
+  /api/v2/devices/{device_id}/access:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     get:
@@ -1257,7 +1257,7 @@ paths:
                     properties:
                       items: {type: array, items: {$ref: '#/components/schemas/AccessGrant'}}
         '403': {$ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/access/{silicon_id}:
+  /api/v2/devices/{device_id}/access/{silicon_id}:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
       - {$ref: '#/components/parameters/SiliconIdPath'}
@@ -1299,7 +1299,7 @@ paths:
         '404': {$ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Sessions ─────────────────────────────
-  /api/sessions:
+  /api/v2/sessions:
     post:
       tags: [Sessions]
       operationId: startSession
@@ -1389,7 +1389,7 @@ paths:
                     properties:
                       items: {type: array, items: {$ref: '#/components/schemas/Session'}}
                       next_cursor: {type: [string, 'null']}
-  /api/sessions/{session_id}:
+  /api/v2/sessions/{session_id}:
     parameters:
       - {$ref: '#/components/parameters/SessionId'}
     get:
@@ -1418,7 +1418,7 @@ paths:
                           commands: {type: array, items: {type: string}}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
-  /api/sessions/{session_id}/end:
+  /api/v2/sessions/{session_id}/end:
     parameters:
       - {$ref: '#/components/parameters/SessionId'}
     post:
@@ -1427,7 +1427,7 @@ paths:
       summary: Finish and free the device (`extend session end`)
       description: |
         The session's Silicon ends its own (`ended_by_silicon`); a Silicon's custodian can end it for them
-        (`stopped_by_carbon`). The device's Carbon stops a session with `POST /api/devices/{device_id}/stop`.
+        (`stopped_by_carbon`). The device's Carbon stops a session with `POST /api/v2/devices/{device_id}/stop`.
       responses:
         '200':
           description: Ended
@@ -1441,7 +1441,7 @@ paths:
                   data: {$ref: '#/components/schemas/Session'}
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
-  /api/sessions/{session_id}/takeover:
+  /api/v2/sessions/{session_id}/takeover:
     parameters:
       - {$ref: '#/components/parameters/SessionId'}
     post:
@@ -1504,7 +1504,7 @@ paths:
         '409': {$ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Commands ─────────────────────────────
-  /api/sessions/{session_id}/commands:
+  /api/v2/sessions/{session_id}/commands:
     parameters:
       - {$ref: '#/components/parameters/SessionId'}
     post:
@@ -1659,7 +1659,7 @@ paths:
         '504': {description: command_timeout, $ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Requests ─────────────────────────────
-  /api/devices/{device_id}/requests:
+  /api/v2/devices/{device_id}/requests:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -1742,7 +1742,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RequestPage'}
-  /api/requests:
+  /api/v2/requests:
     get:
       tags: [Requests]
       operationId: listMyRequests
@@ -1767,7 +1767,7 @@ paths:
               schema: {$ref: '#/components/schemas/RequestPage'}
 
   # ───────────────────────────── Waking (1.1) ─────────────────────────────
-  /api/devices/{device_id}/wake-requests:
+  /api/v2/devices/{device_id}/wake-requests:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -1851,7 +1851,7 @@ paths:
                       items: {type: array, items: {$ref: '#/components/schemas/WakeRequest'}}
                       next_cursor: {type: [string, 'null']}
         '404': {$ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/wake-requests/{wake_id}:
+  /api/v2/devices/{device_id}/wake-requests/{wake_id}:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
       - {$ref: '#/components/parameters/WakeId'}
@@ -1865,7 +1865,7 @@ paths:
         '204': {description: Withdrawn}
         '404': {description: request_not_found, $ref: '#/components/responses/Error'}
         '409': {description: 'conflict: it already ended', $ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/wake-requests/answer:
+  /api/v2/devices/{device_id}/wake-requests/answer:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     post:
@@ -1909,7 +1909,7 @@ paths:
         '404': {description: device_not_found, $ref: '#/components/responses/Error'}
         '409': {description: 'conflict: nothing is open', $ref: '#/components/responses/Error'}
         '422': {description: 'invalid_input: a wake_id that isn''t on this pair', $ref: '#/components/responses/Error'}
-  /api/devices/{device_id}/wake-settings:
+  /api/v2/devices/{device_id}/wake-settings:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     put:
@@ -1949,7 +1949,7 @@ paths:
         '422': {description: 'invalid_input: the Silicon has no grant on this pair, or a team was sent', $ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Ting (1.1) ─────────────────────────────
-  /api/ting-registration:
+  /api/v2/ting-registration:
     get:
       tags: [Ting]
       operationId: tingRegistration
@@ -2003,7 +2003,7 @@ paths:
         '503': {description: 'service_unavailable: Ting is off on this server, or could not be reached; nothing changed', $ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Activity ─────────────────────────────
-  /api/devices/{device_id}/activity:
+  /api/v2/devices/{device_id}/activity:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     get:
@@ -2012,7 +2012,7 @@ paths:
       summary: Every action on the device, which Silicon did it, and when
       description: |
         Owner only. Typed text and clipboard writes are redacted to `[redacted N chars]`. The log of a removed device
-        stays readable to the Carbon who paired it (find it with `GET /api/devices?include_removed=true`).
+        stays readable to the Carbon who paired it (find it with `GET /api/v2/devices?include_removed=true`).
 
         The log is this Carbon's pair's own. It never names another Carbon, their Silicons or sessions: another Carbon
         pairing the device is
@@ -2052,7 +2052,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Files ─────────────────────────────
-  /api/files:
+  /api/v2/files:
     get:
       tags: [Files]
       operationId: listFiles
@@ -2092,7 +2092,7 @@ paths:
                     properties:
                       items: {type: array, items: {$ref: '#/components/schemas/File'}}
                       next_cursor: {type: [string, 'null']}
-  /api/files/{file_id}:
+  /api/v2/files/{file_id}:
     parameters:
       - {$ref: '#/components/parameters/FileId'}
     get:
@@ -2111,7 +2111,7 @@ paths:
                   type: {const: file}
                   data: {$ref: '#/components/schemas/File'}
         '404': {$ref: '#/components/responses/Error'}
-  /api/files/{file_id}/keep:
+  /api/v2/files/{file_id}/keep:
     parameters:
       - {$ref: '#/components/parameters/FileId'}
     post:
@@ -2134,7 +2134,7 @@ paths:
         '403': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
-  /api/files/{file_id}/content:
+  /api/v2/files/{file_id}/content:
     parameters:
       - {$ref: '#/components/parameters/FileId'}
     get:
@@ -2143,7 +2143,7 @@ paths:
       summary: Download a file's bytes (`extend file get`, and every `--out`)
       description: |
         The Silicon that made the file (`created_by`), the Carbon who owns the pair it was made through, or the
-        Silicon's custodian, until its self-destruct time passes: the same check as `GET /api/files/{file_id}`. The
+        Silicon's custodian, until its self-destruct time passes: the same check as `GET /api/v2/files/{file_id}`. The
         bytes are read from Briefcase as the caller, with a User verification proof for them (scope
         `briefcase.files.read`), so Briefcase's own sharing applies too (local disk in development). `HEAD` answers the
         same headers without the body.
@@ -2206,7 +2206,7 @@ paths:
         '503': {description: service_unavailable (Briefcase), $ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Device app ─────────────────────────────
-  /api/device:
+  /api/v1/device:
     get:
       tags: [Device app]
       operationId: deviceSelf
@@ -2286,7 +2286,7 @@ paths:
       responses:
         '204': {description: Unpaired; the credential no longer works}
         '401': {$ref: '#/components/responses/Error'}
-  /api/device/attachments/{device_id}:
+  /api/v1/device/attachments/{device_id}:
     parameters:
       - {$ref: '#/components/parameters/DeviceId'}
     patch:
@@ -2308,7 +2308,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '404': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
-  /api/device/stop:
+  /api/v1/device/stop:
     post:
       tags: [Device app]
       operationId: deviceStop
@@ -2323,20 +2323,20 @@ paths:
       responses:
         '204': {description: 'Stopped, or nothing was running'}
         '401': {description: 'unauthorized: the credential is not paired', $ref: '#/components/responses/Error'}
-  /api/device/enrollments:
+  /api/v1/device/enrollments:
     post:
       tags: [Device app]
       operationId: pairWithAnotherCarbon
       summary: '"Pair with another Carbon": a paired app asks for a new pairing code (1.1)'
       description: |
-        With the credential of any live pair of the device. The answer is shaped like `POST /api/enrollments`; the app
-        follows it the same way (`GET /api/enrollments/{id}` and `/enrollments/{id}/connect`). The code it shows
+        With the credential of any live pair of the device. The answer is shaped like `POST /api/v1/enrollments`; the app
+        follows it the same way (`GET /api/v1/enrollments/{id}` and `/enrollments/{id}/connect`). The code it shows
         pairs the same physical device into the same world for whichever Carbon enters it on the website: a new pair,
         with its own `device_id`, credential, name, access list and lifetime (docs/device-protocol.md section 1). The
         app never names the device itself; holding a live credential is the proof, and only a Carbon can claim the code.
 
         No body, `{}` or `{"type": "enrollment", "data": {}}`. Limits: the 60 enrollments per hour per address of
-        `POST /api/enrollments`; at most 3 waiting codes per device (`429 rate_limited`, `details.retry_after_s`);
+        `POST /api/v1/enrollments`; at most 3 waiting codes per device (`429 rate_limited`, `details.retry_after_s`);
         `409 conflict` when the device already has `EXTEND_MAX_PAIRS_PER_DEVICE` pairs (8 by default): "This device is
         paired to 8 Carbons, the most Extend allows." A 1.0 service answers 404. A device paired through a computer has
         no credential, so it can't call this: its second Carbon pairs the computer and adds the device through it.
@@ -2364,7 +2364,7 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '409': {description: 'conflict: the device has the most pairs Extend allows', $ref: '#/components/responses/Error'}
         '429': {description: rate_limited, $ref: '#/components/responses/Error'}
-  /api/device/connect:
+  /api/v1/device/connect:
     get:
       tags: [Device app]
       operationId: deviceSocket
@@ -2384,7 +2384,7 @@ paths:
         '101': {description: Switching protocols}
         '401': {$ref: '#/components/responses/Error'}
         '426': {$ref: '#/components/responses/Error'}
-  /api/device/artifacts/{upload_id}:
+  /api/v1/device/artifacts/{upload_id}:
     put:
       tags: [Device app]
       operationId: uploadArtifact
@@ -2423,7 +2423,7 @@ paths:
         '422': {description: Digest does not match the bytes}
 
   # ───────────────────────────── Operations ─────────────────────────────
-  /api/reports:
+  /api/v2/reports:
     post:
       tags: [Operations]
       operationId: reportBug
@@ -2472,16 +2472,16 @@ paths:
         '429': {$ref: '#/components/responses/Error'}
 
   # ───────────────────────────── Extend 4: accounts and custodians ─────────────────────────────
-  /api/contracts:
+  /api/v2/contracts:
     get:
       tags: [System]
       operationId: contractsV2
-      summary: Compatibility matrix and deprecation state (the same answer as /api/contracts)
+      summary: Compatibility matrix and deprecation state (the same answer as /api/v1/contracts)
       security: []
       responses:
         '200': {description: 'Compatibility metadata for older clients and the current unversioned API'}
         '410': {description: 'api_version_sunset: the path''s major is retired', $ref: '#/components/responses/Error'}
-  /api/accounts:
+  /api/v2/accounts:
     get:
       tags: [Auth]
       operationId: accountsInfo
@@ -2503,7 +2503,7 @@ paths:
                 properties:
                   type: {const: accounts}
                   data: {$ref: '#/components/schemas/AccountsInfo'}
-  /api/accounts/lookup:
+  /api/v2/accounts/lookup:
     get:
       tags: [Auth]
       operationId: lookupAccount
@@ -2526,7 +2526,7 @@ paths:
                   data: {$ref: '#/components/schemas/AccountRef'}
         '401': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
-  /api/silicons:
+  /api/v2/silicons:
     get:
       tags: [Silicons]
       operationId: listSilicons
@@ -2551,7 +2551,7 @@ paths:
                     properties:
                       items: {type: array, items: {$ref: '#/components/schemas/SiliconSummary'}}
         '403': {description: carbon_only, $ref: '#/components/responses/Error'}
-  /api/silicons/{silicon}:
+  /api/v2/silicons/{silicon}:
     parameters:
       - {$ref: '#/components/parameters/SiliconPath'}
     get:
@@ -2571,7 +2571,7 @@ paths:
                   data: {$ref: '#/components/schemas/SiliconSummary'}
         '403': {$ref: '#/components/responses/Error'}
         '422': {$ref: '#/components/responses/Error'}
-  /api/silicons/{silicon}/grants:
+  /api/v2/silicons/{silicon}/grants:
     parameters:
       - {$ref: '#/components/parameters/SiliconPath'}
     get:
@@ -2598,7 +2598,7 @@ paths:
                     properties:
                       items: {type: array, items: {$ref: '#/components/schemas/AccessGrant'}}
         '403': {$ref: '#/components/responses/Error'}
-  /api/silicons/{silicon}/grants/{device_id}:
+  /api/v2/silicons/{silicon}/grants/{device_id}:
     parameters:
       - {$ref: '#/components/parameters/SiliconPath'}
       - {$ref: '#/components/parameters/DeviceId'}
@@ -2635,7 +2635,7 @@ paths:
           event are refused; a Silicon's sessions end (`silicon_logged_out`), a Carbon's Silicons' sessions on their
           pairs end (`access_removed`); proofs Extend held for the account are revoked.
         - `membership.signed_out` with `app_revoked` (Extend revoked one sign-in: a logout): what
-          `POST /api/auth/logout` ends, for sessions started before the logout; other sign-ins stay valid.
+          `POST /api/v2/auth/logout` ends, for sessions started before the logout; other sign-ins stay valid.
         - `account.deleted`: as above, and a Carbon's pairs end (the devices are unpaired), a Silicon's grants end
           and its wake requests are withdrawn; others' history shows "deleted account".
       security: []
@@ -3059,7 +3059,7 @@ components:
         wake_muted: {type: boolean, description: '1.1: the owner turned this Silicon''s wake requests off on this pair'}
         silicon_uuid: {type: string, description: 'The Silicon''s permanent uuid (`silicon_id` is its current id)'}
         granted_by_uuid: {type: string, description: 'The granting Carbon''s permanent uuid'}
-        device_name: {allOf: [{$ref: '#/components/schemas/DeviceName'}], description: 'Custodian views (GET /api/silicons/{silicon}/grants)'}
+        device_name: {allOf: [{$ref: '#/components/schemas/DeviceName'}], description: 'Custodian views (GET /api/v2/silicons/{silicon}/grants)'}
         device_os: {allOf: [{$ref: '#/components/schemas/DeviceOs'}], description: Custodian views}
         owner: {allOf: [{$ref: '#/components/schemas/Member'}], description: 'Custodian views: the Carbon who paired the device'}
 

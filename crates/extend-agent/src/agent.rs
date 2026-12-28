@@ -139,7 +139,7 @@ struct Core {
     pairs_changed: watch::Sender<u64>,
     /// A carried-device probe is running.
     hosted_probing: std::sync::atomic::AtomicBool,
-    /// The instance each pair's `GET /api/device` named, to notice credentials of two devices.
+    /// The instance each pair's `GET /api/v1/device` named, to notice credentials of two devices.
     instances: Mutex<BTreeMap<DeviceId, Uuid>>,
     /// A wake notification is on screen (so an empty list has something to take down).
     notified: std::sync::atomic::AtomicBool,
@@ -1046,7 +1046,7 @@ impl Core {
         )
         .await
         {
-            Err(_) => tracing::info!("GET /api/device timed out"),
+            Err(_) => tracing::info!("GET /api/v1/device timed out"),
             Ok(Err(e)) if e.is_auth() => return Some(PairedEnd::Unpaired("credential refused".into())),
             Ok(Err(e)) => tracing::info!("couldn't read this device's details: {e}"),
             Ok(Ok(reading)) => {
@@ -1501,7 +1501,7 @@ async fn run_link(
     mut ctl: mpsc::UnboundedReceiver<LinkCtl>,
     events: mpsc::UnboundedSender<Event>,
 ) {
-    let url = core.service.ws_url("api/device/connect");
+    let url = core.service.ws_url("api/v1/device/connect");
     let mut backoff = Backoff::default();
     loop {
         if link.cancel.is_cancelled() {

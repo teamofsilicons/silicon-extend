@@ -1,4 +1,4 @@
-//! `GET /api/accounts/lookup?id=si:scout`: who an id belongs to (for the website's access
+//! `GET /api/v2/accounts/lookup?id=si:scout`: who an id belongs to (for the website's access
 //! picker and the CLI's confirmations), through Silicon Accounts.
 
 use axum::extract::{Query, State};

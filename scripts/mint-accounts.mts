@@ -97,7 +97,7 @@ if (cmd === 'carbon') {
   }
 } else if (cmd === 'slt') {
   const tokens = await accounts.siliconLogin(arg('silicon'), arg('stk'), 'extend end-to-end tests');
-  const res = await fetch(`${accounts.url}/me/short-lived-tokens`, {
+  const res = await fetch(`${accounts.url}/v1/me/short-lived-tokens`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tokens.access_token}`, 'content-type': 'application/json' },
     body: JSON.stringify({ app_id: arg('app') }),
