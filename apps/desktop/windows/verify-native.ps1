@@ -54,6 +54,14 @@ try {
         Write-Warning $GuiSkipReason
     }
     $NativeArguments += @("--ignored", "--test-threads=1", "--nocapture")
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        # A new machine at GitHub greets its user with a full-screen welcome, and closing that opens the Start menu.
+        # Both would lie above our test window. Windows starts them again, hidden, when somebody needs them.
+        Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Seconds 5
+        Get-Process StartMenuExperienceHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Seconds 5
+    }
     cargo @NativeArguments 2>&1 |
         Tee-Object -FilePath (Join-Path $Out "native-tests.log")
     $NativeExit = $LASTEXITCODE

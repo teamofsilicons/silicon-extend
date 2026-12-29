@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.3.0
 
 Needs an Extend service of 4.3 or newer.
 

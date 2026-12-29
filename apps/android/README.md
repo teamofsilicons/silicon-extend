@@ -1,6 +1,6 @@
 # Silicon Extend for Android (phones, tablets, Android TV, Google TV, Fire OS)
 
-One APK, package `com.teamofsilicons.extend`, version 1.1.1 (versionCode 5; 1.1.0 was versionCode 4, 1.0.2 was versionCode 3,
+One APK, package `com.teamofsilicons.extend`, version 1.3.0 (versionCode 8; 1.2.0 was versionCode 7, 1.1.2 was versionCode 6,
 1.0.0 had minSdk 30), minSdk 26 (Android 8.0), target/compile SDK 36. It
 pairs the device with Extend (with one Carbon or several, like a family TV), keeps it connected,
 shows who is using it with a Stop button, says whether the device is awake and shows a Silicon's
