@@ -359,6 +359,7 @@ mod tests {
     #[tokio::test]
     async fn files_pass_through_s3() {
         let Ok(endpoint) = std::env::var("EXTEND_TEST_S3_ENDPOINT") else {
+            assert!(std::env::var_os("CI").is_none(), "CI must set EXTEND_TEST_S3_ENDPOINT");
             eprintln!("not tested: EXTEND_TEST_S3_ENDPOINT is unset");
             return;
         };

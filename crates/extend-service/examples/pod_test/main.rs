@@ -408,14 +408,19 @@ impl Test {
     }
 
     async fn ready(&self, copy: usize) -> bool {
-        let r = self
-            .http
-            // The name 4.2.0 knows too.
-            .get(format!("{}/ready", self.copies[copy]))
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await;
-        r.is_ok_and(|r| r.status().is_success())
+        // 4.2.0, which the upgrade starts from, knows only the second name.
+        for path in ["/readyz", "/ready"] {
+            let r = self
+                .http
+                .get(format!("{}{path}", self.copies[copy]))
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await;
+            if r.is_ok_and(|r| r.status().is_success()) {
+                return true;
+            }
+        }
+        false
     }
 
     /// An event from Silicon Accounts about `who`, signed with `secret`; the answer's status.
@@ -767,7 +772,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     t.until_ready(0).await?;
     t.until_ready(1).await?;
     for c in &t.copies {
-        for path in ["/healthz", "/readyz", "/live", "/ready"] {
+        for path in ["/healthz", "/readyz"] {
             let r = t.http.get(format!("{c}{path}")).send().await?;
             ensure!(r.status().is_success(), "{c}{path}: {}", r.status());
         }

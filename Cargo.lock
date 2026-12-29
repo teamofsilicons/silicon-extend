@@ -1878,12 +1878,9 @@ dependencies = [
  "silicon-extend-client",
  "silicon-extend-protocol",
  "sqlx",
- "subtle",
- "thiserror 2.0.21",
  "time",
  "tokio",
  "tokio-tungstenite",
- "tower",
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
@@ -4943,7 +4940,6 @@ name = "silicon-extend-cli"
 version = "4.2.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "serde",
  "serde_json",
  "silicon-extend-client",

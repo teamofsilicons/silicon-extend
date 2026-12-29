@@ -581,7 +581,7 @@ mod tests {
             "type": "extend.deviceWakeRequested",
             "for": "carbon-uuid",
             "key": "wake:test:1",
-            "data": {}
+            "data": {"wake_id": "w", "device_id": "d", "device_name": "Pixel", "from": "si:chef", "reason": "r", "summary": "s"}
         });
         let (first, second) = tokio::join!(notifier.send_frozen(&body), notifier.send_frozen(&body));
         first.unwrap();

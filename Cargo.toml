@@ -37,18 +37,15 @@ http = "1.3.1"
 rand = "0.9"
 # Must be a version from crates.io again before a release: a crate with a git dependency can't be published.
 silicon-accounts-client = "0.11.0"
-regex = "1.12.2"
 reqwest = { version = "0.13.4", default-features = false, features = ["form", "http2", "json", "rustls", "stream"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 sha2 = "0.10.9"
 sqlx = { version = "0.9.1", default-features = false, features = ["json", "macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
-subtle = "2.6.1"
 thiserror = "2.0.17"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
 tokio = { version = "1.53.1", features = ["full"] }
 tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-native-roots"] }
-tower = { version = "0.5.2", features = ["util", "timeout"] }
 tower-http = { version = "0.7.0", features = ["cors", "limit", "request-id", "trace", "fs"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter", "json"] }

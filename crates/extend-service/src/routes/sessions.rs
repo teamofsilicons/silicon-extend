@@ -6,10 +6,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
-use extend_protocol::capability::{self, Origin, RESERVED_FLAGS};
+use extend_protocol::capability::{self, RESERVED_FLAGS};
 use extend_protocol::frames::{CommandFrame, ServiceFrame};
 use extend_protocol::model::{
-    CommandError, CommandRequest, CommandResult, EndReason, FileInfo, FileKind, SessionCreate, Takeover, TakeoverCreate,
+    CommandError, CommandRequest, CommandResult, EndReason, FileInfo, SessionCreate, Takeover, TakeoverCreate,
 };
 use extend_protocol::{
     COMMAND_TIMEOUT_DEFAULT_MS, COMMAND_TIMEOUT_MAX_MS, COMMAND_TIMEOUT_MIN_MS, ErrorCode, SELF_DESTRUCT_DEFAULT_MIN,
@@ -98,11 +98,7 @@ pub fn group_in_use_error(d: &domain::DeviceRow) -> AppError {
 }
 
 /// Picks an unused session id of the shortest length that still has one (TECHNICAL.md section 1).
-async fn allocate_session_id(
-    state: &AppState,
-    world: &World,
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-) -> AppResult<String> {
+async fn allocate_session_id(world: &World, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> AppResult<String> {
     let mut len = 3usize;
     loop {
         let used: i64 = sqlx::query_scalar(sql!(
@@ -153,7 +149,6 @@ async fn allocate_session_id(
                     }
                 }
             }
-            let _ = state;
             continue;
         }
         len += 1;
@@ -264,7 +259,7 @@ pub async fn start(
                     return Err(group_in_use_error(&d));
                 }
             }
-            let sid = allocate_session_id(&st, &world, &mut tx).await?;
+            let sid = allocate_session_id(&world, &mut tx).await?;
             let access_teams = match (d.organization_id(), ctx.as_ref()) {
                 (Some(org), Some(c)) => {
                     let prefix = format!("team:{org}/");
@@ -963,7 +958,6 @@ pub async fn command(
             "Attachments are limited to 8 files and 8 MiB in total.",
         ));
     }
-    let _ = spec.origin == Origin::Extend;
 
     // One command at a time per session, whichever copies they arrive at.
     let _turn = state.hub.turn(&session_id).await?;
@@ -1347,7 +1341,6 @@ pub async fn command(
             shared_with_uuid: stored.shared_with.clone(),
         });
     }
-    let _ = FileKind::Other;
     // A command that fails on a device known not to be awake says how to have it woken. Awake is
     // never a gate: the command ran.
     if !outcome.ok

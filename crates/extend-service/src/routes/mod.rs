@@ -144,8 +144,6 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .route("/api/v2/reports", post(ops::report))
         // ── Silicon Accounts' events ──
         .route("/webhooks/accounts", post(webhook::receive))
-        .route("/webhook/", post(webhook::retired))
-        .route("/webhook", post(webhook::retired))
         // ── Development stand-ins (refused in production) ──
         .route("/dev/files/{file_id}", get(files::local_file))
         .route("/dev/accounts/token", post(dev::token))
@@ -182,8 +180,6 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         )
         .route("/healthz", get(system::healthz))
         .route("/readyz", get(system::readyz))
-        .route("/live", get(system::live))
-        .route("/ready", get(system::ready))
         .route("/api/version", get(system::negotiate))
         .merge(api);
     // Browsers reach the API through the website's server, which adds the access token; only the

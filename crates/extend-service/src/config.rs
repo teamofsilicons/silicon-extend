@@ -822,18 +822,10 @@ mod tests {
 
     #[test]
     fn the_docker_image_defaults_to_production() {
-        // The pod's image, and the single server's.
-        for dockerfile in [
-            include_str!("../../../Dockerfile"),
-            include_str!("../../../deploy/aws/Dockerfile"),
-        ] {
-            let (_, runtime) = dockerfile.rsplit_once("\nFROM ").expect("a runtime stage");
-            assert!(runtime.contains("EXTEND_ENVIRONMENT=production"), "{runtime}");
-            assert!(
-                !dockerfile.contains("vendor/silicon-iam-client"),
-                "the image builds without the IAM client"
-            );
-        }
+        let (_, runtime) = include_str!("../../../Dockerfile")
+            .rsplit_once("\nFROM ")
+            .expect("a runtime stage");
+        assert!(runtime.contains("EXTEND_ENVIRONMENT=production"), "{runtime}");
     }
 
     #[test]

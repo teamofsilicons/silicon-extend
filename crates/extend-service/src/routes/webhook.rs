@@ -73,14 +73,3 @@ pub async fn receive(State(state): State<Shared>, headers: HeaderMap, body: Byte
         }
     }
 }
-
-/// `POST /webhook/`: Silicon IAM's webhook, retired in 4.0.
-pub async fn retired() -> Response {
-    let mut resp = AppError::new(
-        ErrorCode::ApiVersionSunset,
-        "Silicon Extend 4 no longer takes Silicon IAM events. Silicon Accounts delivers to POST /webhooks/accounts.",
-    )
-    .into_response();
-    *resp.status_mut() = StatusCode::GONE;
-    resp
-}

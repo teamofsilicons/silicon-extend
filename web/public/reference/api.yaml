@@ -527,23 +527,23 @@ paths:
               - data
 
   # ───────────────────────────── System ─────────────────────────────
-  /live:
+  /healthz:
     get:
       tags: [System]
-      operationId: live
+      operationId: healthz
       summary: The process is running
       security: []
       responses:
-        '204': {description: Alive}
-  /ready:
+        '200': {description: Alive}
+  /readyz:
     get:
       tags: [System]
-      operationId: ready
-      summary: Database and migrations ready
+      operationId: readyz
+      summary: This copy can take requests
       security: []
       responses:
-        '204': {description: Ready}
-        '503': {description: A dependency is unavailable; the body names it}
+        '200': {description: Ready}
+        '503': {description: The copy can't work now or is stopping; the body says why}
   /api/version:
     get:
       tags: [System]

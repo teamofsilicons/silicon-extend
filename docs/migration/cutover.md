@@ -1,5 +1,8 @@
 # Extend: production cutover to Silicon Accounts and Silicon Apps
 
+> A record of October 2026. The server it describes is gone, and so are the files of `deploy/aws` and the
+> workflow it names (they are in git up to `bee3142`). Extend runs as described in [deployment.md](../deployment.md).
+
 What a Carbon does to switch production Extend from Silicon IAM and Honeycomb (Extend 3.1) to
 Silicon Accounts and Silicon Apps (Extend 4.0). Nothing here was done by the migration agents: they
 never touch production. Every command that changes production is marked **run at cutover**; read
