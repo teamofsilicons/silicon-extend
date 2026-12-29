@@ -114,7 +114,7 @@ notification stored under such a name is never sent: it ends as failed, with the
 
 A Ting refused because its type is missing is recorded
 (`ting_types`) and shown, never retried silently: in Settings, in `extend ting status`, in the
-delivery line of `request send` and `device wake`, and in `GET /api/v2/ting-registration`. It is
+delivery line of `request send` and `device wake`, and in `GET /v1/ting-registration`. It is
 retried every 10 minutes, and the next successful Ting of that type clears it. Accounts are enrolled
 to receive Extend's notifications with their own User verification proof: a Carbon at their first
 pairing or grant, a Silicon at its sessions and wake requests, anyone with "Turn on".
@@ -169,7 +169,7 @@ with `401 token_expired` before starting so clients refresh and retry. Once an h
 Silicon Accounts which accounts are deleted or took Extend's access away, and catches up on any
 missed event. Pairs and grants outlive a sign-out, so a device stays connected.
 
-- **Logout.** `POST /api/v2/auth/logout` by a Carbon (the website's Sign out, `extend logout`) ends
+- **Logout.** `POST /v1/auth/logout` by a Carbon (the website's Sign out, `extend logout`) ends
   both the running sessions of the Silicons that Carbon gave access to (on that Carbon's side only)
   and the Carbon's own sessions on organization devices; by a Silicon, its own sessions. When a
   client could only revoke its sign-in at Silicon Accounts directly, the `membership.signed_out`

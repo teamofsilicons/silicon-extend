@@ -15,7 +15,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/devices/{device_id}/setup"
+    "path": "/v1/devices/{device_id}/setup"
   },
   "response": {
     "non_null": [

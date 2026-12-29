@@ -27,7 +27,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "POST",
-    "path": "/api/v2/pairings"
+    "path": "/v1/pairings"
   },
   "response": {
     "non_null": [

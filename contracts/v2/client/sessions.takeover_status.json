@@ -15,7 +15,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/sessions/{session_id}/takeover"
+    "path": "/v1/sessions/{session_id}/takeover"
   },
   "response": {
     "non_null": [

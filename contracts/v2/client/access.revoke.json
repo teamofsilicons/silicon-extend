@@ -15,7 +15,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "DELETE",
-    "path": "/api/v2/devices/{device_id}/access/{silicon_id}"
+    "path": "/v1/devices/{device_id}/access/{silicon_id}"
   },
   "response": {
     "non_null": [],

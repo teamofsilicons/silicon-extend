@@ -19,7 +19,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "POST",
-    "path": "/api/v2/files/{file_id}/keep"
+    "path": "/v1/files/{file_id}/keep"
   },
   "response": {
     "non_null": [

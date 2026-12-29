@@ -13,7 +13,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/accounts/lookup?id={silicon_id}"
+    "path": "/v1/accounts/lookup?id={silicon_id}"
   },
   "response": {
     "non_null": [

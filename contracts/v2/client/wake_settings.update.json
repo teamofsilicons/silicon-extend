@@ -22,7 +22,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "PUT",
-    "path": "/api/v2/devices/{device_id}/wake-settings"
+    "path": "/v1/devices/{device_id}/wake-settings"
   },
   "response": {
     "non_null": [

@@ -1512,11 +1512,12 @@ fn check_response(spec: &Value, body: &[u8], sent: Option<&Value>) -> Result<(),
 }
 
 /// Whether a fixture's path is one 4.0 serves: the device wire installed apps speak, the version and
-/// contract routes, and the account API v2 (the 4.0 client's own fixtures).
+/// contract routes, and the account API under both of its names.
 fn still_served(path: &str) -> bool {
     let p = path.split('?').next().unwrap_or(path);
     p == "/api/version"
         || p.starts_with("/api/v2/")
+        || p.starts_with("/v1/")
         || p == "/api/v1/contracts"
         || p == "/api/v1/device"
         || p.starts_with("/api/v1/device/")
@@ -2282,7 +2283,10 @@ async fn replay_device_socket(p: &mut Provider<'_>, f: &Value) -> Result<(), Str
 }
 
 async fn replay_dir(svc: &Svc, dir: &Path, problems: &mut Vec<String>) -> usize {
-    let mut fixtures = load(dir);
+    replay_all(svc, dir, load(dir), problems).await
+}
+
+async fn replay_all(svc: &Svc, dir: &Path, mut fixtures: Vec<(String, Value)>, problems: &mut Vec<String>) -> usize {
     fixtures.sort_by_key(|(name, f)| (f["sequence"].as_u64().unwrap_or(0), name.clone()));
     // A sequence (Honeycomb's lifecycle) shares one provider; other fixtures get fresh state each.
     let sequenced = fixtures.iter().any(|(_, f)| f["sequence"].is_u64());
@@ -2376,6 +2380,68 @@ async fn client_4_0_0_fixtures_replay_or_are_told_to_update() {
     replay("client-4.0.0").await;
 }
 
+/// The released 4.2 client, frozen before the account API got its name `/v1`. It never asks for that
+/// name, so its calls must be answered under `/api/v2` for as long as it is in use.
+#[tokio::test]
+async fn client_4_2_0_fixtures_replay_or_are_told_to_update() {
+    replay("client-4.2.0").await;
+}
+
+/// The account API has one set of routes and two names, `/v1` and `/api/v2`. The device wire has
+/// one name only: an installed app forgets its pairing after a single wrong answer.
+#[tokio::test]
+async fn the_account_api_answers_under_both_names_and_the_device_wire_under_its_own() {
+    let svc = Svc::start(default_policy(), real_clock(), "1.0.0").await;
+    let token = svc.token("c:alice");
+    let get = |path: String| {
+        let r = svc.http.get(format!("{}{path}", svc.base)).bearer_auth(&token);
+        async move { envelope(r.send().await.unwrap()).await }
+    };
+    for path in [
+        "me",
+        "devices?limit=1",
+        "accounts",
+        "sessions?limit=1",
+        "devices/00000000",
+        "nothing-here",
+    ] {
+        let (new, old) = (get(format!("/v1/{path}")).await, get(format!("/api/v2/{path}")).await);
+        assert_eq!(new.0, old.0, "{path}");
+        assert_eq!(new.1["type"], old.1["type"], "{path}");
+        assert_eq!(new.1["data"]["code"], old.1["data"]["code"], "{path}");
+        assert_eq!(new.1["data"]["items"], old.1["data"]["items"], "{path}");
+    }
+    let r = svc.get("/v1/accounts", Some("2")).await;
+    assert_eq!(
+        (r.status().as_u16(), header(&r, "silicon-extend-api-version")),
+        (200, Some("2".into()))
+    );
+    // A page may call it as it may call the old name.
+    let r = svc
+        .http
+        .request(reqwest::Method::OPTIONS, format!("{}/v1/me", svc.base))
+        .header("origin", "https://somewhere.example")
+        .header("access-control-request-method", "GET")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        header(&r, "access-control-allow-origin").as_deref(),
+        Some("https://somewhere.example")
+    );
+    for path in ["/v1/device", "/v1/enrollments"] {
+        assert_eq!(svc.get(path, None).await.status(), 404, "{path}");
+    }
+    for path in ["/health", "/healthz", "/readyz"] {
+        let r = svc.get(path, None).await;
+        assert_eq!(
+            (r.status().as_u16(), r.text().await.unwrap().as_str()),
+            (200, "ok"),
+            "{path}"
+        );
+    }
+}
+
 /// Extend records no telemetry (4.1): the telemetry call of every released client is answered as
 /// gone (404 on API v2, the sunset answer on API v1), and nothing is kept.
 #[tokio::test]
@@ -2418,6 +2484,32 @@ async fn telemetry_calls_of_released_clients_are_gone() {
 #[tokio::test]
 async fn device_app_fixtures_still_replay() {
     replay("device").await;
+}
+
+/// The released 1.2.0 apps send and read what 1.1 does (their code for it is the same, tags `v1.1.0`
+/// and `v1.2.0`); only the version they name is another, and the address they are built with.
+#[tokio::test]
+async fn device_app_1_2_0_replays_too() {
+    let svc = Svc::start(default_policy(), real_clock(), "1.0.0").await;
+    let dir = contracts_dir().join("v1/device");
+    let mut named = 0;
+    let fixtures: Vec<(String, Value)> = load(&dir)
+        .into_iter()
+        .map(|(name, mut f)| {
+            f["consumer_version"] = json!("1.2.0");
+            for at in ["/request/body/data/app_version", "/sends/0/frame/app_version"] {
+                if let Some(v) = f.pointer_mut(at) {
+                    *v = json!("1.2.0");
+                    named += 1;
+                }
+            }
+            (name, f)
+        })
+        .collect();
+    assert!(named >= 10, "only {named} fixtures name the app's version");
+    let mut problems = Vec::new();
+    let n = replay_all(&svc, &dir, fixtures, &mut problems).await;
+    assert!(n > 20 && problems.is_empty(), "{n} replayed:\n{}", problems.join("\n"));
 }
 
 /// Honeycomb's test-environment lifecycle instructions went with test environments.

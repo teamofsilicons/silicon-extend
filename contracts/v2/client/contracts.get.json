@@ -12,7 +12,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/contracts"
+    "path": "/v1/contracts"
   },
   "response": {
     "non_null": [],

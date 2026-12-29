@@ -7,7 +7,7 @@
 //! - Every Carbon and Silicon signs in with **Silicon Accounts**. The [`auth`] module does it the
 //!   way Extend's own tools do: the device flow for Carbons, a short-lived token for Silicons, and
 //!   rotating refresh tokens. The access token goes to [`Client::authed`].
-//! - The account API is **API v2** (`/api/v2/…`): devices, access, sessions, commands, requests,
+//! - The account API is at `/v1/…`: devices, access, sessions, commands, requests,
 //!   waking, files, and the custodian views of the Silicons a Carbon looks after. A device belongs
 //!   to the Carbon who paired it, and a Silicon uses what it was given access to.
 //! - The device wire (`/api/v1/device…`, `/api/v1/enrollments…`) is unchanged for the Extend apps on
@@ -133,9 +133,9 @@ impl ClientBuilder {
         self
     }
 
-    /// Builds the client and negotiates the API version with the service (`GET /api/version`).
-    /// A service that doesn't speak API v2 (Extend 3 and older) answers `api_version_unsupported`.
-    pub async fn connect(self) -> Result<Client> {
+    /// Builds the client without asking the service anything. Every call names its API version, so
+    /// a service that doesn't speak it refuses the call itself; [`Client::explain`] then says why.
+    pub fn build(self) -> Result<Client> {
         let base = auth::check_url(&self.base_url, "The Extend service URL").map_err(Error::Invalid)?;
         let http = reqwest::Client::builder()
             .timeout(self.timeout)
@@ -145,25 +145,20 @@ impl ClientBuilder {
                 url: base.clone(),
                 source: e,
             })?;
-        let mut client = Client {
+        Ok(Client {
             http,
             base,
             api_version: ACCOUNT_API_VERSION,
             isi: self.isi,
-        };
-        let supported: Vec<String> = SUPPORTED_API_VERSIONS.iter().map(u32::to_string).collect();
-        let resp = client
-            .http
-            .get(format!("{}/api/version", client.base))
-            .header(SUPPORTED_VERSIONS_HEADER, supported.join(", "))
-            .send()
-            .await
-            .map_err(|e| Error::Transport {
-                url: client.base.clone(),
-                source: e,
-            })?;
-        let info: VersionInfo = decode(resp).await?;
-        client.api_version = info.api_version;
+        })
+    }
+
+    /// Builds the client and agrees the API version with the service first ([`Client::negotiate`]).
+    /// A service that doesn't speak this version (Extend 3 and older) answers
+    /// `api_version_unsupported`. It costs a request; [`ClientBuilder::build`] doesn't.
+    pub async fn connect(self) -> Result<Client> {
+        let mut client = self.build()?;
+        client.api_version = client.negotiate().await?.api_version;
         Ok(client)
     }
 }
@@ -251,11 +246,52 @@ impl Client {
         Self::builder(base_url).connect().await
     }
 
+    /// Asks the service which API version both speak (`GET /api/version`).
+    pub async fn negotiate(&self) -> Result<VersionInfo> {
+        let supported: Vec<String> = SUPPORTED_API_VERSIONS.iter().map(u32::to_string).collect();
+        let r = self
+            .http
+            .get(format!("{}/api/version", self.base))
+            .header(SUPPORTED_VERSIONS_HEADER, supported.join(", "));
+        decode(self.send(r).await?).await
+    }
+
+    /// Says what a refusal is about when the service and this client don't speak the same API
+    /// version: only then it asks the service ([`Client::negotiate`]). Any other error comes back
+    /// as it is.
+    pub async fn explain(&self, e: Error) -> Error {
+        let Error::Api { status, error } = &e else { return e };
+        // Services before 4.3 know the account API only as `/api/v2`.
+        let unknown_address = error.code == ErrorCode::UnknownCommand && error.message.starts_with("No such endpoint");
+        let version = matches!(
+            error.code,
+            ErrorCode::ApiVersionUnsupported | ErrorCode::ApiVersionMismatch | ErrorCode::ApiVersionSunset
+        );
+        if !unknown_address && !version {
+            return e;
+        }
+        match self.negotiate().await {
+            Err(why @ Error::Api { .. }) => why,
+            Ok(info) if unknown_address => {
+                let mut error = error.clone();
+                error.code = ErrorCode::ApiVersionUnsupported;
+                error.message = format!(
+                    "The Extend service at {} ({}) is older than this client and doesn't know its addresses.",
+                    self.base, info.service_version
+                );
+                error.hint = Some("Update that service to 4.3 or newer, or use the client 4.2 with it.".into());
+                Error::Api { status: *status, error }
+            }
+            _ => e,
+        }
+    }
+
     pub fn base_url(&self) -> &str {
         &self.base
     }
 
-    /// The account API major agreed with the service (2).
+    /// The generation of the account API this client speaks (2), sent with every call. Its
+    /// addresses start with `/v1`; the device wire is generation 1, under `/api/v1`.
     pub fn api_version(&self) -> u32 {
         self.api_version
     }
@@ -292,17 +328,17 @@ impl Client {
         Authed::new(self, access_token)
     }
 
-    /// Where Extend's accounts come from (no sign-in, `GET /api/v2/accounts`): its app id in
+    /// Where Extend's accounts come from (no sign-in, `GET /v1/accounts`): its app id in
     /// Silicon Accounts, the Silicon Accounts it trusts (`accounts_url`, the `iss` of every token it
     /// accepts), its links, and whether it delivers notifications through Ting.
     pub async fn accounts(&self) -> Result<AccountsInfo> {
-        decode(self.send(self.req(Method::GET, "/api/v2/accounts")).await?).await
+        decode(self.send(self.req(Method::GET, "/v1/accounts")).await?).await
     }
 
-    /// The compatibility matrix (`GET /api/v2/contracts`): every API major's state and the client,
+    /// The compatibility matrix (`GET /v1/contracts`): every API major's state and the client,
     /// CLI and device app versions that work with it.
     pub async fn contracts(&self) -> Result<serde_json::Value> {
-        decode(self.send(self.req(Method::GET, "/api/v2/contracts")).await?).await
+        decode(self.send(self.req(Method::GET, "/v1/contracts")).await?).await
     }
 
     // ── Device side (the Extend apps on devices; API v1, unchanged) ──

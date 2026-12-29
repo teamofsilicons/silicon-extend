@@ -15,7 +15,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/requests?silicon={silicon_id}&limit=20"
+    "path": "/v1/requests?silicon={silicon_id}&limit=20"
   },
   "response": {
     "non_null": [

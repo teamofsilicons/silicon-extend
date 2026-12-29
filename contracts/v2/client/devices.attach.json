@@ -25,7 +25,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "POST",
-    "path": "/api/v2/devices/{host_id}/attachments"
+    "path": "/v1/devices/{host_id}/attachments"
   },
   "response": {
     "non_null": [

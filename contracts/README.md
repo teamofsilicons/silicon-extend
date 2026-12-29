@@ -16,6 +16,8 @@ contracts/
   v1/client-3.1.1/    the released 3.1.1 client's fixtures, frozen before Extend 4 (Silicon Accounts)
   v1/client-4.0.0/    the released 4.0.0 client's device-side calls, frozen before 4.1
   v2/client-4.0.0/    the released 4.0.0 client's account calls, frozen before 4.1
+  v1/client-4.2.0/    the released 4.2.0 client's device-side calls, frozen before the account API was named /v1
+  v2/client-4.2.0/    the released 4.2.0 client's account calls, by their earlier name /api/v2, frozen at the same time
   retired/client-1.3.0/  withdrawn optional selection contract, retained as history only
   retired/honeycomb/  Honeycomb's test-environment lifecycle instructions, retired with test environments in 4.0
   retired/telemetry/  every released client's telemetry call, withdrawn in 4.1: Extend records no telemetry
@@ -50,6 +52,16 @@ release adds fixtures instead of editing the old ones:
   new file, named for a new operation (`android.device.socket.wake.json`) or with the version in its
   name (`android.device.self.1_1.json`, `agent.enrollments.create.1_1.json`), and says
   `"consumer_version": "1.1.0"`.
+
+- **Device app 1.2.0** sends and reads what 1.1 does: its code for the device wire is the same, so
+  the service's `device_app_1_2_0_replays_too` replays every device fixture with that version in it.
+
+## One account API, two names
+
+The account API answers at `/v1/…` and, for released clients, at `/api/v2/…`: one set of routes, and
+one place in the service that knows both names (`one_name` in `routes/mod.rs`). Its fixtures stay in
+`v2/`, which is the major both names speak (`Silicon-Extend-API-Version: 2`). The device wire has only
+the name installed apps know, `/api/v1/…`.
 
 ## Telemetry withdrawn in 4.1
 

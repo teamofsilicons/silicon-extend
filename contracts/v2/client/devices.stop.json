@@ -19,7 +19,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "POST",
-    "path": "/api/v2/devices/{device_id}/stop"
+    "path": "/v1/devices/{device_id}/stop"
   },
   "response": {
     "non_null": [

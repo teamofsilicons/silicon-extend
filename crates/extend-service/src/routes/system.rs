@@ -15,9 +15,9 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Shared};
 use crate::versions::{Lifecycle, Registry, path_major};
 
-/// `/healthz`: the process runs. Asks nobody.
-pub async fn healthz() -> StatusCode {
-    StatusCode::OK
+/// `/healthz` and `/health`: the process runs. Asks nobody.
+pub async fn healthz() -> &'static str {
+    "ok"
 }
 
 /// `/readyz`: this copy can take requests: its database answers, and it isn't stopping. Never asks
@@ -38,7 +38,10 @@ pub async fn not_ready(state: &AppState) -> Option<String> {
         .execute(&state.pool)
         .await
         .err()
-        .map(|e| format!("database unavailable: {e}"))
+        .map(|e| {
+            tracing::warn!(error = %e, "the database doesn't answer, so this copy isn't ready");
+            "database unavailable".into()
+        })
 }
 
 pub async fn negotiate(Extension(versions): Extension<Arc<Registry>>, headers: HeaderMap) -> AppResult<Response> {
