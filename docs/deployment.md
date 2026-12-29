@@ -2,10 +2,9 @@
 
 How the pieces ship:
 
-- the service, since 2026-12-25 on a shared machine described in
-  [`deploy/shared-host/README.md`](../deploy/shared-host/README.md). The AWS stack in
-  [`deploy/aws/README.md`](../deploy/aws/README.md) (`deploy/aws/standalone.yaml`: one ARM64 EC2 host with
-  Caddy in front and a private RDS PostgreSQL 17) is the previous setup;
+- the service, as pods in the cluster of Team of Silicons ([`deploy/pods/README.md`](../deploy/pods/README.md),
+  [`deploy/pod.yaml`](../deploy/pod.yaml)): `.github/workflows/backend.yml` tests and stores the image on `staging`
+  and releases it on `main`;
 - the website, on Vercel;
 - the `extend` CLI, through Silicon Apps, which installs it and keeps it up to date;
 - the device apps, on the [releases page](https://github.com/teamofsilicons/silicon-extend/releases).
@@ -16,19 +15,17 @@ The production switch from Extend 3 to Extend 4 has its own runbook:
 
 ## Service (`backend.extend.teamofsilicons.com`)
 
-- Images: `docker build -t silicon-extend .` for pods (`/server serve`, port 8080, `/healthz` and `/readyz`;
-  `deploy/pods/README.md`), and `docker build -f deploy/aws/Dockerfile .` for the single server
-  (`extend-service serve`, port 8080, healthcheck `/ready`). Both set `EXTEND_ENVIRONMENT=production` and carry `LICENSE`,
-  `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` in `/usr/share/doc/silicon-extend/`. Run `extend-service migrate` before each release starts: `serve` changes no tables, and
+- Image: `docker build -t silicon-extend .` (`/server serve`, port 8080, `/healthz` and `/readyz`;
+  `deploy/pods/README.md`). It sets `EXTEND_ENVIRONMENT=production` and carries `LICENSE`, `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` in `/usr/share/doc/silicon-extend/`. Run `/server migrate` before each release starts: `serve` changes no tables, and
   says so and stops when the database is older than it needs. Migrations only add things, so the version
   still running keeps working.
 - **Run as many copies as you like** on one database (see [operations.md](operations.md) and
   `deploy/pods/README.md`). More than one needs `EXTEND_UPLOADS_BUCKET`. Whatever terminates HTTPS in
-  front of them (a load balancer, or Caddy on the host as in `deploy/aws/`) needs a WebSocket idle
+  front of them (a load balancer) needs a WebSocket idle
   timeout ≥ 60 s (the service pings every 15 s), and its address in `TRUSTED_PROXY_NETWORKS`.
 - Stopping (`SIGTERM`) takes as long as the commands that still run, at most `EXTEND_STOP_LIMIT_S`
   (330 s); with none running, about 3 s. Give the process that long before killing it.
-- PostgreSQL 17 (CI runs 17.9). Extend's data is in the `extend` schema (and `extend_global`). Since
+- PostgreSQL 17 or newer (CI runs 18). Extend's data is in the `extend` schema (and `extend_global`). Since
   4.0 there are no test environments; the `extend_test_<uuid>` schemas older versions made stay until
   a manual cleanup drops them.
 - Files a device sends wait for seconds in the S3 bucket `EXTEND_UPLOADS_BUCKET` before they go to

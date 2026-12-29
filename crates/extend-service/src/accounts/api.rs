@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use extend_protocol::ErrorCode;
 use silicon_accounts_client::{
-    AccountSummary, AccountsClient, AppUser, Introspection, IssueAppVerification, IssueUserVerification, IssuedProof,
-    Jwks, ProofRef, UsersQuery,
+    AccountSummary, AccountsClient, AppUser, EventFeed, EventReceiver, Introspection, IssueAppVerification,
+    IssueUserVerification, IssuedProof, Jwks, ProofRef, TokenChecker, UsersQuery,
 };
 
 use crate::error::{AppError, AppResult};
@@ -19,6 +19,17 @@ pub trait AccountsApi: Send + Sync {
     async fn jwks(&self) -> AppResult<Jwks>;
     /// `POST /v1/oauth/introspect` with Extend's app credentials.
     async fn introspect(&self, token: &str) -> AppResult<Introspection>;
+    /// Checks whether `token` is still active; when `live` is false, a remembered answer from
+    /// [`TokenChecker`] may be reused while the sign-out feed is live.
+    async fn check(&self, token: &str, live: bool) -> AppResult<Introspection> {
+        let _ = live;
+        self.introspect(token).await
+    }
+    /// Stream receiver for Silicon Accounts' `account_events` feed, when talking to a real
+    /// Silicon Accounts server.
+    fn event_receiver(&self, _receiver: &str) -> Option<EventReceiver> {
+        None
+    }
     /// `GET /v1/accounts/{uuid}`; `None` when Accounts knows no such account.
     async fn lookup(&self, uuid: &str) -> AppResult<Option<AccountSummary>>;
     /// `GET /v1/accounts/by-id/{id}` (current ids only); `None` when no account has that id.
@@ -50,6 +61,7 @@ const ACCOUNTS_TELEMETRY_HEADER: &str = "X-Accounts-Telemetry";
 /// The official client against a real Silicon Accounts, with Extend's app credentials.
 pub struct SdkApi {
     client: AccountsClient,
+    checker: TokenChecker,
     /// For the one call the client crate can't make safely: a proof refresh with an
     /// `Idempotency-Key` derived from the refresh token (so a lost answer can be retried without
     /// tripping reuse detection, which would revoke the proof).
@@ -69,8 +81,10 @@ impl SdkApi {
             .user_agent(concat!("silicon-extend/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| anyhow::anyhow!("SILICON_ACCOUNTS_BACKEND_URL {api_url:?}: {}", e.message()))?;
+        let checker = TokenChecker::new(client.clone(), app_id, app_secret);
         Ok(Self {
             client,
+            checker,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
                 .user_agent(concat!("silicon-extend/", env!("CARGO_PKG_VERSION")))
@@ -168,6 +182,31 @@ impl AccountsApi for SdkApi {
             .introspect(token)
             .await
             .map_err(|e| accounts_error("checking that a sign-in is still active", &e))
+    }
+
+    async fn check(&self, token: &str, live: bool) -> AppResult<Introspection> {
+        let answer = if live {
+            self.checker.check_live(token).await
+        } else {
+            self.checker.check(token).await
+        }
+        .map_err(|e| accounts_error("checking that a sign-in is still active", &e))?;
+        if answer.active {
+            return Ok(answer);
+        }
+        // The checker also says no without asking, when it hasn't read a new signing key yet. Nobody is
+        // refused, and no command stopped, unless Accounts itself says so.
+        self.introspect(token).await
+    }
+
+    fn event_receiver(&self, receiver: &str) -> Option<EventReceiver> {
+        Some(EventReceiver::new(
+            self.client.clone(),
+            &self.app_id,
+            &self.app_secret,
+            EventFeed::AccountEvents,
+            receiver,
+        ))
     }
 
     async fn lookup(&self, uuid: &str) -> AppResult<Option<AccountSummary>> {

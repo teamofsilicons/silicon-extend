@@ -77,6 +77,13 @@ pub enum Out {
     Reconnect,
 }
 
+/// What access re-check an announcement asks running commands to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecheckTarget {
+    Device(String),
+    Account(String),
+}
+
 /// What other copies announce (ids only, never content).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -87,6 +94,8 @@ pub enum Event {
     Work,
     /// Notifications may have been missed: look for yourself.
     Look,
+    /// Access on a device or for an account may have changed: matching commands re-check now.
+    RecheckAccess(RecheckTarget),
 }
 
 struct Conn {
@@ -1144,6 +1153,22 @@ impl Hub {
         self.notify(EVERYONE, &format!("ended {session}")).await;
     }
 
+    /// Tells every copy, this one first, to re-check running commands on `device_id`.
+    pub async fn recheck_device(&self, device_id: &str) {
+        let _ = self
+            .events
+            .send(Event::RecheckAccess(RecheckTarget::Device(device_id.to_owned())));
+        self.notify(EVERYONE, &format!("recheck device {device_id}")).await;
+    }
+
+    /// Tells every copy, this one first, to re-check running commands of `uuid`.
+    pub async fn recheck_account(&self, uuid: &str) {
+        let _ = self
+            .events
+            .send(Event::RecheckAccess(RecheckTarget::Account(uuid.to_owned())));
+        self.notify(EVERYONE, &format!("recheck account {uuid}")).await;
+    }
+
     /// Something may be due earlier than whoever does the timed work plans to look.
     pub async fn look_for_work(&self) {
         let _ = self.events.send(Event::Work);
@@ -1191,6 +1216,16 @@ impl Hub {
             }
             (Some("work"), ..) => {
                 let _ = self.events.send(Event::Work);
+            }
+            (Some("recheck"), Some("device"), Some(device), ..) => {
+                let _ = self
+                    .events
+                    .send(Event::RecheckAccess(RecheckTarget::Device(device.to_owned())));
+            }
+            (Some("recheck"), Some("account"), Some(uuid), ..) => {
+                let _ = self
+                    .events
+                    .send(Event::RecheckAccess(RecheckTarget::Account(uuid.to_owned())));
             }
             _ => {}
         }

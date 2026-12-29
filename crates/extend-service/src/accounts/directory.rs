@@ -149,7 +149,7 @@ impl Directory {
     }
 
     /// The row as it is in the database now, for deciding who may do what.
-    async fn fresh(&self, uuid: &str) -> AppResult<Option<AccountRow>> {
+    pub(crate) async fn fresh(&self, uuid: &str) -> AppResult<Option<AccountRow>> {
         let row: Option<AccountRow> = sqlx::query_as(sql!("SELECT {COLUMNS} FROM {} WHERE uuid = $1", self.table))
             .bind(uuid)
             .fetch_optional(&self.pool)

@@ -15,7 +15,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/devices?scope=mine&limit=10&include_removed=true"
+    "path": "/v1/devices?scope=mine&limit=10&include_removed=true"
   },
   "response": {
     "non_null": [

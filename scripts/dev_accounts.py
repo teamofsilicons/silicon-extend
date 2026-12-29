@@ -312,7 +312,7 @@ def wait_until(probe, seconds, what, log=None, alive=None):
 
 
 def ready(url):
-    """Whether `url` answers 2xx (extend-service's /ready is 204, the stand-in's 200)."""
+    """Whether `url` answers 2xx."""
     try:
         status, _ = http("GET", url, timeout=2)
     except Failure:
@@ -465,7 +465,7 @@ def start_service(cfg):
     if running(cfg, "extend-service"):
         return False
     start(cfg, "extend-service", [cfg.binary("extend-service"), "serve"], cfg.service_env(), cfg.api_port)
-    wait_until(lambda: ready(f"{cfg.api_url}/ready"), 60, "extend-service", cfg.dir / "logs/extend-service.log",
+    wait_until(lambda: ready(f"{cfg.api_url}/readyz"), 60, "extend-service", cfg.dir / "logs/extend-service.log",
                lambda: running(cfg, "extend-service"))
     return True
 

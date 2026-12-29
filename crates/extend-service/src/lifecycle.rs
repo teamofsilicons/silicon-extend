@@ -21,14 +21,21 @@ use std::time::Duration;
 
 use extend_protocol::ErrorCode;
 use extend_protocol::model::{EndReason, MemberKind, WakeEndReason};
-use silicon_accounts_client::{AppUser, WebhookEvent, WebhookPayload};
+use silicon_accounts_client::{AppUser, Received, WebhookEvent, WebhookPayload};
 use time::OffsetDateTime;
 
 use crate::db::World;
 use crate::domain::{self, GrantEnd, RevokeScope};
 use crate::error::{AppError, AppResult};
+use crate::hub::Phase;
 use crate::lease::Lease;
-use crate::state::AppState;
+use crate::state::{AppState, Shared};
+
+/// Shared receiver name for Silicon Accounts' `account_events` stream across all copies of Extend.
+pub const EVENT_RECEIVER_NAME: &str = "main";
+/// How long to wait before retrying after Accounts refuses the event stream (e.g. 409 before a
+/// stream subscription is registered).
+const STREAM_REFUSED_PAUSE: Duration = Duration::from_secs(60);
 
 /// The account an event is about.
 fn account_of(event: &WebhookEvent) -> Option<&str> {
@@ -148,6 +155,14 @@ async fn apply(state: &AppState, world: &World, event: &WebhookEvent) -> AppResu
             if let Some(prev) = previous.filter(|p| Some(p.as_str()) != to.map(|t| t.0)) {
                 custodian_changed(state, world, &d.uuid, &prev).await?;
             }
+            if to.is_none() {
+                let system = domain::system_member();
+                let ended =
+                    domain::end_silicon_sessions(state, world, &d.uuid, Some(at), EndReason::AccessRemoved, &system)
+                        .await?;
+                tracing::info!(uuid = %d.uuid, sessions = ?ended, "Silicon has no custodian; ended its sessions");
+            }
+            state.hub.recheck_account(&d.uuid).await;
         }
         WebhookPayload::MembershipSignedOut(d) => {
             if d.reason.as_deref() == Some("app_revoked") {
@@ -179,10 +194,11 @@ async fn apply(state: &AppState, world: &World, event: &WebhookEvent) -> AppResu
 }
 
 /// One sign-in of an account at Extend ended (a logout): the proofs Extend holds for it end, and
-/// what it runs ends: a Silicon's sessions (`silicon_logged_out`), or the sessions of the Silicons
-/// a Carbon gave access to through their own pairs (`access_removed`, never another Carbon's
-/// side). With `started_before`, sessions started later are left alone. Tokens stay valid: the
-/// account may be signed in elsewhere. Returns the sessions it ended.
+/// what it runs ends: a Silicon's sessions (`silicon_logged_out`), or for a Carbon both the
+/// sessions of the Silicons they gave access to through their own pairs (`access_removed`, never
+/// another Carbon's side) and the Carbon's own sessions on organization devices. With
+/// `started_before`, sessions started later are left alone. Tokens stay valid: the account may be
+/// signed in elsewhere. Returns the sessions it ended.
 pub async fn logged_out(
     state: &AppState,
     world: &World,
@@ -197,15 +213,21 @@ pub async fn logged_out(
         Some(MemberKind::Silicon) => {
             domain::end_silicon_sessions(state, world, uuid, started_before, EndReason::SiliconLoggedOut, actor).await
         }
-        Some(MemberKind::Carbon) => {
-            domain::end_carbon_side(state, world, uuid, started_before, EndReason::AccessRemoved, actor).await
+        Some(MemberKind::Carbon) | None => {
+            let mut ended =
+                domain::end_carbon_side(state, world, uuid, started_before, EndReason::AccessRemoved, actor).await?;
+            ended.extend(
+                domain::end_silicon_sessions(state, world, uuid, started_before, EndReason::SiliconLoggedOut, actor)
+                    .await?,
+            );
+            Ok(ended)
         }
-        None => Ok(Vec::new()),
     }
 }
 
 /// The account's sign-ins at Extend ended: tokens issued before `at` are refused, its running work
-/// ends, and the proofs Extend held for it end. Pairs and grants stay.
+/// ends, and the proofs Extend held for it end. Pairs and grants stay. So do sessions started after
+/// `at`: the event may arrive late, when the account has signed in again.
 pub async fn access_ended(state: &AppState, world: &World, uuid: &str, at: OffsetDateTime) -> AppResult<()> {
     let directory = &state.accounts.directory;
     let kind = directory.get(uuid).await?.map(|r| r.kind());
@@ -216,7 +238,8 @@ pub async fn access_ended(state: &AppState, world: &World, uuid: &str, at: Offse
     match kind {
         Some(MemberKind::Silicon) => {
             let ended =
-                domain::end_silicon_sessions(state, world, uuid, None, EndReason::SiliconLoggedOut, &system).await?;
+                domain::end_silicon_sessions(state, world, uuid, Some(at), EndReason::SiliconLoggedOut, &system)
+                    .await?;
             crate::wake::withdraw(
                 state,
                 world,
@@ -227,13 +250,114 @@ pub async fn access_ended(state: &AppState, world: &World, uuid: &str, at: Offse
             stop_pending_requests(state, world, uuid, "The Silicon signed out of Extend before delivery.").await?;
             tracing::info!(uuid, sessions = ?ended, "ended the Silicon's sessions");
         }
-        Some(MemberKind::Carbon) => {
-            let ended = domain::end_carbon_side(state, world, uuid, None, EndReason::AccessRemoved, &system).await?;
-            tracing::info!(uuid, sessions = ?ended, "ended the sessions on the Carbon's pairs");
+        Some(MemberKind::Carbon) | None => {
+            let mut ended =
+                domain::end_carbon_side(state, world, uuid, Some(at), EndReason::AccessRemoved, &system).await?;
+            ended.extend(
+                domain::end_silicon_sessions(state, world, uuid, Some(at), EndReason::SiliconLoggedOut, &system)
+                    .await?,
+            );
+            tracing::info!(uuid, sessions = ?ended, "ended the Carbon's sessions and the sessions on their pairs");
         }
-        None => tracing::info!(uuid, "Extend never saw this account; recorded the sign-out only"),
     }
     Ok(())
+}
+
+/// Receives Silicon Accounts' `account_events` stream on the copy that holds the
+/// `"accounts-events"` lease, passing each event into [`receive`] and running [`catch_up`] on
+/// `Reset`. Stops cleanly when this copy enters stopping phase so another copy takes over at once.
+pub fn spawn_receiver(state: Shared) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let Some(receiver) = state.accounts.api().event_receiver(EVENT_RECEIVER_NAME) else {
+            return;
+        };
+        let mut phases = state.hub.phases();
+        while *phases.borrow_and_update() == Phase::Running {
+            let wait = match Lease::try_take(&state.pool, state.hub.copy_id, "accounts-events").await {
+                Ok(Ok(lease)) => {
+                    let pause = run_stream(&state, &receiver, &lease, &mut phases).await;
+                    lease.release().await;
+                    if *phases.borrow() != Phase::Running {
+                        return;
+                    }
+                    pause
+                }
+                Ok(Err(left)) => left.clamp(Duration::from_secs(1), Duration::from_secs(15)),
+                Err(sqlx_closed) if state.pool.is_closed() => {
+                    tracing::debug!(error = %sqlx_closed, "Accounts event receiver ends with the database pool");
+                    return;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "taking the Accounts event stream lease failed");
+                    Duration::from_secs(5)
+                }
+            };
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                _ = phases.changed() => {}
+            }
+        }
+    })
+}
+
+async fn run_stream(
+    state: &Shared,
+    receiver: &silicon_accounts_client::EventReceiver,
+    lease: &Lease,
+    phases: &mut tokio::sync::watch::Receiver<Phase>,
+) -> Duration {
+    let world = World::production();
+    let unfinished = std::sync::Arc::new(tokio::sync::Mutex::new(HashSet::new()));
+    let lease_lost = async {
+        while lease.held() {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    };
+    let stopping = async {
+        let _ = phases.wait_for(|p| *p != Phase::Running).await;
+    };
+    let running = receiver.run(|received| {
+        let state = state.clone();
+        let world = world.clone();
+        let unfinished = unfinished.clone();
+        async move {
+            match received {
+                Received::Event(ev) => {
+                    let bytes = match serde_json::to_vec(&ev.data) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            tracing::error!(cursor = ev.id, error = %e, "could not serialize Accounts stream event");
+                            return Ok(());
+                        }
+                    };
+                    match silicon_accounts_client::parse_webhook(&bytes) {
+                        Ok(event) => receive(&state, &event).await,
+                        Err(e) => {
+                            tracing::error!(cursor = ev.id, event_type = %ev.event_type, error = %e, "Accounts stream event could not be parsed; skipped");
+                            Ok(())
+                        }
+                    }
+                }
+                Received::Reset => {
+                    let mut unfinished = unfinished.lock().await;
+                    catch_up(&state, &world, &mut unfinished).await.map(|_| ())
+                }
+                _ => Ok(()),
+            }
+        }
+    });
+    tokio::select! {
+        refused = running => {
+            tracing::warn!(
+                code = %refused.code(),
+                message = %refused.message(),
+                "Silicon Accounts refused the account_events stream; retrying in 60 s (the webhook remains active)"
+            );
+            STREAM_REFUSED_PAUSE
+        }
+        () = lease_lost => Duration::from_secs(1),
+        () = stopping => Duration::ZERO,
+    }
 }
 
 /// Asks Silicon Accounts which accounts are deleted or took Extend's access away, and does for each

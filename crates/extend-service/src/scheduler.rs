@@ -252,8 +252,8 @@ async fn slow(state: &AppState, world: &World, deletions: &mut Backoff) -> crate
     Ok(())
 }
 
-/// When to try failed file deletions again: 1 minute after the first failure, doubling up to an
-/// hour. Kept in memory; after a restart every kept row is simply tried again.
+/// When to try failed file deletions again: 1 minute after the first failure, doubling up to a
+/// day. Kept in memory; after a restart every kept row is simply tried again.
 #[derive(Debug)]
 pub struct Backoff {
     first: Duration,
@@ -263,7 +263,7 @@ pub struct Backoff {
 
 impl Default for Backoff {
     fn default() -> Self {
-        Self::new(Duration::from_secs(60), Duration::from_secs(3600))
+        Self::new(Duration::from_secs(60), Duration::from_secs(86_400))
     }
 }
 
@@ -324,8 +324,8 @@ impl Backoff {
 pub async fn self_destruct(state: &AppState, world: &World, backoff: &mut Backoff) -> crate::error::AppResult<usize> {
     backoff.prune();
     let waiting = backoff.waiting(world);
-    let due: Vec<(Uuid, String)> = sqlx::query_as(sql!(
-        "SELECT file_id, created_by FROM {} WHERE NOT permanent AND self_destruct_at <= now() AND NOT (file_id = ANY($1))
+    let due: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(sql!(
+        "SELECT file_id, device_id, created_by, name, url FROM {} WHERE NOT permanent AND self_destruct_at <= now() AND NOT (file_id = ANY($1))
          ORDER BY self_destruct_at LIMIT 100",
         world.t("files")
     ))
@@ -333,7 +333,7 @@ pub async fn self_destruct(state: &AppState, world: &World, backoff: &mut Backof
     .fetch_all(&state.pool)
     .await?;
     let mut deleted = 0;
-    for (file_id, creator) in due {
+    for (file_id, device_id, creator, name, url) in due {
         match state.files.destroy(&creator, file_id).await {
             Ok(()) => {
                 sqlx::query(sql!("DELETE FROM {} WHERE file_id = $1", world.t("files")))
@@ -346,6 +346,35 @@ pub async fn self_destruct(state: &AppState, world: &World, backoff: &mut Backof
             }
             Err(e) => {
                 let (tries, wait) = backoff.failed(world, file_id);
+                if tries == 1 {
+                    let already_told: bool = sqlx::query_scalar(sql!(
+                        "SELECT EXISTS (SELECT 1 FROM {} WHERE device_id = $1 AND action = 'file_delete_pending' AND details->>'file_id' = $2)",
+                        world.t("activity")
+                    ))
+                    .bind(&device_id)
+                    .bind(file_id.to_string())
+                    .fetch_one(&state.pool)
+                    .await
+                    .unwrap_or(false);
+                    if !already_told {
+                        domain::log(
+                            state,
+                            world,
+                            &device_id,
+                            &domain::system_member(),
+                            "file_delete_pending",
+                            None,
+                            serde_json::json!({
+                                "file_id": file_id,
+                                "name": name,
+                                "url": url,
+                                "reason": e.0.message,
+                                "hint": e.0.hint,
+                            }),
+                        )
+                        .await;
+                    }
+                }
                 tracing::warn!(
                     file_id = %file_id,
                     created_by = creator,

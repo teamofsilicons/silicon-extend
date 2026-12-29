@@ -25,7 +25,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "POST",
-    "path": "/api/v2/devices/{device_id}/wake-requests/answer"
+    "path": "/v1/devices/{device_id}/wake-requests/answer"
   },
   "response": {
     "non_null": [

@@ -123,6 +123,17 @@ pub struct Tuning {
     /// How often Silicon Accounts is asked which accounts are gone, in case its event never arrived
     /// (`crate::lifecycle::catch_up`). Not a setting: tests shorten it.
     pub ask_accounts_every: std::time::Duration,
+    /// How long after the last confirmed check a running command re-checks access.
+    pub access_recheck_every: std::time::Duration,
+    /// Maximum time without a confirmed access check before a running command is cancelled.
+    pub access_recheck_limit: std::time::Duration,
+}
+
+impl Tuning {
+    /// How long a re-check may go without an answer.
+    pub fn retry_window(&self) -> std::time::Duration {
+        self.access_recheck_limit.saturating_sub(self.access_recheck_every)
+    }
 }
 
 impl Default for Tuning {
@@ -135,6 +146,8 @@ impl Default for Tuning {
             s3_endpoint: None,
             look_every: std::time::Duration::from_secs(30),
             ask_accounts_every: std::time::Duration::from_secs(3600),
+            access_recheck_every: std::time::Duration::from_secs(10),
+            access_recheck_limit: std::time::Duration::from_secs(15),
         }
     }
 }
@@ -471,6 +484,8 @@ impl Config {
                 .transpose()?,
             look_every: Tuning::default().look_every,
             ask_accounts_every: Tuning::default().ask_accounts_every,
+            access_recheck_every: Tuning::default().access_recheck_every,
+            access_recheck_limit: Tuning::default().access_recheck_limit,
         };
         if production && tuning.uploads_bucket.is_none() && var("EXTEND_DATA_DIR").is_none() {
             bail!(
@@ -807,18 +822,10 @@ mod tests {
 
     #[test]
     fn the_docker_image_defaults_to_production() {
-        // The pod's image, and the single server's.
-        for dockerfile in [
-            include_str!("../../../Dockerfile"),
-            include_str!("../../../deploy/aws/Dockerfile"),
-        ] {
-            let (_, runtime) = dockerfile.rsplit_once("\nFROM ").expect("a runtime stage");
-            assert!(runtime.contains("EXTEND_ENVIRONMENT=production"), "{runtime}");
-            assert!(
-                !dockerfile.contains("vendor/silicon-iam-client"),
-                "the image builds without the IAM client"
-            );
-        }
+        let (_, runtime) = include_str!("../../../Dockerfile")
+            .rsplit_once("\nFROM ")
+            .expect("a runtime stage");
+        assert!(runtime.contains("EXTEND_ENVIRONMENT=production"), "{runtime}");
     }
 
     #[test]

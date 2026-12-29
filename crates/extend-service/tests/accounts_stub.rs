@@ -380,18 +380,16 @@ async fn introspection_and_lookups_use_extends_app_credentials() {
         .filter(|c| c.0 == "introspect")
         .count();
     assert_eq!(introspected, 1);
-    // Revocation applies to ordinary reads on the very next request.
-    stub.lock().unwrap().inactive.insert(ada.uuid.clone());
-    assert_eq!(common::api(&env, "GET", "/api/v2/me", &token, None).await.0, 401);
-    let (s, e) = common::api(&env, "PUT", "/api/v2/ting-registration", &token, None).await;
-    assert_eq!((s, e["data"]["code"].as_str()), (401, Some("token_expired")), "{e}");
-    stub.lock().unwrap().inactive.clear();
-    env.state.accounts.forget(&ada.uuid).await;
     // Lookups by id: a Silicon with its custodian; an id nobody has.
     let (s, a) = common::api(&env, "GET", "/api/v2/accounts/lookup?id=si:scout", &token, None).await;
     assert_eq!((s, a["data"]["type"].as_str()), (200, Some("silicon")), "{a}");
     let (s, e) = common::api(&env, "GET", "/api/v2/accounts/lookup?id=si:nobody", &token, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (422, Some("invalid_input")), "{e}");
+    // After a sign-out the next change is refused at once, and with it every read of that token.
+    stub.lock().unwrap().inactive.insert(ada.uuid.clone());
+    let (s, e) = common::api(&env, "PUT", "/api/v2/ting-registration", &token, None).await;
+    assert_eq!((s, e["data"]["code"].as_str()), (401, Some("token_expired")), "{e}");
+    assert_eq!(common::api(&env, "GET", "/api/v2/me", &token, None).await.0, 401);
 }
 
 #[tokio::test]

@@ -15,26 +15,13 @@ use crate::error::{AppError, AppResult};
 use crate::state::{AppState, Shared};
 use crate::versions::{Lifecycle, Registry, path_major};
 
-/// `/live`: the process runs. Asks nobody.
-pub async fn live() -> StatusCode {
-    StatusCode::NO_CONTENT
+/// `/healthz` and `/health`: the process runs. Asks nobody.
+pub async fn healthz() -> &'static str {
+    "ok"
 }
 
-/// `/healthz`: the process runs, with the status expected by the load balancer.
-pub async fn healthz() -> StatusCode {
-    StatusCode::OK
-}
-
-/// `/ready`: this copy can take requests: its database answers, and it isn't stopping. Never asks
+/// `/readyz`: this copy can take requests: its database answers, and it isn't stopping. Never asks
 /// Silicon Accounts: a problem there must not take every copy out.
-pub async fn ready(State(state): State<Shared>) -> Response {
-    match not_ready(&state).await {
-        None => StatusCode::NO_CONTENT.into_response(),
-        Some(why) => (StatusCode::SERVICE_UNAVAILABLE, why).into_response(),
-    }
-}
-
-/// `/readyz`: the load balancer's readiness probe, with a 200 for a ready copy.
 pub async fn readyz(State(state): State<Shared>) -> Response {
     match not_ready(&state).await {
         None => (StatusCode::OK, "ok").into_response(),
@@ -51,7 +38,10 @@ pub async fn not_ready(state: &AppState) -> Option<String> {
         .execute(&state.pool)
         .await
         .err()
-        .map(|e| format!("database unavailable: {e}"))
+        .map(|e| {
+            tracing::warn!(error = %e, "the database doesn't answer, so this copy isn't ready");
+            "database unavailable".into()
+        })
 }
 
 pub async fn negotiate(Extension(versions): Extension<Arc<Registry>>, headers: HeaderMap) -> AppResult<Response> {
