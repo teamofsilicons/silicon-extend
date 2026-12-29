@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0
+
+- The welcome frame can say in `next_s` when the device is to be heard from next. An older device or service leaves it out.
+
 ## 2.2.0
 
 - `endpoints`: every teamofsilicons.com address Extend uses, and the names of the variables that
