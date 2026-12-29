@@ -15,9 +15,9 @@ export interface DownloadRelease {
 /** Desktop downloads retain the stable names in the latest full app release. Android patches
  * have their own tag so publishing an APK does not replace the desktop release or its checksums. */
 const DESKTOP_RELEASE: DownloadRelease = {
-  version: "1.2.0",
-  url: `${LINKS.repository}/releases/tag/v1.2.0`,
-  assetsUrl: `${LINKS.repository}/releases/download/v1.2.0`,
+  version: "1.3.0",
+  url: `${LINKS.repository}/releases/tag/v1.3.0`,
+  assetsUrl: `${LINKS.repository}/releases/download/v1.3.0`,
 };
 const ANDROID_RELEASE: DownloadRelease = {
   version: "1.2.0",
@@ -66,7 +66,7 @@ export const DOWNLOADS: Record<Platform, Download> = {
     app: "Silicon Extend for Mac",
     href: "/download/mac",
     note: "A menu bar app for Macs with Apple silicon. Unzip it and move Silicon Extend to Applications.",
-    files: [{ label: "Mac, Apple silicon (.zip)", name: "Silicon-Extend-1.2.0-macos-arm64.zip" }],
+    files: [{ label: "Mac, Apple silicon (.zip)", name: "Silicon-Extend-1.3.0-macos-arm64.zip" }],
   },
   windows: {
     platform: "windows",
@@ -75,8 +75,8 @@ export const DOWNLOADS: Record<Platform, Download> = {
     href: "/download/windows",
     note: "A system tray app. Unzip it and run extend-agent.exe. This is a preview: it isn't signed yet, so Windows SmartScreen warns before it runs.",
     files: [
-      { label: "Windows x64 (.zip)", name: "Silicon-Extend-1.2.0-windows-x64.zip" },
-      { label: "Windows on Arm (.zip)", name: "Silicon-Extend-1.2.0-windows-arm64.zip" },
+      { label: "Windows x64 (.zip)", name: "Silicon-Extend-1.3.0-windows-x64.zip" },
+      { label: "Windows on Arm (.zip)", name: "Silicon-Extend-1.3.0-windows-arm64.zip" },
     ],
   },
   linux: {
@@ -86,10 +86,10 @@ export const DOWNLOADS: Record<Platform, Download> = {
     href: "/download/linux",
     note: "A .deb for Ubuntu 24.04, Debian 13 and newer, or a tarball for other distributions with glibc 2.39 or later.",
     files: [
-      { label: "Debian/Ubuntu x64 (.deb)", name: "silicon-extend_1.2.0_amd64.deb" },
-      { label: "Debian/Ubuntu arm64 (.deb)", name: "silicon-extend_1.2.0_arm64.deb" },
-      { label: "Linux x64 (.tar.gz)", name: "silicon-extend-1.2.0-linux-x64.tar.gz" },
-      { label: "Linux arm64 (.tar.gz)", name: "silicon-extend-1.2.0-linux-arm64.tar.gz" },
+      { label: "Debian/Ubuntu x64 (.deb)", name: "silicon-extend_1.3.0_amd64.deb" },
+      { label: "Debian/Ubuntu arm64 (.deb)", name: "silicon-extend_1.3.0_arm64.deb" },
+      { label: "Linux x64 (.tar.gz)", name: "silicon-extend-1.3.0-linux-x64.tar.gz" },
+      { label: "Linux arm64 (.tar.gz)", name: "silicon-extend-1.3.0-linux-arm64.tar.gz" },
     ],
   },
 };

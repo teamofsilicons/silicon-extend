@@ -1073,7 +1073,7 @@ async def multi_scenario(sc: Scenario):
     tv = hello.get("os") == "android_tv"
     sc.check("hello.features has setup_retry", "setup_retry" in (hello.get("features") or []), hello.get("features"))
     sc.check("hello sends no engine version (this app runs no engine)", "engine_version" not in hello and "agent_device_version" not in hello, sorted(hello))
-    sc.check("hello.app_version is 1.1.0", hello.get("app_version") == "1.1.0", hello.get("app_version"))
+    sc.check("hello.app_version is 1.3.0", hello.get("app_version") == "1.3.0", hello.get("app_version"))
     await wait_for(lambda: a.awakes, 5)
     aw = a.awakes[0] if a.awakes else None
     sc.check("awake right after hello, with run and seq", aw is not None and aw.get("run") and isinstance(aw.get("seq"), int), aw)

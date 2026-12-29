@@ -85,6 +85,9 @@ pub async fn accept_webp(command: &str, attachment: &Path) {
     .await;
 }
 
+/// The most pixels a side of a WebP picture can have.
+const WEBP_SIDE: u32 = 16_383;
+
 struct Pixels {
     data: Vec<u8>,
     width: u32,
@@ -96,6 +99,10 @@ fn webp_of(png: &[u8]) -> Option<Vec<u8>> {
     let mut decoder = png::Decoder::new(Cursor::new(png));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
+    // The encoder for Windows would go one further, and libwebp, which most programs open WebP with, couldn't read it.
+    if reader.info().width.max(reader.info().height) > WEBP_SIDE {
+        return None;
+    }
     let mut data = vec![0; reader.output_buffer_size()?];
     let frame = reader.next_frame(&mut data).ok()?;
     data.truncate(frame.buffer_size());

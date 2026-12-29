@@ -131,8 +131,8 @@ by hand (`silicon-apps update extend` checks at once). A release is one `.tar.gz
 with an `apps.yaml` that lists only that target, the binary at `bin/extend` (`bin/extend.exe` on
 Windows) and `licences/`; the version is the CLI crate's (`crates/extend-cli/Cargo.toml`).
 
-**Build the archives.** Tag `cli-v<CLI version>` (a CLI-only release) or `v<workspace version>` (the
-whole product, desktop apps included) and push the tag; `.github/workflows/release.yml` builds the
+**Build the archives.** Tag `cli-v<CLI version>` and push the tag (a tag `v<workspace version>`, for the
+device apps, builds them too, at the version the CLI crate has then); `.github/workflows/release.yml` builds the
 six targets (Linux on Ubuntu 24.04, so the binaries need glibc 2.39 at most), checks each binary on
 the runner that built it, and packs the archives with `scripts/package-apps.sh`. Its artifact
 `extend-silicon-apps-release` holds `extend-<version>-<target>.tar.gz`, a `.sha256` for each and
@@ -176,34 +176,77 @@ on their next check.
 `cargo package --locked -p silicon-extend-protocol -p silicon-extend-client -p silicon-extend-cli`.
 For a CLI-only patch, change only `crates/extend-cli/Cargo.toml` (and `Cargo.lock`), tag
 `cli-v<version>`, publish only `silicon-extend-cli`, and create its GitHub release with
-`--latest=false` so the website's latest desktop and Android downloads keep pointing at the full app
-release.
+`--latest=false` so the releases page keeps showing the device apps' release as the latest. The website's
+downloads name their release tags, so they don't move by themselves.
 
 ## Device apps
 
 The device apps don't sign in to Silicon Accounts: they pair with a code and keep their own Extend
-device credential. Extend 4 didn't change what they speak to the service (`/api/v1/device…`,
-`/api/v1/enrollments…` and the WebSocket frames are unchanged), so installed apps keep working
-without an update; their next release carries Extend 4's wording (a pair is the Carbon's own, with
-no grouping to import it into). They stay on GitHub Releases and the website's download pages,
-because Silicon Apps distributes command-line apps.
+device credential. The device wire keeps its names (`/api/v1/device…`, `/api/v1/enrollments…` and the
+WebSocket frames), and what 1.3 adds to it is optional, so installed apps keep working without an
+update. Apps 1.2 that were installed fresh call `api.extend.teamofsilicons.com`: keep that name answering
+while any are in use. The apps stay on GitHub Releases and the website's download pages, because Silicon
+Apps distributes command-line apps.
 
-Android: `apps/android` builds the APK, package `com.teamofsilicons.extend` (`versionName` 1.1.2,
-`versionCode` 6 in `apps/android/app/build.gradle.kts`). A release APK is signed
+**Versions.** The Mac, Linux and Windows apps take the workspace version in `Cargo.toml` (1.3.0; run
+`cargo update --workspace --offline` after changing it, for `Cargo.lock`). Android has its own two numbers in
+`apps/android/app/build.gradle.kts`: `versionName` 1.3.0 and `versionCode` 8, which must grow with every
+release or Android refuses the update.
+
+**What the tag does.** Pushing `v1.3.0` starts `.github/workflows/release.yml`, which refuses a tag that
+isn't the workspace version. It publishes nothing: it creates no GitHub release and leaves only workflow
+artifacts:
+
+| Artifact | Files |
+|---|---|
+| `desktop-linux-x64` | `silicon-extend-1.3.0-linux-x64.tar.gz`, `silicon-extend_1.3.0_amd64.deb` |
+| `desktop-linux-arm64` | `silicon-extend-1.3.0-linux-arm64.tar.gz`, `silicon-extend_1.3.0_arm64.deb` |
+| `desktop-windows-x64` | `Silicon-Extend-1.3.0-windows-x64.zip` (not signed) |
+| `desktop-windows-arm64` | `Silicon-Extend-1.3.0-windows-arm64.zip` (not signed) |
+| `windows-native-verification-x64`, `-arm64` | Logs of the Windows checks: not for the release |
+| `extend-silicon-apps-release`, and one per CLI target | The `extend` CLI built again at its own version: not for the release |
+
+The CLI is built again because every `v` tag does it. If that CLI version is released already, don't upload
+those archives to Silicon Apps. The workflow doesn't build the Mac app or the Android app, and makes no
+checksum file for the device apps. To build only the Linux and Windows apps, for a rehearsal before the tag,
+start the workflow by hand: `gh workflow run release.yml --ref <branch> -f desktop_only=true`.
+
+**Release the device apps**, in this order:
+
+1. Merge the version, the notices and the release notes (`docs/releases/device-1.3.0.md`), and wait for CI.
+2. Run the rehearsal above on that commit.
+3. Tag the commit `v1.3.0`, push the tag and wait for the Linux and Windows jobs. Download their four
+   `desktop-*` artifacts.
+4. On a Mac with Apple silicon, from the same commit, build the Mac app with the Developer ID and the
+   notary profile ([`apps/desktop/README.md`](../apps/desktop/README.md)). Take only
+   `Silicon-Extend-1.3.0-macos-arm64.zip`. `-unnotarized` and `-adhoc` zips are for testing.
+5. From the same commit, build the Android app (`./gradlew :app:assembleRelease` in `apps/android`) with
+   `EXTEND_ANDROID_SIGNING_PROPERTIES` set, check it with `apksigner verify --min-sdk-version 26 --print-certs -v`
+   (v2 must be `true`, and the certificate the one of the release before, or no installed app can update),
+   and rename `app-release.apk` to `Silicon-Extend-Android-1.3.0.apk`. This needs no Mac.
+6. Install each app over the released one on a real device: it must stay paired.
+7. Put the seven desktop files in one folder, run `sha256sum *.zip *.tar.gz *.deb > SHA256SUMS` there
+   (`shasum -a 256` on a Mac), and create the GitHub release `v1.3.0` with the seven files and `SHA256SUMS`.
+8. Create the GitHub release `android-v1.3.0` on the same commit, with `--latest=false`, the APK and a
+   `SHA256SUMS` of its own. That tag starts no workflow.
+9. Only then change the website: the versions, the two release addresses and the file names in
+   `web/lib/product/downloads.ts`. The download pages link to exactly those names and to `SHA256SUMS` in each of the
+   two releases, so an earlier change gives broken links. Release the website and open every link.
+
+**Android signing.** The package is `com.teamofsilicons.extend`. A release APK is signed
 only when `EXTEND_ANDROID_SIGNING_PROPERTIES` names a properties file with `storeFile`,
 `storePassword`, `keyAlias` and `keyPassword` (a relative `storeFile` is resolved against
-`apps/android/app`); otherwise it is left unsigned, never debug-signed.
+`apps/android/app`); otherwise it is left unsigned (`app-release-unsigned.apk`), never debug-signed.
 
-Desktop: `apps/desktop` builds the macOS app bundle, the Linux tarball and `.deb`, and the Windows
-zip. Distribute only the Mac zip without a suffix (`Silicon-Extend-<version>-macos-<arch>.zip`),
-which `build-app.sh` produces only after Apple accepted the notarization and the ticket is stapled;
-`-unnotarized` and `-adhoc` zips are for testing. Releases use the existing Developer ID Application
-identity of Apple Developer team `LTBSK59BJ2`; the 1.1 Mac candidate is signed, notarized and stapled. Changing the
-signing identity can reset the Accessibility and Screen Recording grants Carbons gave the app.
-Windows x64 has been built and verified on Windows. Windows ARM64 has a manual terminal-only
-verification option because the hosted runner's privacy setup screen blocks the owned GUI fixture;
-an artifact from that option must disclose that its GUI behavior remains unverified. Default and
-tag-triggered Windows verification still requires both native fixtures.
+**Mac signing.** `build-app.sh` gives the zip its plain name only after Apple accepted the notarization and
+the ticket is stapled. Releases use the existing Developer ID Application identity of Apple Developer team
+`LTBSK59BJ2`. Changing the signing identity can reset the Accessibility and Screen Recording grants Carbons
+gave the app.
+
+**Windows checks.** A tag runs both native fixtures (window and terminal) on x64 and ARM64. If the ARM64
+runner's privacy setup screen blocks the window fixture, a run by hand with `windows_only`, `windows_arch=arm64`
+and `windows_verification=terminal-only` leaves it out; the release notes must then say that the window
+control of that package wasn't checked.
 
 ## Licences in what ships
 
@@ -214,5 +257,5 @@ and Windows packages ship `LICENSE`,
 `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` (every Rust crate's licence text, from
 `cargo about`); the Mac and Linux packages also ship the device engine's licence (the MIT licence of
 the project it is forked from, `vendor/extend-engine/LICENSE`) and Node.js's; the Android app shows
-its notices. The website serves `/licences.txt`, written by
-`web/scripts/gen-licences.mjs` on every build.
+its notices (`apps/android/tools/notices/generate_notices.py` writes them). The Mac and Linux apps also
+contain libwebp, whose licence is in `THIRD_PARTY_NOTICES.md`; that file lists the website's packages too.
