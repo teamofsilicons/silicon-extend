@@ -552,8 +552,8 @@ mod tests {
         let u = parse_service_url("http://127.0.0.1:8480").unwrap();
         assert_eq!(u.as_str(), "http://127.0.0.1:8480/");
         assert_eq!(
-            u.join("api/enrollments").unwrap().as_str(),
-            "http://127.0.0.1:8480/api/enrollments"
+            u.join("api/v1/enrollments").unwrap().as_str(),
+            "http://127.0.0.1:8480/api/v1/enrollments"
         );
         assert!(parse_service_url("ftp://x").is_err());
         assert!(parse_service_url("nope").is_err());

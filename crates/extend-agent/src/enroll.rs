@@ -1,7 +1,7 @@
 //! Pairing codes: get one, show it, follow its rotations, and wait for a Carbon to claim it
 //! (`docs/device-protocol.md` section 1). The same flow pairs the computer the first time and, with
 //! "Pair with another Carbon", adds a pair for another Carbon: that code is started with the
-//! credential of a live pair (`POST /api/device/enrollments`), so its pair joins this device.
+//! credential of a live pair (`POST /api/v1/device/enrollments`), so its pair joins this device.
 
 use std::time::Duration;
 
@@ -207,7 +207,7 @@ async fn enrollment_socket(
     expires_at: &mut Timestamp,
     shutdown: &CancellationToken,
 ) -> SocketEnd {
-    let url = service.ws_url(&format!("api/enrollments/{}/connect", created.enrollment_id));
+    let url = service.ws_url(&format!("api/v1/enrollments/{}/connect", created.enrollment_id));
     let auth = format!("Extend-Enrollment {}", created.enrollment_secret);
     let socket = tokio::select! {
         r = ws::connect(&url, &auth) => r,

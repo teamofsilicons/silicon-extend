@@ -183,7 +183,7 @@ pub(crate) async fn display_attachment(
         if same_origin(&state.cfg.public_url)
             && let Some(id) = url
                 .path()
-                .strip_prefix("/api/files/")
+                .strip_prefix("/api/v2/files/")
                 .or_else(|| url.path().strip_prefix("/api/v1/files/"))
                 .and_then(|s| s.strip_suffix("/content"))
                 .or_else(|| url.path().strip_prefix("/dev/files/"))
@@ -345,7 +345,7 @@ pub fn content_disposition(name: &str) -> String {
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
-/// A file's bytes (`GET /api/files/{file_id}/content`), for the Silicon that made it, the
+/// A file's bytes (`GET /api/v2/files/{file_id}/content`), for the Silicon that made it, the
 /// Carbon who owns its device, and the Silicon's custodian. They are read from Briefcase as the caller, so Briefcase's own
 /// sharing applies too. One `Range: bytes=` range is honoured (206, or 416 past the end).
 pub async fn content(

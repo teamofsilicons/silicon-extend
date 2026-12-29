@@ -8,7 +8,7 @@ package com.teamofsilicons.extend.core
  * recordings, logs or snapshot references while Extend may still keep the session. A session known
  * when the socket dropped is kept until one of these:
  * - it is announced again: it continues ([confirmed]);
- * - after reconnecting, `GET /api/device` shows another session or none in use: it ended while
+ * - after reconnecting, `GET /api/v1/device` shows another session or none in use: it ended while
  *   the device was away ([reconcile]);
  * - [graceMs] passes without either: Extend has certainly ended it for being offline ([expired]).
  */

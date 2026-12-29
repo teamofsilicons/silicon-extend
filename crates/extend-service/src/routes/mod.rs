@@ -1,11 +1,11 @@
 //! HTTP and WebSocket routes (`understanding/api.yaml`; the 4.0 review copy is
 //! `docs/migration/contracts/api.yaml`).
 //!
-//! - `/api/device…` and `/api/enrollments…`: the device wire installed Extend apps speak,
+//! - `/api/v1/device…` and `/api/v1/enrollments…`: the device wire installed Extend apps speak,
 //!   unchanged from 1.x (device credentials).
-//! - `/api/…`: everything a Carbon or a Silicon does, signed in with Silicon Accounts
+//! - `/api/v2/…`: everything a Carbon or a Silicon does, signed in with Silicon Accounts
 //!   (`Authorization: Bearer <access token>`). No Teams.
-//! - Any other `/api/…` route answers 410: it belonged to the Silicon IAM sign-in.
+//! - Any other `/api/v1/…` route answers 410: it belonged to the Silicon IAM sign-in.
 //! - `POST /webhooks/accounts`: Silicon Accounts' signed events.
 
 mod accounts;
@@ -44,102 +44,104 @@ use crate::error::{AppError, AppResult, REQUEST_ID};
 use crate::state::Shared;
 use crate::versions::Registry;
 
-/// The exact hint every retired `/api` account route gives.
+/// The exact hint every retired `/api/v1` account route gives.
 pub const UPDATE_HINT: &str = "silicon-apps update extend";
 
 const MAX_BODY_BYTES: usize = 16 << 20;
 
-/// Every current route is mounted under `/api`; legacy `/api` requests are retired explicitly.
+/// Every route, behind the version layer. Each API major is mounted under its own `/api/v{n}`
+/// prefix (see crate::versions).
 pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
     let api = Router::new()
-        // ── The device wire (current path, while protocol fields stay compatible) ──
-        .route("/api/enrollments", post(enroll::create))
+        // ── The device wire (API v1), unchanged for installed apps ──
+        .route("/api/v1/enrollments", post(enroll::create))
         .route(
-            "/api/enrollments/{enrollment_id}",
+            "/api/v1/enrollments/{enrollment_id}",
             get(enroll::get).delete(enroll::discard),
         )
-        .route("/api/enrollments/{enrollment_id}/connect", get(enroll::socket))
+        .route("/api/v1/enrollments/{enrollment_id}/connect", get(enroll::socket))
         .route(
-            "/api/device",
+            "/api/v1/device",
             get(device_app::me).patch(device_app::update).delete(device_app::revoke),
         )
         .route(
-            "/api/device/attachments/{device_id}",
+            "/api/v1/device/attachments/{device_id}",
             patch(device_app::update_attached),
         )
-        .route("/api/device/stop", post(device_app::stop))
-        .route("/api/device/enrollments", post(device_app::enrollments_create))
-        .route("/api/device/connect", get(device_app::socket))
-        .route("/api/device/artifacts/{upload_id}", put(device_app::upload))
+        .route("/api/v1/device/stop", post(device_app::stop))
+        .route("/api/v1/device/enrollments", post(device_app::enrollments_create))
+        .route("/api/v1/device/connect", get(device_app::socket))
+        .route("/api/v1/device/artifacts/{upload_id}", put(device_app::upload))
+        .route("/api/v1/contracts", get(system::contracts))
         .route("/api/v1/{*rest}", any(retired_v1))
-        // ── The account API (current): Silicon Accounts sign-in, no Teams ──
-        .route("/api/contracts", get(system::contracts))
-        .route("/api/accounts", get(system::accounts))
-        .route("/api/accounts/lookup", get(accounts::lookup))
-        .route("/api/organizations", get(crate::organizations::me))
-        .route("/api/devices/{device_id}/teams", put(crate::organizations::share))
-        .route("/api/people", get(people::people))
-        .route("/api/people/resolve", get(people::resolve))
-        .route("/api/contacts", get(people::list).post(people::save))
-        .route("/api/contacts/connection", get(people::status).put(people::connect))
-        .route("/api/contacts/photos/{id}", get(people::photo))
-        .route("/api/me", get(auth::me))
-        .route("/api/auth/logout", post(auth::logout))
-        .route("/api/pairings", post(devices::claim))
-        .route("/api/devices", get(devices::list))
+        // ── The account API (v2): Silicon Accounts sign-in, no Teams ──
+        .route("/api/v2/contracts", get(system::contracts))
+        .route("/api/v2/accounts", get(system::accounts))
+        .route("/api/v2/accounts/lookup", get(accounts::lookup))
+        .route("/api/v2/organizations", get(crate::organizations::me))
+        .route("/api/v2/devices/{device_id}/teams", put(crate::organizations::share))
+        .route("/api/v2/people", get(people::people))
+        .route("/api/v2/people/resolve", get(people::resolve))
+        .route("/api/v2/contacts", get(people::list).post(people::save))
+        .route("/api/v2/contacts/connection", get(people::status).put(people::connect))
+        .route("/api/v2/contacts/photos/{id}", get(people::photo))
+        .route("/api/v2/me", get(auth::me))
+        .route("/api/v2/auth/logout", post(auth::logout))
+        .route("/api/v2/pairings", post(devices::claim))
+        .route("/api/v2/devices", get(devices::list))
         .route(
-            "/api/devices/{device_id}",
+            "/api/v2/devices/{device_id}",
             get(devices::get).patch(devices::update).delete(devices::remove),
         )
-        .route("/api/devices/{device_id}/stop", post(devices::stop))
-        .route("/api/devices/{device_id}/attachments", post(devices::attach))
-        .route("/api/devices/{device_id}/setup", get(devices::setup))
-        .route("/api/devices/{device_id}/setup/code", post(devices::setup_code))
-        .route("/api/devices/{device_id}/setup/retry", post(devices::setup_retry))
+        .route("/api/v2/devices/{device_id}/stop", post(devices::stop))
+        .route("/api/v2/devices/{device_id}/attachments", post(devices::attach))
+        .route("/api/v2/devices/{device_id}/setup", get(devices::setup))
+        .route("/api/v2/devices/{device_id}/setup/code", post(devices::setup_code))
+        .route("/api/v2/devices/{device_id}/setup/retry", post(devices::setup_retry))
         .route(
-            "/api/devices/{device_id}/wake-requests",
+            "/api/v2/devices/{device_id}/wake-requests",
             post(wake::create).get(wake::list),
         )
-        .route("/api/devices/{device_id}/wake-requests/answer", post(wake::answer))
+        .route("/api/v2/devices/{device_id}/wake-requests/answer", post(wake::answer))
         .route(
-            "/api/devices/{device_id}/wake-requests/{wake_id}",
+            "/api/v2/devices/{device_id}/wake-requests/{wake_id}",
             delete(wake::cancel),
         )
-        .route("/api/devices/{device_id}/wake-settings", put(wake::settings))
-        .route("/api/devices/{device_id}/access", get(devices::access_list))
+        .route("/api/v2/devices/{device_id}/wake-settings", put(wake::settings))
+        .route("/api/v2/devices/{device_id}/access", get(devices::access_list))
         .route(
-            "/api/devices/{device_id}/access/{silicon}",
+            "/api/v2/devices/{device_id}/access/{silicon}",
             put(devices::access_grant).delete(devices::access_revoke),
         )
-        .route("/api/devices/{device_id}/activity", get(devices::activity))
+        .route("/api/v2/devices/{device_id}/activity", get(devices::activity))
         .route(
-            "/api/devices/{device_id}/requests",
+            "/api/v2/devices/{device_id}/requests",
             get(devices::requests_for_device).post(devices::request_send),
         )
-        .route("/api/requests", get(devices::my_requests))
-        .route("/api/silicons", get(silicons::list))
-        .route("/api/silicons/{silicon}", get(silicons::show))
-        .route("/api/silicons/{silicon}/grants", get(silicons::grants))
+        .route("/api/v2/requests", get(devices::my_requests))
+        .route("/api/v2/silicons", get(silicons::list))
+        .route("/api/v2/silicons/{silicon}", get(silicons::show))
+        .route("/api/v2/silicons/{silicon}/grants", get(silicons::grants))
         .route(
-            "/api/silicons/{silicon}/grants/{device_id}",
+            "/api/v2/silicons/{silicon}/grants/{device_id}",
             delete(silicons::renounce),
         )
-        .route("/api/ting-registration", get(wake::ting_get).put(wake::ting_turn_on))
-        .route("/api/sessions", post(sessions::start).get(sessions::list))
-        .route("/api/sessions/{session_id}", get(sessions::get))
-        .route("/api/sessions/{session_id}/end", post(sessions::end))
+        .route("/api/v2/ting-registration", get(wake::ting_get).put(wake::ting_turn_on))
+        .route("/api/v2/sessions", post(sessions::start).get(sessions::list))
+        .route("/api/v2/sessions/{session_id}", get(sessions::get))
+        .route("/api/v2/sessions/{session_id}/end", post(sessions::end))
         .route(
-            "/api/sessions/{session_id}/takeover",
+            "/api/v2/sessions/{session_id}/takeover",
             post(sessions::takeover_start)
                 .get(sessions::takeover_get)
                 .delete(sessions::takeover_release),
         )
-        .route("/api/sessions/{session_id}/commands", post(sessions::command))
-        .route("/api/files", get(files::list))
-        .route("/api/files/{file_id}", get(files::get))
-        .route("/api/files/{file_id}/keep", post(files::keep))
-        .route("/api/files/{file_id}/content", get(files::content))
-        .route("/api/reports", post(ops::report))
+        .route("/api/v2/sessions/{session_id}/commands", post(sessions::command))
+        .route("/api/v2/files", get(files::list))
+        .route("/api/v2/files/{file_id}", get(files::get))
+        .route("/api/v2/files/{file_id}/keep", post(files::keep))
+        .route("/api/v2/files/{file_id}/content", get(files::content))
+        .route("/api/v2/reports", post(ops::report))
         // ── Silicon Accounts' events ──
         .route("/webhooks/accounts", post(webhook::receive))
         .route("/webhook/", post(webhook::retired))
@@ -148,8 +150,8 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .route("/dev/files/{file_id}", get(files::local_file))
         .route("/dev/accounts/token", post(dev::token))
         .route("/dev/accounts/slt", post(dev::slt))
-        .route("/dev/accounts/oauth/token", post(dev::oauth_token))
-        .route("/dev/accounts/oauth/revoke", post(dev::oauth_revoke))
+        .route("/dev/accounts/v1/oauth/token", post(dev::oauth_token))
+        .route("/dev/accounts/v1/oauth/revoke", post(dev::oauth_revoke))
         .route("/dev/accounts/.well-known/jwks.json", get(dev::jwks))
         .route(
             "/dev/accounts/.well-known/openid-configuration",
@@ -178,7 +180,6 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 )
             }),
         )
-        .route("/health", get(system::health))
         .route("/healthz", get(system::healthz))
         .route("/readyz", get(system::readyz))
         .route("/live", get(system::live))
@@ -193,14 +194,13 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .iter()
         .filter_map(|o| HeaderValue::from_str(o).ok())
         .collect();
-    app.layer(axum_middleware::from_fn(system::count_requests))
-        .layer(axum::Extension(versions))
+    app.layer(axum::Extension(versions))
         .layer(axum::middleware::from_fn(request_id_layer))
         .layer(
             CorsLayer::new()
                 .allow_origin(AllowOrigin::predicate(move |origin, parts| {
                     let path = parts.uri.path();
-                    path.starts_with("/api/")
+                    path.starts_with("/api/v2/")
                         || matches!(path, "/openapi.json" | "/api/version")
                         || origins.contains(origin)
                 }))
@@ -225,7 +225,7 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
 async fn keep_pairings(State(state): State<Shared>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let device =
-        path == "/api/device" || path.starts_with("/api/device/") || path.starts_with("/api/enrollments/");
+        path == "/api/v1/device" || path.starts_with("/api/v1/device/") || path.starts_with("/api/v1/enrollments/");
     let answer = next.run(req).await;
     if !device || !matches!(answer.status().as_u16(), 401 | 403 | 404) {
         return answer;
@@ -247,14 +247,14 @@ async fn keep_pairings(State(state): State<Shared>, req: Request, next: Next) ->
     }
 }
 
-/// Every `/api` route that isn't the device wire: it belonged to the Silicon IAM sign-in, which
-/// 4.0 replaced with Silicon Accounts (`/api`).
+/// Every `/api/v1` route that isn't the device wire: it belonged to the Silicon IAM sign-in, which
+/// 4.0 replaced with Silicon Accounts (`/api/v2`).
 async fn retired_v1(method: Method, uri: Uri) -> Response {
     let mut resp = AppError::new(
         ErrorCode::ApiVersionSunset,
         format!(
             "{method} {} is retired: Silicon Extend 4 signs in with Silicon Accounts, and every account route moved to \
-             /api. This client is older than that. (Device apps keep using /api/device and /api/enrollments.)",
+             /api/v2. This client is older than that. (Device apps keep using /api/v1/device and /api/v1/enrollments.)",
             uri.path()
         ),
     )

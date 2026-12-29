@@ -46,7 +46,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
             put("data", ExtendJson.encodeToJsonElement(EnrollmentCreate.serializer(), body))
         }
         val request = Request.Builder()
-            .url(baseUrl() + "/api/enrollments")
+            .url(baseUrl() + "/api/v1/enrollments")
             .post(payload.toString().toRequestBody(JSON))
             .build()
         client.newCall(request).execute().use { response ->
@@ -62,9 +62,9 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
      */
     suspend fun createPairEnrollment(credential: String): EnrollmentCreated = io {
         // No body: the service takes everything it needs from the credential's pair
-        // (contracts/device/android.device.enrollments.create.json).
+        // (contracts/v1/device/android.device.enrollments.create.json).
         val request = Request.Builder()
-            .url(baseUrl() + "/api/device/enrollments")
+            .url(baseUrl() + "/api/v1/device/enrollments")
             .header("Authorization", "Extend-Device $credential")
             .post(ByteArray(0).toRequestBody(null))
             .build()
@@ -75,7 +75,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
 
     suspend fun getEnrollment(id: String, secret: String): EnrollmentState? = io {
         val request = Request.Builder()
-            .url(baseUrl() + "/api/enrollments/$id")
+            .url(baseUrl() + "/api/v1/enrollments/$id")
             .header("Authorization", "Extend-Enrollment $secret")
             .get()
             .build()
@@ -84,7 +84,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
 
     suspend fun discardEnrollment(id: String, secret: String) = io {
         val request = Request.Builder()
-            .url(baseUrl() + "/api/enrollments/$id")
+            .url(baseUrl() + "/api/v1/enrollments/$id")
             .header("Authorization", "Extend-Enrollment $secret")
             .delete()
             .build()
@@ -93,7 +93,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
 
     suspend fun device(credential: String): DeviceSelf = io {
         val request = Request.Builder()
-            .url(baseUrl() + "/api/device")
+            .url(baseUrl() + "/api/v1/device")
             .header("Authorization", "Extend-Device $credential")
             .get()
             .build()
@@ -110,7 +110,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
     suspend fun setInUseIndicator(credential: String, value: String): String? = io {
         val body = buildJsonObject { put("in_use_indicator", JsonPrimitive(value)) }
         val request = Request.Builder()
-            .url(baseUrl() + "/api/device")
+            .url(baseUrl() + "/api/v1/device")
             .header("Authorization", "Extend-Device $credential")
             .patch(body.toString().toRequestBody(JSON))
             .build()
@@ -125,7 +125,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
     /** Revoke pair: ends the pair whose [credential] this is, and no other. */
     suspend fun revoke(credential: String) = io {
         val request = Request.Builder()
-            .url(baseUrl() + "/api/device")
+            .url(baseUrl() + "/api/v1/device")
             .header("Authorization", "Extend-Device $credential")
             .delete()
             .build()
@@ -135,7 +135,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
     /** Stop, for when the socket is down. Any pair's credential stops the device's session. */
     suspend fun stop(credential: String) = io {
         val request = Request.Builder()
-            .url(baseUrl() + "/api/device/stop")
+            .url(baseUrl() + "/api/v1/device/stop")
             .header("Authorization", "Extend-Device $credential")
             .post(ByteArray(0).toRequestBody(null))
             .build()
@@ -146,7 +146,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
     suspend fun upload(credential: String, uploadId: String, bytes: ByteArray, contentType: String, fileName: String) =
         io {
             val request = Request.Builder()
-                .url(baseUrl() + "/api/device/artifacts/$uploadId")
+                .url(baseUrl() + "/api/v1/device/artifacts/$uploadId")
                 .header("Authorization", "Extend-Device $credential")
                 .header("X-Content-SHA256", sha256Hex(bytes))
                 .header("X-File-Name", headerSafeName(fileName))
@@ -168,7 +168,7 @@ class ExtendApi(private val baseUrl: () -> String, val client: OkHttpClient = de
         }
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
         val request = Request.Builder()
-            .url(baseUrl() + "/api/device/artifacts/$uploadId")
+            .url(baseUrl() + "/api/v1/device/artifacts/$uploadId")
             .header("Authorization", "Extend-Device $credential")
             .header("X-Content-SHA256", hash)
             .header("X-File-Name", headerSafeName(file.name))

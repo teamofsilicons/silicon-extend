@@ -27,7 +27,7 @@ import styles from "./form.module.css";
 import tabs from "./device-detail.module.css";
 
 export function DeviceDetail({ initial }: { initial: Device }) {
-  const root = `/api/devices/${initial.device_id}`;
+  const root = `/api/v2/devices/${initial.device_id}`;
   const account = useAccount();
   const query = useResource<Device>(root, initial);
   const device = query.data ?? initial;
@@ -82,11 +82,11 @@ function Now({ device, root, manages }: { device: Device; root: string; manages:
           <Row title="Use this device" detail={mine ? "Your session is open." : "Start a session to work on it yourself."}>
             {mine ? (
               <>
-                <Button size="sm" variant="secondary" disabled={action.pending !== null} loading={action.pending === "Screenshot saved to Recordings"} onClick={() => void action.run("Screenshot saved to Recordings", () => call(`/api/sessions/${mine}/commands`, { method: "POST", body: { type: "command", data: { command: "screenshot", args: [] } } }))}>Take screenshot</Button>
-                <Button size="sm" variant="secondary" disabled={action.pending !== null} loading={action.pending === "Session ended"} onClick={() => void action.run("Session ended", () => call(`/api/sessions/${mine}/end`, { method: "POST" }))}>End my session</Button>
+                <Button size="sm" variant="secondary" disabled={action.pending !== null} loading={action.pending === "Screenshot saved to Recordings"} onClick={() => void action.run("Screenshot saved to Recordings", () => call(`/api/v2/sessions/${mine}/commands`, { method: "POST", body: { type: "command", data: { command: "screenshot", args: [] } } }))}>Take screenshot</Button>
+                <Button size="sm" variant="secondary" disabled={action.pending !== null} loading={action.pending === "Session ended"} onClick={() => void action.run("Session ended", () => call(`/api/v2/sessions/${mine}/end`, { method: "POST" }))}>End my session</Button>
               </>
             ) : (
-              <Button size="sm" disabled={!device.online || device.state !== "ready" || Boolean(device.in_use || device.in_use_by_other)} loading={action.pending !== null} onClick={() => void action.run("Session started", () => call<Session>("/api/sessions", { method: "POST", idempotencyKey: true, body: { type: "session", data: { device_id: device.device_id } } }))}>Start session</Button>
+              <Button size="sm" disabled={!device.online || device.state !== "ready" || Boolean(device.in_use || device.in_use_by_other)} loading={action.pending !== null} onClick={() => void action.run("Session started", () => call<Session>("/api/v2/sessions", { method: "POST", idempotencyKey: true, body: { type: "session", data: { device_id: device.device_id } } }))}>Start session</Button>
             )}
           </Row>
         ) : null}

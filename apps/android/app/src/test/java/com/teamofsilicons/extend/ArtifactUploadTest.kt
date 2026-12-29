@@ -24,7 +24,7 @@ class ArtifactUploadTest {
             api.uploadFile("test-device", "test-slot", file, "video/mp4")
             val request = server.takeRequest(2, TimeUnit.SECONDS)!!
             assertEquals("PUT", request.method)
-            assertEquals("/api/device/artifacts/test-slot", request.path)
+            assertEquals("/api/v1/device/artifacts/test-slot", request.path)
             assertEquals("Extend-Device test-device", request.getHeader("Authorization"))
             assertEquals(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, request.getHeader("X-Content-SHA256"))
             assertArrayEquals(bytes, request.body.readByteArray())

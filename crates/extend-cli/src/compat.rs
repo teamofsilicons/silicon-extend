@@ -1,4 +1,4 @@
-//! Reading the compatibility matrix (`GET /api/contracts`) for `extend version`: whether the API
+//! Reading the compatibility matrix (`GET /api/v2/contracts`) for `extend version`: whether the API
 //! this CLI speaks is current, deprecated or sunset, and whether this CLI's version is one it works
 //! with.
 

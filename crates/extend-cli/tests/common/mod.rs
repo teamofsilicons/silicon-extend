@@ -149,7 +149,7 @@ pub fn tokens(member: &str, access: &str, refresh: &str) -> Value {
 type Handler = dyn Fn(&Req) -> Option<Resp> + Send + Sync;
 
 /// A fake service: `routes` answers what it knows (after the version handshake and, unless a
-/// route answers it, `GET /api/accounts`, which names this fake as the Silicon Accounts it
+/// route answers it, `GET /api/v2/accounts`, which names this fake as the Silicon Accounts it
 /// trusts); everything it receives is recorded.
 pub struct Fake {
     pub url: String,
@@ -234,7 +234,7 @@ fn serve(stream: TcpStream, routes: &Handler, seen: &Mutex<Vec<Req>>, version: &
         }
     } else {
         routes(&req).unwrap_or_else(|| {
-            if req.method == "GET" && req.path_only() == "/api/accounts" {
+            if req.method == "GET" && req.path_only() == "/api/v2/accounts" {
                 ok(
                     "accounts",
                     json!({"app_id": "extend", "accounts_url": me, "api_base_url": me, "website_url": "https://w",
@@ -245,7 +245,7 @@ fn serve(stream: TcpStream, routes: &Handler, seen: &Mutex<Vec<Req>>, version: &
                 raw_json(
                     200,
                     json!({"issuer": me, "authorization_endpoint": format!("{me}/authorize"),
-                           "token_endpoint": format!("{me}/oauth/token"), "jwks_uri": format!("{me}/.well-known/jwks.json")}),
+                           "token_endpoint": format!("{me}/v1/oauth/token"), "jwks_uri": format!("{me}/.well-known/jwks.json")}),
                 )
             } else {
                 err(
@@ -426,7 +426,7 @@ pub fn json_err(o: &Output) -> Value {
         .unwrap_or_else(|e| panic!("stderr is not a JSON error ({e}): {}", stderr(o)))
 }
 
-/// `GET /api/me` for `member`.
+/// `GET /api/v2/me` for `member`.
 pub fn me(member: &str) -> Value {
     let silicon = member.starts_with("si:");
     let mut m = json!({"uuid": uuid_of(member), "id": member, "type": if silicon { "silicon" } else { "carbon" }});

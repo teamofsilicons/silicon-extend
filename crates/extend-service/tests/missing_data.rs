@@ -8,16 +8,16 @@ use uuid::Uuid;
 
 /// What every call a device makes answers to this key.
 async fn answers(env: &Env, authorization: &str) -> Vec<(String, u16, String)> {
-    let artifact = format!("/api/device/artifacts/{}", Uuid::now_v7());
+    let artifact = format!("/api/v1/device/artifacts/{}", Uuid::now_v7());
     let calls = [
-        ("GET", "/api/device"),
-        ("PATCH", "/api/device"),
-        ("POST", "/api/device/stop"),
-        ("POST", "/api/device/enrollments"),
-        ("PATCH", "/api/device/attachments/7c1e09ab"),
+        ("GET", "/api/v1/device"),
+        ("PATCH", "/api/v1/device"),
+        ("POST", "/api/v1/device/stop"),
+        ("POST", "/api/v1/device/enrollments"),
+        ("PATCH", "/api/v1/device/attachments/7c1e09ab"),
         ("PUT", artifact.as_str()),
-        ("GET", "/api/device/connect"),
-        ("DELETE", "/api/device"),
+        ("GET", "/api/v1/device/connect"),
+        ("DELETE", "/api/v1/device"),
     ];
     let mut all = Vec::new();
     for (method, path) in calls {
@@ -79,7 +79,7 @@ async fn a_database_without_any_device_doesnt_unpair_the_ones_that_ask() {
     }
 
     // A removed device is still a row: its own key gets the 401 that makes its app start again.
-    let (status, text) = common::api(&env, "DELETE", &format!("/api/devices/{device_id}"), &alice, None).await;
+    let (status, text) = common::api(&env, "DELETE", &format!("/api/v2/devices/{device_id}"), &alice, None).await;
     assert_eq!(status, 204, "{text}");
     for (call, status, text) in answers(&env, &format!("Extend-Device {theirs}")).await {
         assert_eq!(status, 401, "{call}: {text}");
@@ -113,7 +113,7 @@ async fn without_its_database_no_device_is_unpaired() {
         }
     }
     let waiting = reqwest::Client::new()
-        .get(format!("{}/api/enrollments/{}", env.base, Uuid::now_v7()))
+        .get(format!("{}/api/v1/enrollments/{}", env.base, Uuid::now_v7()))
         .header(
             "authorization",
             format!("Extend-Enrollment {}", ids::new_secret(ids::ENROLLMENT_SECRET_PREFIX)),

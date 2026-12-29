@@ -10,7 +10,7 @@ pub async fn ready(base: &str, token: &str, id: &str) -> Device {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let v: serde_json::Value = http
-                .get(format!("{base}/api/devices/{id}"))
+                .get(format!("{base}/api/v2/devices/{id}"))
                 .bearer_auth(token)
                 .send()
                 .await

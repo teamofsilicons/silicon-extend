@@ -25,12 +25,12 @@ export function Contacts() {
   const [offset, setOffset] = useState(0);
   const connection = useQuery({
     queryKey: ["contacts-connection", account.uuid],
-    queryFn: ({ signal }) => call<{ connected: boolean }>("/api/contacts/connection", { signal }),
+    queryFn: ({ signal }) => call<{ connected: boolean }>("/api/v2/contacts/connection", { signal }),
   });
   const connected = connection.data?.connected;
   const contacts = useQuery({
     queryKey: ["contacts", account.uuid, offset],
-    queryFn: ({ signal }) => call<{ items: Person[]; total: number }>(`/api/contacts?limit=${PAGE_SIZE}&offset=${offset}`, { signal }),
+    queryFn: ({ signal }) => call<{ items: Person[]; total: number }>(`/api/v2/contacts?limit=${PAGE_SIZE}&offset=${offset}`, { signal }),
     enabled: connected === true,
     placeholderData: keepPreviousData,
   });
@@ -41,7 +41,7 @@ export function Contacts() {
     setTrust(String(next?.trust || 1));
   }
   async function connect(enabled: boolean) {
-    await call("/api/contacts/connection", { method: "PUT", body: { type: "contacts_connection", data: { enabled } } });
+    await call("/api/v2/contacts/connection", { method: "PUT", body: { type: "contacts_connection", data: { enabled } } });
     cache.setQueryData(["contacts-connection", account.uuid], { connected: enabled });
     // Names and photos come from the address book, so every one of them is looked up again.
     await Promise.all(["person", "people", "contacts"].map(key => cache.resetQueries({ queryKey: [key, account.uuid] })));
@@ -50,7 +50,7 @@ export function Contacts() {
   }
   async function save() {
     if (!person) return;
-    await call("/api/contacts", { method: "POST", body: { type: "contact", data: { id: person.uuid, name, trust: Number(trust) } } });
+    await call("/api/v2/contacts", { method: "POST", body: { type: "contact", data: { id: person.uuid, name, trust: Number(trust) } } });
     await Promise.all(["person", "people"].map(key => cache.invalidateQueries({ queryKey: [key, account.uuid] })));
     select(null);
   }

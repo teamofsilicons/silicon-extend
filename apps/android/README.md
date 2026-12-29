@@ -244,11 +244,11 @@ UNDERSTANDING.md, The Extend app, Pairing, Access, Waking a device and Always vi
   else on any other (Extend stops the device's session from any of them), else `POST /device/stop`.
 - **Pair with another Carbon** (paired screen, "Carbons" card): first the shared-device note
   ("Silicons any Carbon gives access to can use this whole device, including what others leave on
-  it"), then a new pairing code from `POST /api/device/enrollments` (no body, a live pair's
+  it"), then a new pairing code from `POST /api/v1/device/enrollments` (no body, a live pair's
   credential), shown large on a TV and followed like a first pairing. A 1.0 service (404) and the
   pair limit (409) end it with the reason. The card lists every Carbon with their name for the
   device, and **Revoke pair** per Carbon with a confirmation naming that Carbon; it ends only that
-  pair (`DELETE /api/device` with its credential). The in-use card says through which Carbon the
+  pair (`DELETE /api/v1/device` with its credential). The in-use card says through which Carbon the
   Silicon has access ("· through c:alice"); the breadcrumb no longer shows a Team.
 - **Awake.** `core/Wakefulness.kt`: a phone is awake only past its lock screen (`USER_PRESENT`
   after the last `SCREEN_OFF`, or unlocked when a connection opens; an unlock sends
@@ -380,7 +380,7 @@ declare itself a disability-support accessibility tool to change the controls An
   refusal in `EnrollmentLoopTest`.
 - **Fake service** `tools/fake-service/fake_extend.py` (Python standard library only: HTTP + a
   minimal WebSocket). It implements the device half of the protocol for several Carbons' pairs
-  (c:alice, c:bob, …; `POST /api/device/enrollments`, one socket per pair), checks upload
+  (c:alice, c:bob, …; `POST /api/v1/device/enrollments`, one socket per pair), checks upload
   digests, and runs scenarios: `phone`, `tv`, `smoke` and `multi` (Pair with another Carbon with its
   note and code, a second connection, a wake notification and `wake_request_shown` once, another
   side's `session_started` then `notifications` at once and `dumpsys notification --noredact` with
@@ -412,7 +412,7 @@ declare itself a disability-support accessibility tool to change the controls An
   fake (`/_test/command`); `/_test/frame` and `/_test/close` send any frame or close code.
 - **Real service** (`crates/extend-service` on `http://127.0.0.1:8480`, emulator `10.0.2.2:8480`,
   with its local stand-ins) with the `extend` CLI: the code read off the device's screen claimed with
-  `POST /api/pairings` as `c:alice`; the device came online `ready` with the reported
+  `POST /api/v1/pairings` as `c:alice`; the device came online `ready` with the reported
   capabilities/missing; as `si:chef`: `session new --connect`, `open`, `snapshot -i`, `click @e7`,
   `back`, `screenshot` (stored), `replay <local .ad>` (sent as an attachment), `notifications`,
   `takeover --reason` → Done on the device resumes the session, Stop on the device ends it
@@ -454,7 +454,7 @@ declare itself a disability-support accessibility tool to change the controls An
 6. **Credential storage**: AES-256-GCM key in the Android Keystore; only ciphertext on disk
    (EncryptedSharedPreferences is deprecated), one sealed list of every pair's credential. The
    enrollment secret stays in memory; an abandoned enrollment is discarded with
-   `DELETE /api/enrollments/{id}`. Android pairs are never rotated: `adb shell` can't read the
+   `DELETE /api/v1/enrollments/{id}`. Android pairs are never rotated: `adb shell` can't read the
    app's private storage or its Keystore key, so the app ignores `credential` frames (computers only).
 7. **Foreground service type `specialUse`** (allowed to start from `BOOT_COMPLETED` on Android 15+),
    started at boot and after app updates when paired.
@@ -659,7 +659,7 @@ Carbon hasn't disconnected it in the app, the app asks the Carbon to turn it bac
 for a long press on its quick-settings tile; Developer options where that isn't available), and
 the `wireless_debugging` step (`network_debugging` on a TV) becomes `status: needs_carbon`,
 "Turn wireless debugging back on", in `hello`/`setup_progress` (and so in
-`GET /api/devices/{id}/setup`). The step stays optional, like every debugging step, and
+`GET /api/v1/devices/{id}/setup`). The step stays optional, like every debugging step, and
 setup's `state` comes from the required steps only: it stays `complete`, so the device stays
 `ready` and Silicons keep using it through accessibility. Only what needs debugging is missing: `adb`, `install`/`reinstall`,
 `logs` and `record` say that debugging went off with the restart (and a TV below Android 13 also
@@ -739,7 +739,7 @@ is disconnected.
   reconnect. Noticing takes up to 60 s (no answer to its pings for 45 s, checked every 15 s), so
   Extend can keep a session up to 183 s after the device lost contact. The app ends a session's
   captures when Extend says it ended, when the Carbon presses Stop, on unpair, when
-  `GET /api/device` after a reconnect shows another session or none, or 240 s after the app
+  `GET /api/v1/device` after a reconnect shows another session or none, or 240 s after the app
   noticed the drop without the session being announced again (`SessionRetention.GRACE_MS`; a unit
   test checks it against the timing constants in `crates/extend-protocol`). If Extend announces a
   session again after the app gave up on it (for example after Extend itself was down), `record

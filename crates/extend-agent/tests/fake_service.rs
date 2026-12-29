@@ -44,7 +44,7 @@ const CREDENTIAL_ROTATED: &str = "edc_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
 #[derive(Debug, Clone)]
 enum Seen {
     CreateEnrollment(Value),
-    /// POST /api/device/enrollments ("Pair with another Carbon"), with the credential used.
+    /// POST /api/v1/device/enrollments ("Pair with another Carbon"), with the credential used.
     PairEnrollment {
         auth: String,
     },
@@ -87,7 +87,7 @@ struct Inner {
     enrollments: u32,
     /// The credentials the fake accepts, and the pair each belongs to.
     credentials: HashMap<String, String>,
-    /// `GET /api/device` for each pair.
+    /// `GET /api/v1/device` for each pair.
     selves: HashMap<String, Value>,
     indicator_fail: bool,
     indicator_gate: Option<Arc<tokio::sync::Notify>>,
@@ -407,18 +407,18 @@ async fn upload(
 async fn start_fake() -> (Fake, SocketAddr) {
     let fake = Fake::default();
     let app = Router::new()
-        .route("/api/enrollments", post(create_enrollment))
+        .route("/api/v1/enrollments", post(create_enrollment))
         .route(
-            "/api/enrollments/{id}",
+            "/api/v1/enrollments/{id}",
             get(get_enrollment).delete(|| async { StatusCode::NO_CONTENT }),
         )
-        .route("/api/enrollments/{id}/connect", get(enrollment_socket))
-        .route("/api/device", get(device_self).patch(patch_self).delete(revoke))
-        .route("/api/device/attachments/{id}", axum::routing::patch(patch_attached))
-        .route("/api/device/enrollments", post(pair_enrollment))
-        .route("/api/device/stop", post(stop))
-        .route("/api/device/connect", get(device_socket))
-        .route("/api/device/artifacts/{id}", put(upload))
+        .route("/api/v1/enrollments/{id}/connect", get(enrollment_socket))
+        .route("/api/v1/device", get(device_self).patch(patch_self).delete(revoke))
+        .route("/api/v1/device/attachments/{id}", axum::routing::patch(patch_attached))
+        .route("/api/v1/device/enrollments", post(pair_enrollment))
+        .route("/api/v1/device/stop", post(stop))
+        .route("/api/v1/device/connect", get(device_socket))
+        .route("/api/v1/device/artifacts/{id}", put(upload))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1074,7 +1074,7 @@ async fn full_life_of_a_paired_computer() {
             0o600
         );
     }
-    // The device socket and GET /api/device both carry the credential.
+    // The device socket and GET /api/v1/device both carry the credential.
     assert!(
         fake.seen()
             .iter()
@@ -1091,7 +1091,7 @@ async fn full_life_of_a_paired_computer() {
             .iter()
             .any(|s| matches!(s, Seen::DeviceSelf { auth } if auth == &format!("Extend-Device {CREDENTIAL}")))
     );
-    // The environment from `paired` was replaced by GET /api/device (null): production.
+    // The environment from `paired` was replaced by GET /api/v1/device (null): production.
     let status_file: Value = serde_json::from_slice(&std::fs::read(h.state.join("status.json")).unwrap()).unwrap();
     assert_eq!(status_file["pid"], std::process::id());
 
@@ -1286,7 +1286,7 @@ async fn revoke_pair_from_the_app() {
             device_id: DEVICE_ID.parse().unwrap(),
         })
         .unwrap();
-    eventually("DELETE /api/device", || {
+    eventually("DELETE /api/v1/device", || {
         fake.seen()
             .iter()
             .any(|s| matches!(s, Seen::Revoke { .. }))
@@ -1333,7 +1333,7 @@ async fn revoke_pair_from_the_app_stops_a_running_command_before_cleanup() {
             device_id: DEVICE_ID.parse().unwrap(),
         })
         .unwrap();
-    eventually("DELETE /api/device", || {
+    eventually("DELETE /api/v1/device", || {
         fake.seen()
             .iter()
             .any(|s| matches!(s, Seen::Revoke { .. }))
@@ -2055,7 +2055,7 @@ async fn revoking_one_pair_keeps_the_other() {
             device_id: DEVICE_ID.parse().unwrap(),
         })
         .unwrap();
-    eventually("DELETE /api/device with alice's credential", || {
+    eventually("DELETE /api/v1/device with alice's credential", || {
         fake.seen()
             .iter()
             .any(|s| matches!(s, Seen::Revoke { auth } if auth == &format!("Extend-Device {CREDENTIAL}")))

@@ -88,7 +88,7 @@ impl Context {
 }
 pub async fn context(state: &AppState, p: &Principal) -> AppResult<Context> {
     let url = format!(
-        "{}/integrations/{}/me",
+        "{}/v1/integrations/{}/me",
         state.cfg.organizations_url, state.cfg.app_id
     );
     let res = state

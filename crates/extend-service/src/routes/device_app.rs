@@ -106,9 +106,9 @@ async fn self_view(state: &Shared, world: &World, d: &DeviceRow) -> AppResult<Re
     ))
 }
 
-/// `PATCH /api/device`: the device's own Extend app changes the device's settings (today only
+/// `PATCH /api/v1/device`: the device's own Extend app changes the device's settings (today only
 /// `in_use_indicator`), with any of its pair credentials. The setting belongs to the physical
-/// device, so it changes for every pair of it; answers the device as `GET /api/device` would.
+/// device, so it changes for every pair of it; answers the device as `GET /api/v1/device` would.
 pub async fn update(State(state): State<Shared>, auth: DeviceAuth, body: Bytes) -> AppResult<Response> {
     let d = this_device(&state, &auth).await?;
     update_indicator(&state, &auth.world, &d, body).await?;

@@ -83,7 +83,7 @@ type Stand = State<Arc<StandIns>>;
 fn stand_ins(s: Arc<StandIns>) -> Router {
     let with_secret = Router::new()
         .route(
-            "/oauth/introspect",
+            "/v1/oauth/introspect",
             post(|State(s): Stand, Form(f): Form<HashMap<String, String>>| async move {
                 let i = s.accounts.introspect(f.get("token").map_or("", String::as_str)).await;
                 match i {
@@ -95,24 +95,24 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             }),
         )
         .route(
-            "/accounts/{uuid}",
+            "/v1/accounts/{uuid}",
             get(|State(s): Stand, Path(uuid): Path<String>| async move { found(s.accounts.account(&uuid)) }),
         )
         .route(
-            "/accounts/by-id/{id}",
+            "/v1/accounts/by-id/{id}",
             get(|State(s): Stand, Path(id): Path<String>| async move {
                 found(s.accounts.account(&LocalAccounts::uuid_for(&id)))
             }),
         )
         .route(
-            "/apps/extend/users",
+            "/v1/apps/extend/users",
             get(|| async { Json(json!({"items": [], "next_cursor": null})) }),
         )
-        .route("/oauth/revoke", post(|| async { Json(json!({})) }))
-        .route("/proofs/revoke", post(|| async { Json(json!({})) }))
-        .route("/proofs/user-verification", post(issue))
-        .route("/proofs/app-verification", post(issue))
-        .route("/proofs/refresh", post(refresh))
+        .route("/v1/oauth/revoke", post(|| async { Json(json!({})) }))
+        .route("/v1/proofs/revoke", post(|| async { Json(json!({})) }))
+        .route("/v1/proofs/user-verification", post(issue))
+        .route("/v1/proofs/app-verification", post(issue))
+        .route("/v1/proofs/refresh", post(refresh))
         .layer(axum::middleware::from_fn_with_state(s.clone(), with_app_secret));
     Router::new()
         .merge(with_secret)
@@ -120,7 +120,7 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             "/.well-known/openid-configuration",
             get(|| async {
                 Json(json!({"issuer": ISSUER, "authorization_endpoint": format!("{ISSUER}/authorize"),
-                    "token_endpoint": format!("{ISSUER}/oauth/token"), "jwks_uri": format!("{ISSUER}/.well-known/jwks.json")}))
+                    "token_endpoint": format!("{ISSUER}/v1/oauth/token"), "jwks_uri": format!("{ISSUER}/.well-known/jwks.json")}))
             }),
         )
         .route(
@@ -128,11 +128,11 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             get(|State(s): Stand| async move { Json(serde_json::to_value(s.accounts.jwks_value()).unwrap_or_default()) }),
         )
         .route("/email", post(postmark))
-        .route("/integrations/extend/me", get(organizations))
-        .route("/me", get(|| async { Json(json!({})) }))
-        .route("/contacts", get(contacts).post(save_contact))
+        .route("/v1/integrations/extend/me", get(organizations))
+        .route("/v1/me", get(|| async { Json(json!({})) }))
+        .route("/v1/contacts", get(contacts).post(save_contact))
         .route(
-            "/contacts/{uuid}",
+            "/v1/contacts/{uuid}",
             get(|State(s): Stand, Path(uuid): Path<String>| async move {
                 match s.contacts.lock().unwrap().get(&uuid) {
                     Some(c) => Json(c.clone()).into_response(),
@@ -140,16 +140,16 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
                 }
             }),
         )
-        .route("/photos/{id}", get(|| async { &b"\x89PNG\r\n\x1a\nphoto"[..] }))
+        .route("/v1/photos/{id}", get(|| async { &b"\x89PNG\r\n\x1a\nphoto"[..] }))
         .route(
-            "/tings",
+            "/v1/tings",
             post(|State(s): Stand| async move {
                 s.counted.tings.fetch_add(1, Ordering::SeqCst);
                 Json(json!({"id": "tng_1"}))
             }),
         )
         .route(
-            "/api/obo/entries/trash",
+            "/api/v1/obo/entries/trash",
             post(|State(s): Stand, Json(b): Json<Value>| async move {
                 let operation = b["operation_id"].as_str().unwrap_or("").to_owned();
                 *s.counted.trashed.lock().unwrap().entry(operation).or_default() += 1;
@@ -160,7 +160,7 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             }),
         )
         .route(
-            "/api/obo/files/read",
+            "/api/v1/obo/files/read",
             post(|State(s): Stand, Json(b): Json<Value>| async move {
                 let id: Uuid = b["entry_id"].as_str().and_then(|i| i.parse().ok()).unwrap_or_default();
                 let size = s.files.lock().unwrap().get(&id).map(|f| f.1);
@@ -175,7 +175,7 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             }),
         )
         .route(
-            "/api/obo/uploads/reserve",
+            "/api/v1/obo/uploads/reserve",
             post(|State(s): Stand, Json(b): Json<Value>| async move {
                 let id = b["operation_id"].as_str().and_then(|i| i.parse().ok()).unwrap_or_default();
                 s.files.lock().unwrap().insert(
@@ -191,7 +191,7 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             }),
         )
         .route(
-            "/api/obo/uploads/{id}/content",
+            "/api/v1/obo/uploads/{id}/content",
             put(|State(s): Stand, Path(id): Path<Uuid>, body: Body| async move {
                 let (mut hash, mut size) = (Sha256::new(), 0u64);
                 let mut body = body.into_data_stream();
@@ -211,13 +211,13 @@ fn stand_ins(s: Arc<StandIns>) -> Router {
             }),
         )
         .route(
-            "/api/obo/uploads/commit",
+            "/api/v1/obo/uploads/commit",
             post(|Json(b): Json<Value>| async move {
                 Json(json!({"state": "committed", "published_entry_id": b["upload_id"]}))
             }),
         )
         .route(
-            "/api/obo/invitations",
+            "/api/v1/obo/invitations",
             post(|| async { Json(json!({"invitation_id": "inv_1"})) }),
         )
         .with_state(s)
@@ -570,7 +570,7 @@ async fn device(d: Arc<Device>, copies: [String; 2], lb: Balancer, credential: S
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let copy = d.wanted.lock().unwrap().unwrap_or_else(|| lb.pick());
-        let url = format!("{}/api/device/connect", copies[copy].replacen("http", "ws", 1));
+        let url = format!("{}/api/v1/device/connect", copies[copy].replacen("http", "ws", 1));
         let mut req = url.into_client_request().expect("a url");
         req.headers_mut()
             .insert("authorization", d.signs_in(&credential).parse().expect("a header"));
@@ -652,7 +652,7 @@ async fn run(
         };
         let upload = c["upload_ids"][0].as_str().unwrap_or("");
         let sent = http
-            .put(format!("{}/api/device/artifacts/{upload}", copies[number(0)]))
+            .put(format!("{}/api/v1/device/artifacts/{upload}", copies[number(0)]))
             .header("authorization", auth)
             .header("x-file-name", "shot.png")
             .header("content-type", "image/png")
@@ -782,25 +782,25 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
         &t.http,
         &t.copies[0],
         "POST",
-        "/api/enrollments",
+        "/api/v1/enrollments",
         "",
         Some(json!({"type": "enrollment", "data": {"os": "macos", "app_version": "1.2.0"}})),
     )
     .await?;
     ensure!(st == 201, "enrolling: {st} {e}");
     let e = &e["data"];
-    let (st, p) = t.api(1, "POST", "/api/pairings", &alice,
+    let (st, p) = t.api(1, "POST", "/api/v2/pairings", &alice,
         Some(json!({"type": "pairing", "data": {"pairing_code": e["pairing_code"], "name": "Mac", "silicon_ids": ["si:chef"]}}))).await?;
     ensure!(st == 201, "pairing at the other copy: {st} {p}");
     let id = p["data"]["device_id"].as_str().context("a device id")?.to_owned();
-    let (st, seen) = t.api(0, "GET", &format!("/api/devices/{id}"), &alice, None).await?;
+    let (st, seen) = t.api(0, "GET", &format!("/api/v2/devices/{id}"), &alice, None).await?;
     ensure!(st == 200 && seen["data"]["name"] == "Mac", "{st} {seen}");
     let secret = format!("Extend-Enrollment {}", e["enrollment_secret"].as_str().unwrap_or(""));
     let (st, paired) = call(
         &t.http,
         &t.copies[0],
         "GET",
-        &format!("/api/enrollments/{}", e["enrollment_id"].as_str().unwrap_or("")),
+        &format!("/api/v1/enrollments/{}", e["enrollment_id"].as_str().unwrap_or("")),
         &secret,
         None,
     )
@@ -812,13 +812,13 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
         .to_owned();
     passed("1a: a device paired at copy 2 is there at copy 1 at once, and its app gets its key at copy 1");
     for copy in 0..2 {
-        let (st, me) = t.api(copy, "GET", "/api/me", &bob, None).await?;
+        let (st, me) = t.api(copy, "GET", "/api/v2/me", &bob, None).await?;
         ensure!(st == 200, "{st} {me}");
     }
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let told = t.webhook(0, WEBHOOK_SECRET, "c:bob").await?;
     ensure!(told == 204, "the webhook: {told}");
-    let (st, _) = t.api(1, "GET", "/api/me", &bob, None).await?;
+    let (st, _) = t.api(1, "GET", "/api/v2/me", &bob, None).await?;
     ensure!(
         st == 401,
         "copy 2 still accepts a sign-in that copy 1 was told ended: {st}"
@@ -844,7 +844,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
             .api(
                 copy,
                 "POST",
-                "/api/sessions",
+                "/api/v2/sessions",
                 &chef,
                 Some(json!({"type": "session", "data": {"device_id": id}})),
             )
@@ -853,7 +853,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
         Ok(s["data"]["session_id"].as_str().context("a session id")?.to_owned())
     };
     let sid = session(1).await?;
-    let path = format!("/api/sessions/{sid}/commands");
+    let path = format!("/api/v2/sessions/{sid}/commands");
     for upload_to in [0usize, 1] {
         let at = Instant::now();
         let size = 25 << 20;
@@ -897,7 +897,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     ensure!(st == 200 && r["data"]["files"][0]["size_bytes"] == HUGE, "{st} {r}");
     println!("     300 MiB from the device into Briefcase: {:?}", at.elapsed());
     let huge = format!(
-        "/api/files/{}/content",
+        "/api/v2/files/{}/content",
         r["data"]["files"][0]["file_id"].as_str().unwrap_or("")
     );
     for copy in 0..2 {
@@ -1015,7 +1015,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
 
     // 4. A stop in the middle of requests: none fails, the other carries on.
     let sid = session(0).await?;
-    let path = format!("/api/sessions/{sid}/commands");
+    let path = format!("/api/v2/sessions/{sid}/commands");
     let (failed, done, go) = (
         Arc::new(Mutex::new(Vec::<String>::new())),
         Arc::new(AtomicUsize::new(0)),
@@ -1039,7 +1039,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
             failed.clone(),
             done.clone(),
             alice.clone(),
-            format!("/api/devices/{id}"),
+            format!("/api/v2/devices/{id}"),
         );
         load.push(tokio::spawn(async move {
             while go.load(Ordering::Relaxed) {
@@ -1159,7 +1159,7 @@ async fn two_copies(t: Arc<Test>) -> anyhow::Result<()> {
     eventually("the device again, with the key it had", Duration::from_secs(20), on(1)).await?;
     for copy in 0..2 {
         let (st, seen) = t
-            .api(copy, "GET", &format!("/api/devices/{id}"), &alice, None)
+            .api(copy, "GET", &format!("/api/v2/devices/{id}"), &alice, None)
             .await?;
         ensure!(st == 200 && seen["data"]["online"] == true, "{st} {seen}");
         let (st, r) = t

@@ -105,7 +105,7 @@ impl ServiceClient {
 
     pub async fn create_enrollment(&self, body: &EnrollmentCreate) -> ServiceResult<EnrollmentCreated> {
         let resp = self
-            .request(reqwest::Method::POST, "api/enrollments")
+            .request(reqwest::Method::POST, "api/v1/enrollments")
             .json(&Envelope::new("enrollment", body))
             .send()
             .await
@@ -118,7 +118,7 @@ impl ServiceClient {
     /// if any). A 1.0 service answers 404.
     pub async fn pair_enrollment(&self, credential: &str) -> ServiceResult<EnrollmentCreated> {
         let resp = self
-            .request(reqwest::Method::POST, "api/device/enrollments")
+            .request(reqwest::Method::POST, "api/v1/device/enrollments")
             .header("Authorization", device_auth(credential))
             .json(&serde_json::json!({}))
             .send()
@@ -129,7 +129,7 @@ impl ServiceClient {
 
     pub async fn get_enrollment(&self, id: Uuid, secret: &str) -> ServiceResult<EnrollmentState> {
         let resp = self
-            .request(reqwest::Method::GET, &format!("api/enrollments/{id}"))
+            .request(reqwest::Method::GET, &format!("api/v1/enrollments/{id}"))
             .header("Authorization", format!("Extend-Enrollment {secret}"))
             .send()
             .await
@@ -139,7 +139,7 @@ impl ServiceClient {
 
     pub async fn discard_enrollment(&self, id: Uuid, secret: &str) -> ServiceResult<()> {
         let resp = self
-            .request(reqwest::Method::DELETE, &format!("api/enrollments/{id}"))
+            .request(reqwest::Method::DELETE, &format!("api/v1/enrollments/{id}"))
             .header("Authorization", format!("Extend-Enrollment {secret}"))
             .send()
             .await
@@ -158,8 +158,8 @@ impl ServiceClient {
         value: InUseIndicator,
     ) -> ServiceResult<DeviceSelf> {
         let path = target.map_or_else(
-            || "api/device".to_owned(),
-            |id| format!("api/device/attachments/{id}"),
+            || "api/v1/device".to_owned(),
+            |id| format!("api/v1/device/attachments/{id}"),
         );
         let resp = self
             .request(reqwest::Method::PATCH, &path)
@@ -177,7 +177,7 @@ impl ServiceClient {
 
     pub(crate) async fn device_self_reading(&self, credential: &str) -> ServiceResult<DeviceReading> {
         let resp = self
-            .request(reqwest::Method::GET, "api/device")
+            .request(reqwest::Method::GET, "api/v1/device")
             .header("Authorization", device_auth(credential))
             .send()
             .await
@@ -200,7 +200,7 @@ impl ServiceClient {
     /// confirms with the Carbon first.
     pub async fn revoke_pair(&self, credential: &str) -> ServiceResult<()> {
         let resp = self
-            .request(reqwest::Method::DELETE, "api/device")
+            .request(reqwest::Method::DELETE, "api/v1/device")
             .header("Authorization", device_auth(credential))
             .send()
             .await
@@ -211,7 +211,7 @@ impl ServiceClient {
     /// Stop, for when the socket is down.
     pub async fn stop(&self, credential: &str) -> ServiceResult<()> {
         let resp = self
-            .request(reqwest::Method::POST, "api/device/stop")
+            .request(reqwest::Method::POST, "api/v1/device/stop")
             .header("Authorization", device_auth(credential))
             .send()
             .await
@@ -248,7 +248,7 @@ impl ServiceClient {
             let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
             let result = self
                 .http
-                .put(self.url(&format!("api/device/artifacts/{upload_id}")))
+                .put(self.url(&format!("api/v1/device/artifacts/{upload_id}")))
                 .header(API_VERSION_HEADER, API_VERSION.to_string())
                 .header("Authorization", device_auth(credential))
                 .header("Content-Type", content_type)
@@ -355,13 +355,13 @@ mod tests {
     fn ws_urls_follow_the_scheme() {
         let c = ServiceClient::new(Url::parse("https://backend.extend.teamofsilicons.com/").unwrap());
         assert_eq!(
-            c.ws_url("/api/device/connect").as_str(),
-            "wss://backend.extend.teamofsilicons.com/api/device/connect"
+            c.ws_url("/api/v1/device/connect").as_str(),
+            "wss://backend.extend.teamofsilicons.com/api/v1/device/connect"
         );
         let c = ServiceClient::new(Url::parse("http://127.0.0.1:8480/").unwrap());
         assert_eq!(
-            c.ws_url("api/device/connect").as_str(),
-            "ws://127.0.0.1:8480/api/device/connect"
+            c.ws_url("api/v1/device/connect").as_str(),
+            "ws://127.0.0.1:8480/api/v1/device/connect"
         );
     }
 

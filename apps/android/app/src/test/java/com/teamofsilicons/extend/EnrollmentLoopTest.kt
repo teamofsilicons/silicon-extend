@@ -77,7 +77,7 @@ class EnrollmentLoopTest {
         SocketEvent.Failed(
             java.net.ProtocolException("Expected HTTP 101 response but was '404 Not Found'"),
             404,
-            ApiException(404, "enrollment_not_found", "This enrollment no longer exists (it was discarded, expired, or already paired).", "Start a new enrollment with POST /api/enrollments."),
+            ApiException(404, "enrollment_not_found", "This enrollment no longer exists (it was discarded, expired, or already paired).", "Start a new enrollment with POST /api/v1/enrollments."),
         ),
     )
 
@@ -172,7 +172,7 @@ class EnrollmentLoopTest {
 
     @Test fun aRateLimitWithoutRetryAfterStillWaitsAMinute() = runTest {
         val service = Service(this)
-        service.createFailure = { n -> if (n == 0) ApiException(429, null, "HTTP 429 from POST /api/enrollments") else null }
+        service.createFailure = { n -> if (n == 0) ApiException(429, null, "HTTP 429 from POST /api/v1/enrollments") else null }
         service.socket = { FakeConnection(SocketEvent.Open) }
         val h = harness(service)
         val job = launch { h.loop.run() }

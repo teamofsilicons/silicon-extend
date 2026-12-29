@@ -24,7 +24,7 @@ export function AddDevice() {
   const account = useAccount();
   const router = useRouter();
   const organizations = useOrganizations();
-  const devices = useResource<Paged<Device>>("/api/devices?scope=all&limit=100");
+  const devices = useResource<Paged<Device>>("/api/v2/devices?scope=all&limit=100");
   const action = useAction();
   const [owner, setOwner] = useState(account.kind === "carbon" ? PERSONAL : "");
   const [teams, setTeams] = useState<string[]>([]);
@@ -49,11 +49,11 @@ export function AddDevice() {
     if (!device) {
       const shared = { name, pair_ttl_days: Number(days) };
       device = byCode
-        ? await call<Device>("/api/pairings", { method: "POST", body: { type: "pairing", data: { ...shared, pairing_code: code.trim(), ...(organization ? { organization_id: organization, team_ids: teams } : {}) } }, idempotencyKey: true })
-        : await call<Device>(`/api/devices/${host}/attachments`, { method: "POST", body: { type: "attachment", data: { ...shared, os, ...(address ? { address } : {}) } }, idempotencyKey: true });
+        ? await call<Device>("/api/v2/pairings", { method: "POST", body: { type: "pairing", data: { ...shared, pairing_code: code.trim(), ...(organization ? { organization_id: organization, team_ids: teams } : {}) } }, idempotencyKey: true })
+        : await call<Device>(`/api/v2/devices/${host}/attachments`, { method: "POST", body: { type: "attachment", data: { ...shared, os, ...(address ? { address } : {}) } }, idempotencyKey: true });
       setPaired(device);
     }
-    if (!banner) await call(`/api/devices/${device.device_id}`, { method: "PATCH", body: { type: "device", data: { in_use_indicator: "hidden" } }, headers: { "If-Match": `"${device.version}"` } });
+    if (!banner) await call(`/api/v2/devices/${device.device_id}`, { method: "PATCH", body: { type: "device", data: { in_use_indicator: "hidden" } }, headers: { "If-Match": `"${device.version}"` } });
     router.push(`/devices/${device.device_id}`);
   };
 

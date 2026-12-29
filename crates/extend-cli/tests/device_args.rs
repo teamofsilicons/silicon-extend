@@ -69,7 +69,7 @@ fn serve(stream: TcpStream, tx: &mpsc::Sender<Value>) {
             200,
             json!({"type": "version", "data": {"api_version": 2, "supported": [1, 2], "service_version": "fake"}}),
         ),
-        ("POST", p) if p.starts_with("/api/sessions/") && p.ends_with("/commands") => {
+        ("POST", p) if p.starts_with("/api/v2/sessions/") && p.ends_with("/commands") => {
             let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let data = request["data"].clone();
             let _ = tx.send(data.clone());

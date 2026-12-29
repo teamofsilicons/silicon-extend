@@ -123,7 +123,7 @@ impl Device {
     async fn connect(copy: &Env, credential: &str, hello: Value, script: Script) -> Device {
         let mut req = copy
             .client
-            .ws_url("/api/device/connect")
+            .ws_url("/api/v1/device/connect")
             .into_client_request()
             .unwrap();
         let auth = format!("Extend-Device {credential}");
@@ -210,7 +210,7 @@ async fn run(command: Value, script: Script, auth: String, answers: mpsc::Unboun
         let upload = command["upload_ids"][0].as_str().unwrap();
         let sha = extend_protocol::ids::hex_lower(&<sha2::Sha256 as sha2::Digest>::digest(&bytes));
         let sent = reqwest::Client::new()
-            .put(format!("{base}/api/device/artifacts/{upload}"))
+            .put(format!("{base}/api/v1/device/artifacts/{upload}"))
             .header("authorization", auth)
             .header("x-file-name", "shot.png")
             .header("content-type", "image/png")
@@ -236,7 +236,7 @@ async fn command(copy: &Env, token: &str, session: &str, args: Value) -> (u16, V
     api(
         copy,
         "POST",
-        &format!("/api/sessions/{session}/commands"),
+        &format!("/api/v2/sessions/{session}/commands"),
         token,
         Some(json!({"type": "command", "data": args})),
     )
@@ -262,7 +262,7 @@ async fn start_session(copy: &Env, token: &str, device: &str) -> String {
 }
 
 async fn online(copy: &Env, token: &str, device: &str) -> bool {
-    let (status, d) = api(copy, "GET", &format!("/api/devices/{device}"), token, None).await;
+    let (status, d) = api(copy, "GET", &format!("/api/v2/devices/{device}"), token, None).await;
     assert_eq!(status, 200, "{d}");
     d["data"]["online"] == true
 }
@@ -287,7 +287,7 @@ async fn a_command_reaches_a_device_on_the_other_copy_and_its_file_comes_back_th
         assert_eq!(r["data"]["files"][0]["size_bytes"], 6 << 20, "{r}");
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         assert_eq!(script.ran.lock().unwrap().len(), 1, "never twice");
-        let (status, _) = api(&b.env, "POST", &format!("/api/sessions/{s}/end"), &chef, None).await;
+        let (status, _) = api(&b.env, "POST", &format!("/api/v2/sessions/{s}/end"), &chef, None).await;
         assert!(status == 200 || status == 204, "{status}");
         assert_eq!(device.wait("session_ended").await["session_id"], s.as_str());
         drop(device);
@@ -410,7 +410,7 @@ async fn when_a_copy_dies_its_device_works_on_through_the_other() {
         let (env, chef, s) = (b.env.base.clone(), chef.clone(), s.clone());
         tokio::spawn(async move {
             let r = reqwest::Client::new()
-                .post(format!("{env}/api/sessions/{s}/commands"))
+                .post(format!("{env}/api/v2/sessions/{s}/commands"))
                 .bearer_auth(chef)
                 .json(
                     &json!({"type": "command", "data": {"command": "press", "args": ["Enter"], "timeout_ms": 200000}}),
@@ -458,7 +458,7 @@ async fn pairing_works_when_the_app_waits_on_one_copy_and_the_code_is_entered_at
     let mut req = a
         .env
         .client
-        .ws_url(&format!("/api/enrollments/{}/connect", e.enrollment_id))
+        .ws_url(&format!("/api/v1/enrollments/{}/connect", e.enrollment_id))
         .into_client_request()
         .unwrap();
     req.headers_mut().insert(
@@ -476,13 +476,13 @@ async fn pairing_works_when_the_app_waits_on_one_copy_and_the_code_is_entered_at
     };
     assert_eq!(next().await["pairing_code"], e.pairing_code.to_string());
     let claim = json!({"type": "pairing", "data": {"pairing_code": e.pairing_code, "name": "Mac", "silicon_ids": []}});
-    let (status, d) = api(&b.env, "POST", "/api/pairings", &alice, Some(claim)).await;
+    let (status, d) = api(&b.env, "POST", "/api/v2/pairings", &alice, Some(claim)).await;
     assert_eq!(status, 201, "{d}");
     let paired = next().await;
     assert_eq!(paired["type"], "paired", "{paired}");
     assert_eq!(paired["device_id"], d["data"]["device_id"]);
     let credential = paired["device_credential"].as_str().unwrap();
-    let (status, _) = device_api(&b.env, "GET", "/api/device", credential).await;
+    let (status, _) = device_api(&b.env, "GET", "/api/v1/device", credential).await;
     assert_eq!(status, 200);
 }
 
@@ -495,7 +495,7 @@ async fn wrong_pairing_codes_count_together_whichever_copy_they_are_sent_to() {
         let body =
             json!({"type": "pairing", "data": {"pairing_code": format!("{i:06X}"), "name": "x", "silicon_ids": []}});
         let alice = alice.clone();
-        async move { api(copy, "POST", "/api/pairings", &alice, Some(body)).await.1["data"]["code"].clone() }
+        async move { api(copy, "POST", "/api/v2/pairings", &alice, Some(body)).await.1["data"]["code"].clone() }
     };
     // All at the same moment: still no more tries than the limit.
     let all = futures::future::join_all((0..40).map(guess)).await;
@@ -509,7 +509,7 @@ async fn a_sign_out_told_to_one_copy_counts_at_the_other_at_once() {
     let [a, b] = copies().await;
     let alice = login(&a.env, "c:alice").await;
     for copy in [&a.env, &b.env] {
-        assert_eq!(api(copy, "GET", "/api/me", &alice, None).await.0, 200);
+        assert_eq!(api(copy, "GET", "/api/v2/me", &alice, None).await.0, 200);
     }
     // Tokens name whole seconds: this one was issued before the sign-out.
     tokio::time::sleep(Duration::from_millis(1100)).await;
@@ -520,8 +520,8 @@ async fn a_sign_out_told_to_one_copy_counts_at_the_other_at_once() {
     )
     .await;
     assert_eq!(gone, 204);
-    assert_eq!(api(&b.env, "GET", "/api/me", &alice, None).await.0, 401);
-    assert_eq!(api(&a.env, "GET", "/api/me", &alice, None).await.0, 401);
+    assert_eq!(api(&b.env, "GET", "/api/v2/me", &alice, None).await.0, 401);
+    assert_eq!(api(&a.env, "GET", "/api/v2/me", &alice, None).await.0, 401);
 }
 
 #[tokio::test]
