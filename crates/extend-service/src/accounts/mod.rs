@@ -45,6 +45,10 @@ pub struct Principal {
     pub token: String,
     /// `iat` of the token (unix seconds).
     pub issued_at: Option<i64>,
+    /// `exp` of the token (unix seconds).
+    pub expires_at: i64,
+    /// Monotonic instant recorded before the first live check of this request.
+    pub verified_at: Instant,
     /// The sign-in family (`fid`): one sign-in of the account at Extend (a machine's CLI, the
     /// website), across its refreshes.
     pub family: Option<String>,
@@ -170,8 +174,15 @@ impl Accounts {
             .ok_or_else(|| AppError::unavailable("Silicon Accounts", "no signing keys"))
     }
 
-    /// Verifies an access token and returns who it belongs to.
+    /// Verifies an access token (asking Accounts live) and returns who it belongs to.
     pub async fn authenticate(&self, token: &str) -> AppResult<Principal> {
+        self.authenticate_with(token, true).await
+    }
+
+    /// Verifies an access token and returns who it belongs to. When `live` is false (read-only
+    /// GET/HEAD requests), `TokenChecker` may reuse a remembered check while its sign-out stream
+    /// is connected; writes always ask Silicon Accounts live.
+    pub async fn authenticate_with(&self, token: &str, live: bool) -> AppResult<Principal> {
         let token = token.trim();
         let kid = jsonwebtoken::decode_header(token).ok().and_then(|h| h.kid);
         let mut options = VerifyOptions::for_app(&self.app_id).with_issuer(self.issuer.clone());
@@ -184,28 +195,11 @@ impl Accounts {
             verified = silicon_accounts_client::verify_access_token(&keys, token, &options);
         }
         let claims = verified.map_err(|e| token_refused(&e, &self.app_id, &self.issuer))?;
-        let principal = principal_of(&claims, token)?;
-        self.require_live(&principal).await?;
+        let mut principal = principal_of(&claims, token)?;
+        principal.verified_at = Instant::now();
+        self.require_live(&principal, live).await?;
         let row = self.directory.on_sign_in(&principal).await?;
-        if let Some(before) = row.revoked_before
-            && principal.issued_at.is_none_or(|iat| iat < before.unix_timestamp())
-        {
-            return Err(AppError::new(
-                ErrorCode::TokenExpired,
-                format!(
-                    "This sign-in of {} ended at {}: the account signed out of Extend in Silicon Accounts, removed Extend's access, or was deleted.",
-                    principal.id,
-                    before.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
-                ),
-            )
-            .hint("Sign in to Extend again: `extend login` (Carbons), `silicon-accounts login --app extend -q | extend login --slt-stdin` (Silicons), or on the website."));
-        }
-        if row.status == "deleted" {
-            return Err(AppError::new(
-                ErrorCode::Unauthorized,
-                format!("The account {} was deleted in Silicon Accounts.", principal.id),
-            ));
-        }
+        check_account_row(&principal, &row)?;
         Ok(Principal {
             id: if row.id.is_empty() { principal.id } else { row.id },
             display_name: row.display_name.or(principal.display_name),
@@ -213,9 +207,23 @@ impl Accounts {
         })
     }
 
+    /// Confirms live with Silicon Accounts and the local accounts table that `p` is still active.
+    pub async fn check_live(&self, p: &Principal) -> AppResult<()> {
+        self.require_live(p, true).await?;
+        self.check_directory_active(p).await
+    }
+
+    /// Checks the fresh database row for `revoked_before` and deletion without calling Accounts.
+    pub async fn check_directory_active(&self, p: &Principal) -> AppResult<()> {
+        if let Some(row) = self.directory.fresh(&p.uuid).await? {
+            check_account_row(p, &row)?;
+        }
+        Ok(())
+    }
+
     /// Check revocation and token type before touching any account or resource state.
-    async fn require_live(&self, p: &Principal) -> AppResult<()> {
-        let answer = self.api.introspect(&p.token).await.map_err(|e| {
+    async fn require_live(&self, p: &Principal, live: bool) -> AppResult<()> {
+        let answer = self.api.check(&p.token, live).await.map_err(|e| {
             AppError::new(
                 ErrorCode::ServiceUnavailable,
                 format!(
@@ -239,6 +247,31 @@ impl Accounts {
     pub async fn forget(&self, uuid: &str) {
         self.directory.forget(uuid).await;
     }
+}
+
+fn check_account_row(principal: &Principal, row: &AccountRow) -> AppResult<()> {
+    if let Some(before) = row.revoked_before
+        && principal.issued_at.is_none_or(|iat| iat < before.unix_timestamp())
+    {
+        return Err(AppError::new(
+            ErrorCode::TokenExpired,
+            format!(
+                "This sign-in of {} ended at {}: the account signed out of Extend in Silicon Accounts, removed Extend's access, or was deleted.",
+                principal.id,
+                before
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_default()
+            ),
+        )
+        .hint("Sign in to Extend again: `extend login` (Carbons), `silicon-accounts login --app extend -q | extend login --slt-stdin` (Silicons), or on the website."));
+    }
+    if row.status == "deleted" {
+        return Err(AppError::new(
+            ErrorCode::Unauthorized,
+            format!("The account {} was deleted in Silicon Accounts.", principal.id),
+        ));
+    }
+    Ok(())
 }
 
 fn inactive(p: &Principal) -> AppError {
@@ -305,6 +338,8 @@ fn principal_of(claims: &Claims, token: &str) -> AppResult<Principal> {
         display_name: None,
         token: token.to_owned(),
         issued_at: claims.iat,
+        expires_at: claims.exp,
+        verified_at: Instant::now(),
         family: claims.fid.clone(),
         scope: claims.scope.clone().filter(|s| !s.trim().is_empty()),
     })

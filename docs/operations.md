@@ -36,8 +36,9 @@ One of the copies does the timed work. It sleeps until the next thing is due, an
   proof (a file stored before 4.0, or the Silicon signed out of Extend or removed its access) the
   file waits, and is trashed after the Silicon next uses Extend.
   A file's record is deleted only once Briefcase confirms (a 404 counts as gone); a failure is
-  logged at `warn` with `file_id`, `tries`, `retry_in_s`, the error and a hint, and retried after
-  1 minute, doubling to 1 hour. Up to 100 files per pass, not counting ones still backing off. A
+  logged at `warn` with `file_id`, `tries`, `retry_in_s`, the error and a hint, recorded once as
+  `file_delete_pending` in the device's activity log so the Carbon sees it, and retried after 1
+  minute, doubling to once a day. Up to 100 files per pass, not counting ones still backing off. A
   pending request gets 6 attempts, the first send included; the last marks it `failed` with
   `last_error` and logs `request_failed` on the device. Extend sends every Ting as itself (below),
   so no one's sign-in is needed for a retry.
@@ -141,28 +142,45 @@ their own service instance.
 
 ## Revocation
 
-Silicon Accounts' webhooks at `POST /webhooks/accounts` are verified over the exact raw body
-(`EXTEND_ACCOUNTS_WEBHOOK_SECRET`, then `EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET` during a rotation;
-5 minutes of tolerance), de-duplicated by event id, and applied one at a time per account (an
-advisory lock); an event is recorded only after its effects apply, and every effect is idempotent,
-so a failure answers 5xx and Silicon Accounts' retry applies it again. Production refuses to start
-without the secret. What each event does is in `docs/migration/contracts/TECHNICAL.md` §9 (the
-review copy) and `crates/extend-service/src/lifecycle.rs`.
+Extend receives Silicon Accounts' events over two paths:
 
-Without an event, a signed-out account is refused on the routes where a sign-out must take effect
-at once as soon as Extend's cached introspection answer is gone (at most 30 s); a Silicon's running
-session then ends when the event arrives or at its idle timeout. Once an hour Extend also asks Silicon
-Accounts which accounts are deleted or took Extend's access away, and does what their event would have
-done, if it never arrived. When Accounts doesn't answer, nobody is disconnected; it is asked again after
-5 minutes. Pairs and grants outlive a sign-out, so a device stays connected.
+- The `account_events` stream (`EventReceiver`, shared receiver name `main`, held by the copy with
+  the `accounts-events` lease), which replays missed events after a disconnect and triggers a catch-up
+  on reset.
+- Signed webhooks at `POST /webhooks/accounts`, verified over the exact raw body
+  (`EXTEND_ACCOUNTS_WEBHOOK_SECRET`, then `EXTEND_ACCOUNTS_WEBHOOK_PREVIOUS_SECRET` during a rotation;
+  5 minutes of tolerance).
+
+Events from either path are de-duplicated by event id and applied one at a time per account (an
+advisory lock); an event is recorded only after its effects apply, and every effect is idempotent,
+so a failure retries cleanly. Production refuses to start without the webhook secret. What each event
+does is in `docs/migration/contracts/TECHNICAL.md` §9 (the review copy) and
+`crates/extend-service/src/lifecycle.rs`.
+
+Read requests (`GET`/`HEAD`) check tokens through `TokenChecker::check`, which caches verified
+answers while connected to Silicon Accounts' `sign_outs` feed (and falls back to a short bounded
+window if disconnected), alongside the `revoked_before` database check. Mutating requests (session
+start, commands, pairing, access changes) always ask Silicon Accounts live (`check_live`). While a
+command runs on a device, Extend re-checks Accounts and (for organization devices) Organizations
+10 seconds after the last confirmed check—and immediately when team access or a Silicon's custodian
+changes—retrying until 15 seconds and cancelling the command if access ended or cannot be confirmed.
+For organization devices, a command whose access token would expire before its timeout is refused
+with `401 token_expired` before starting so clients refresh and retry. Once an hour Extend also asks
+Silicon Accounts which accounts are deleted or took Extend's access away, and catches up on any
+missed event. Pairs and grants outlive a sign-out, so a device stays connected.
 
 - **Logout.** `POST /api/v2/auth/logout` by a Carbon (the website's Sign out, `extend logout`) ends
-  the running sessions of the Silicons that Carbon gave access to, on that Carbon's side only; by a
-  Silicon, its own sessions. When a client could only revoke its sign-in at Silicon Accounts
-  directly, the `membership.signed_out` event that follows (reason `app_revoked`) ends the same
-  sessions (those started before the logout). Either way the account's other sign-ins stay valid.
-- **Custodian changes** end the grants the previous custodian gave the Silicon; other Carbons'
-  grants stay, and their devices' logs say the custodian changed.
+  both the running sessions of the Silicons that Carbon gave access to (on that Carbon's side only)
+  and the Carbon's own sessions on organization devices; by a Silicon, its own sessions. When a
+  client could only revoke its sign-in at Silicon Accounts directly, the `membership.signed_out`
+  event that follows (reason `app_revoked`) ends the same sessions (those started before the logout).
+  Either way the account's other sign-ins stay valid.
+- **Custodian changes** end the grants the previous custodian gave the Silicon, trigger an immediate
+  re-check of the Silicon's running commands on organization devices, and end its sessions if it no
+  longer has a custodian; other Carbons' grants stay, and their devices' logs say the custodian
+  changed.
+- **Organization team changes** end sessions on that device (and its attached devices) that no
+  longer match any remaining team and trigger an immediate re-check of remaining running commands.
 
 ## Test environments
 
