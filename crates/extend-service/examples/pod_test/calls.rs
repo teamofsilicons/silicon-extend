@@ -266,6 +266,7 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
 
     // Open to everybody.
     for (path, want) in [
+        ("/health", 200),
         ("/healthz", 200),
         ("/readyz", 200),
         ("/openapi.json", 200),
