@@ -1532,13 +1532,7 @@ async fn display_files_enforce_owner_expiry_type_and_attachment_limits_before_re
         .unwrap()
         .session_id
         .to_string();
-    sqlx::query("UPDATE extend.files SET self_destruct_at = now() - interval '1 second' WHERE file_id = $1")
-        .bind(f.file_id)
-        .execute(&env.pool)
-        .await
-        .unwrap();
-    assert_eq!(c.run(&sid, &display).await.unwrap_err().code(), ErrorCode::FileNotFound);
-    sqlx::query("UPDATE extend.files SET self_destruct_at = NULL, content_type = 'text/plain' WHERE file_id = $1")
+    sqlx::query("UPDATE extend.files SET content_type = 'text/plain' WHERE file_id = $1")
         .bind(f.file_id)
         .execute(&env.pool)
         .await
@@ -1573,6 +1567,13 @@ async fn display_files_enforce_owner_expiry_type_and_attachment_limits_before_re
     .await
     .unwrap();
     assert_eq!(c.run(&sid, &display).await.unwrap_err().code(), ErrorCode::InvalidInput);
+    // Last: the service deletes an expired file within seconds.
+    sqlx::query("UPDATE extend.files SET self_destruct_at = now() - interval '1 second' WHERE file_id = $1")
+        .bind(f.file_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(c.run(&sid, &display).await.unwrap_err().code(), ErrorCode::FileNotFound);
     assert!(
         tv.frames()
             .iter()
