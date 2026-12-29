@@ -101,7 +101,7 @@ The state lives in `{home}/.extend-agent/`. The directory is 0700 and every file
   - Close codes: `4401` (or a 401/403/404 on upgrade) forgets that pair's credential (after the
     last pair, the app goes back to pairing). `4409`/`superseded` stops reconnecting that pair
     until the Carbon chooses Reconnect for it. `4426` shows "update needed" and retries hourly.
-- **Probing.** The agent probes again every 30 s, and every 5 s while a setup step still needs the
+- **Probing.** The agent probes again every 30 s while a session runs, a wake request is open or it carries a device, every 5 minutes otherwise, and every 5 s while a setup step still needs the
   Carbon. It sends a new `hello` when capabilities or `missing` change, and `setup_progress` when
   only the setup changed.
 - **Commands.** Each device (this computer, or a device it carries) has one queue: its commands,

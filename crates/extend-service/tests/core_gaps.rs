@@ -245,7 +245,7 @@ impl Device {
                         let Message::Text(t) = msg else { continue };
                         let f: ServiceFrame = serde_json::from_str(&t).unwrap();
                         match &f {
-                            ServiceFrame::Ping { nonce } => {
+                            ServiceFrame::Ping { nonce, .. } => {
                                 let _ = answers.send(DeviceFrame::Pong { nonce: *nonce });
                                 continue;
                             }

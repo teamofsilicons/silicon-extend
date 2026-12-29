@@ -21,6 +21,7 @@ mod idempotency;
 pub use idempotency::idempotent;
 pub mod ops;
 mod people;
+mod pulse;
 pub mod sessions;
 mod silicons;
 mod system;
