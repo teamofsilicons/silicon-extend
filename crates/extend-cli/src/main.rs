@@ -4684,6 +4684,20 @@ fn too_big_error(name: &str, args: &[String], local: &str, size: u64, already: u
     CliError::usage(message, hint)
 }
 
+/// Whether to ask for a screenshot as WebP, less than half a PNG: when the caller chose no name for
+/// it, and doesn't save it under one that says something else.
+fn takes_webp(args: &[String], out: Option<&str>) -> bool {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--scale" | "--crop-on" | "--timeout" => drop(it.next()),
+            flag if flag.starts_with('-') && flag != "--" => {}
+            _ => return false,
+        }
+    }
+    out.is_none_or(|o| o.to_ascii_lowercase().ends_with(".webp") || Path::new(o).is_dir())
+}
+
 async fn device_command(ctx: &mut Ctx, name: &str, raw: Vec<String>) -> R<i32> {
     let sid = ctx.session_id()?;
     let DeviceArgs {
@@ -4704,6 +4718,9 @@ async fn device_command(ctx: &mut Ctx, name: &str, raw: Vec<String>) -> R<i32> {
         && let Some(s) = ctx.cfg.get("screenshot_scale")
     {
         args.splice(flags_end..flags_end, ["--scale".to_owned(), s.clone()]);
+    }
+    if name == "screenshot" && takes_webp(&args, out.as_deref()) {
+        args.insert(0, "screenshot.webp".into());
     }
     // Scripts and media are read here, on the caller's machine, and sent along.
     let attachments = attach_local_files(name, &mut args)?;
@@ -4974,6 +4991,19 @@ mod tests {
         let (g, _) = parse_globals(strings(&["adb", "-h"])).unwrap();
         assert!(g.help, "`extend adb -h` is Extend's help for adb");
         assert!(parse_globals(strings(&["adb", "--out"])).is_err());
+    }
+
+    #[test]
+    fn a_screenshot_without_a_name_is_webp() {
+        let ask = |args: &[&str], out| takes_webp(&strings(args), out);
+        assert!(ask(&[], None));
+        assert!(ask(&["--scale", "0.5", "--overlay-refs"], Some("shot.WEBP")));
+        assert!(ask(&[], Some(".")));
+        // A name the caller chose, for the device or here, says what the file is.
+        assert!(!ask(&["home"], None));
+        assert!(!ask(&["--overlay-refs", "home.png"], None));
+        assert!(!ask(&["--", "home"], None));
+        assert!(!ask(&[], Some("shot.png")));
     }
 
     #[test]

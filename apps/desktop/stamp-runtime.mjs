@@ -21,6 +21,7 @@ export const REQUIRED_ENTRIES = Object.freeze([
   'dist/src/internal/bin.js',
   'dist/src/internal/daemon.js',
   'dist/src/internal/extend-env.js',
+  'dist/src/internal/preload.js',
   'dist/src/internal/png-worker.js',
   'dist/src/internal/companion-tunnel.js',
   'dist/src/internal/run-script-http-child.js',

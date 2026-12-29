@@ -23,6 +23,7 @@ use super::image;
 use super::keys;
 use super::model::{RawNode, Snapshot, SnapshotOptions, node_json};
 use super::selector::{Key, Selector, Term};
+use super::settle::{self, Quiet, Settle};
 use super::uia::{self, Capture, TopWindow, Uia};
 use super::{capture, clipboard, input, shell};
 
@@ -34,6 +35,7 @@ pub enum Request {
 pub struct Job {
     pub session: String,
     pub action: Action,
+    pub settle: Option<Settle>,
     pub workdir: PathBuf,
     pub cancel: Arc<AtomicBool>,
     pub deadline: Instant,
@@ -169,8 +171,42 @@ impl Worker {
     }
 
     fn execute(&mut self, job: &Job) -> Output {
-        match self.dispatch(job) {
-            Ok(out) | Err(out) => out,
+        match (self.dispatch(job), job.settle) {
+            (Ok(out), Some(s)) => self.settle(job, s, out),
+            (Ok(out) | Err(out), _) => out,
+        }
+    }
+
+    /// Looks at the screen until it stops changing, and adds what is on it to the action's answer.
+    fn settle(&mut self, job: &Job, s: Settle, out: Output) -> Output {
+        let start = Instant::now();
+        // Half a second is left to send the answer in.
+        let left = job.deadline.saturating_duration_since(start);
+        let until = start + s.timeout.min(left.saturating_sub(Duration::from_millis(500)));
+        let interactive = SnapshotOptions {
+            interactive: true,
+            ..SnapshotOptions::default()
+        };
+        let mut quiet = Quiet::new(s.quiet);
+        loop {
+            let screen = match self.capture(&job.session, &interactive, &job.cancel) {
+                Ok(last) => Ok((
+                    last.snapshot.to_json(&last.cap.raw),
+                    last.snapshot.to_text(&last.cap.raw),
+                )),
+                Err(e) => Err(e.text.unwrap_or_default()),
+            };
+            let now = Instant::now();
+            let settled = match &screen {
+                Ok((_, text)) => quiet.reached(text, now),
+                Err(why) => {
+                    quiet.reached(why, now);
+                    false
+                }
+            };
+            if settled || now >= until || !Self::nap(job, Duration::from_millis(100)) {
+                return settle::answer(out, s, settled, start.elapsed(), screen);
+            }
         }
     }
 

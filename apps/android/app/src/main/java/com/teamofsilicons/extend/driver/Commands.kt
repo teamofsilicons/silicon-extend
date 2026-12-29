@@ -112,7 +112,7 @@ object CommandParser {
     )
 
     private val GLOBAL_BOOLEAN_FLAGS = setOf("--json", "--settle", "--verbose", "--permanent", "--force-full", "--no-settle")
-    private val GLOBAL_VALUE_FLAGS = setOf("--timeout", "--ttl")
+    private val GLOBAL_VALUE_FLAGS = setOf("--timeout", "--ttl", "--settle-quiet")
 
     fun parse(command: String, args: List<String>): Cmd {
         if (command in setOf("adb", "install", "reinstall", "record", "logs")) {

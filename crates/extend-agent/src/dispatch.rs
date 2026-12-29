@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::drivers::args::{find_refused_flag, refused_flag_message, safe_file_name};
+use crate::drivers::picture;
 
 /// Where outgoing frames go: the live connection, swapped on every reconnect.
 #[derive(Clone, Default)]
@@ -559,6 +560,9 @@ async fn execute(inner: &Inner, job: Job, recent: &VecDeque<RecentHook>) -> Comm
             .map_err(|e| error("invalid_args", e))?;
         let args = substitute_attachments(&frame.args, &saved).map_err(|e| error("invalid_args", e))?;
         let attachments: Vec<PathBuf> = saved.into_iter().map(|(_, p)| p).collect();
+        for attachment in &attachments {
+            picture::accept_webp(&frame.command, attachment).await;
+        }
         let session_id = frame.session_id.to_string();
         let inv = Invocation {
             id,
@@ -571,6 +575,7 @@ async fn execute(inner: &Inner, job: Job, recent: &VecDeque<RecentHook>) -> Comm
             cancel: cancel.clone(),
         };
         let output = run_with_deadline(driver.as_ref(), inv, run_budget, &cancel).await;
+        let output = picture::send_as_webp(&frame.command, &args, output).await;
         Ok::<_, CommandError>(finish(reply.uploader.as_ref(), &frame, output).await)
     }
     .await;

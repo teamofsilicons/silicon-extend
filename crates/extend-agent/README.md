@@ -253,8 +253,11 @@ command line. If `EXTEND_ENGINE` or `config.json` names a plain executable inste
 arguments are on its command line. It runs with `EXTEND_ENGINE_STATE_DIR`, and with
 `EXTEND_ENGINE_JSON_TEXT=1`, a fork addition (see `vendor/extend-engine/FORK.md`) so one run returns
 both the JSON and the text the CLI would print.
+During a session one such process is started ahead, with the engine loaded, and waits for the next
+command on stdin. It ends with the session, or with the agent.
 - **Output paths are always chosen here**, inside the work directory, and come back as files:
-  - `screenshot [name]` writes a PNG as a `screenshot`.
+  - `screenshot [name]` returns a PNG as a `screenshot`, or lossless WebP when the name ends in `.webp`
+    (`drivers/picture.rs`).
   - `diff screenshot --baseline …` reads its inputs from attachments and returns a `diff`.
   - `record start|stop` keeps the video in the session and returns a `recording` on stop.
   - `logs stop` copies `app.log` and returns it as a `log`.
