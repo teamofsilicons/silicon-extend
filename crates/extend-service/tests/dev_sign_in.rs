@@ -1,6 +1,6 @@
 //! The local Silicon Accounts stand-in signs the CLI in the way Silicon Accounts does: a
 //! short-lived token from `POST /dev/accounts/slt`, exchanged by the official client as a public
-//! client at `/dev/accounts/oauth/token`, refresh tokens that rotate (and end the sign-in when
+//! client at `/dev/accounts/v1/oauth/token`, refresh tokens that rotate (and end the sign-in when
 //! one is reused), and revocation that Extend sees at once. `e2e/cli-e2e.sh` signs the real CLI in
 //! this way.
 
@@ -46,7 +46,7 @@ async fn a_short_lived_token_signs_the_cli_in_once() {
             .as_ref()
             .is_some_and(|r| r.expose().starts_with("sar_local_"))
     );
-    let (s, me) = api(&env, "GET", "/api/me", tokens.access_token.expose(), None).await;
+    let (s, me) = api(&env, "GET", "/api/v2/me", tokens.access_token.expose(), None).await;
     assert_eq!((s, me["data"]["id"].as_str()), (200, Some("si:chef")), "{me}");
 
     let again = sign_in(&env).exchange_slt(&slt).await.unwrap_err();
@@ -78,7 +78,7 @@ async fn refresh_tokens_rotate_and_a_reused_one_ends_the_sign_in() {
     let second = sign_in(&env).refresh(old.expose()).await.unwrap();
     let new = second.refresh_token.clone().unwrap();
     assert_ne!(old.expose(), new.expose());
-    let (s, _) = api(&env, "GET", "/api/me", second.access_token.expose(), None).await;
+    let (s, _) = api(&env, "GET", "/api/v2/me", second.access_token.expose(), None).await;
     assert_eq!(s, 200);
     // Presenting the used one again ends the sign-in, so the newer one stops working too.
     let reused = sign_in(&env).refresh(old.expose()).await.unwrap_err();
@@ -126,7 +126,7 @@ async fn revoking_a_sign_in_ends_it_and_leaves_the_others() {
     let (s, v) = api(
         &env,
         "POST",
-        "/api/auth/logout",
+        "/api/v2/auth/logout",
         two.access_token.expose(),
         Some(json!({"type": "logout", "data": {"refresh_token": two.refresh_token.as_ref().unwrap().expose()}})),
     )

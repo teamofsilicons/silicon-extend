@@ -202,7 +202,7 @@ async fn load(state: &AppState, id: Uuid, secret: &str) -> AppResult<Row> {
             ErrorCode::EnrollmentNotFound,
             "This enrollment no longer exists (it was discarded, expired, or already paired).",
         )
-        .hint("Start a new enrollment with POST /api/enrollments.")
+        .hint("Start a new enrollment with POST /api/v1/enrollments.")
     })?;
     Ok(row)
 }

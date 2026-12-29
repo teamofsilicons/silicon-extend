@@ -115,7 +115,7 @@ async fn deliveries_are_verified_before_anything_is_read() {
 async fn each_event_is_applied_once_and_unknown_types_are_acknowledged() {
     let env = start().await;
     let chef = login(&env, "si:chef").await;
-    let (s, _) = api(&env, "GET", "/api/me", &chef, None).await;
+    let (s, _) = api(&env, "GET", "/api/v2/me", &chef, None).await;
     assert_eq!(s, 200);
     // chef changes its id in Silicon Accounts, which tells Extend.
     env.accounts().update(&uuid("si:chef"), |a| a.id = "si:chef-two".into());
@@ -133,7 +133,7 @@ async fn each_event_is_applied_once_and_unknown_types_are_acknowledged() {
     );
     assert_eq!(events_recorded(&env, &event).await, 1);
     assert_eq!(cached(&env, "si:chef").await.0, "si:chef-two");
-    let (_, me) = api(&env, "GET", "/api/me", &chef, None).await;
+    let (_, me) = api(&env, "GET", "/api/v2/me", &chef, None).await;
     assert_eq!(me["data"]["id"], "si:chef-two", "{me}");
     // Types Extend doesn't act on are acknowledged.
     for t in ["silicon.stk_rotated", "account.something_new", "ping"] {
@@ -156,9 +156,9 @@ async fn id_changes_show_everywhere_and_older_tokens_dont_undo_them() {
     .await;
     assert_eq!(status, 204);
     // chef's token from before the change still carries si:chef: it signs in, but the id stays.
-    let (_, me) = api(&env, "GET", "/api/me", &chef, None).await;
+    let (_, me) = api(&env, "GET", "/api/v2/me", &chef, None).await;
     assert_eq!(me["data"]["id"], "si:head-chef", "{me}");
-    let (_, access) = api(&env, "GET", &format!("/api/devices/{d}/access"), &alice, None).await;
+    let (_, access) = api(&env, "GET", &format!("/api/v2/devices/{d}/access"), &alice, None).await;
     let grant = &access["data"]["items"][0];
     assert_eq!(
         (grant["silicon_id"].as_str(), grant["silicon_uuid"].as_str()),
@@ -168,7 +168,7 @@ async fn id_changes_show_everywhere_and_older_tokens_dont_undo_them() {
     // Lookups by the old id find nothing; by the new one, the same account.
     env.accounts()
         .update(&uuid("si:chef"), |a| a.id = "si:head-chef".into());
-    let (s, a) = api(&env, "GET", "/api/accounts/lookup?id=si:head-chef", &alice, None).await;
+    let (s, a) = api(&env, "GET", "/api/v2/accounts/lookup?id=si:head-chef", &alice, None).await;
     assert_eq!(
         (s, a["data"]["uuid"].as_str()),
         (200, Some(uuid("si:chef").as_str())),
@@ -180,7 +180,7 @@ async fn id_changes_show_everywhere_and_older_tokens_dont_undo_them() {
 async fn account_updates_apply_in_version_order() {
     let env = start().await;
     let alice = login(&env, "c:alice").await;
-    let (s, _) = api(&env, "GET", "/api/me", &alice, None).await;
+    let (s, _) = api(&env, "GET", "/api/v2/me", &alice, None).await;
     assert_eq!(s, 200);
     env.accounts()
         .update(&uuid("c:alice"), |a| a.display_name = "Alice Liddell".into());
@@ -190,7 +190,7 @@ async fn account_updates_apply_in_version_order() {
             "pfp_url": "http://127.0.0.1/pfp/alice", "version": version}})
     };
     assert_eq!(deliver(&env, "account.updated", account("Alice Liddell", 5)).await, 204);
-    let (_, me) = api(&env, "GET", "/api/me", &alice, None).await;
+    let (_, me) = api(&env, "GET", "/api/v2/me", &alice, None).await;
     assert_eq!(me["data"]["display_name"], "Alice Liddell", "{me}");
     // An older version arriving late is dropped.
     assert_eq!(deliver(&env, "account.updated", account("Old Alice", 4)).await, 204);
@@ -222,15 +222,15 @@ async fn a_new_custodian_ends_the_access_the_previous_one_gave() {
     .await;
     assert_eq!(status, 204);
     // The access alice gave chef as its custodian ends, and with it the session.
-    let (_, access) = api(&env, "GET", &format!("/api/devices/{mine}/access"), &alice, None).await;
+    let (_, access) = api(&env, "GET", &format!("/api/v2/devices/{mine}/access"), &alice, None).await;
     assert_eq!(access["data"]["items"], json!([]), "{access}");
-    let (_, ended) = api(&env, "GET", &format!("/api/sessions/{sid}"), &alice, None).await;
+    let (_, ended) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &alice, None).await;
     assert_eq!(ended["data"]["end_reason"], "access_removed", "{ended}");
     // bob's grant stays; his device's log says the custodian changed.
-    let (_, access) = api(&env, "GET", &format!("/api/devices/{bobs}/access"), &bob, None).await;
+    let (_, access) = api(&env, "GET", &format!("/api/v2/devices/{bobs}/access"), &bob, None).await;
     assert_eq!(access["data"]["items"][0]["silicon_id"], "si:chef", "{access}");
     // carol looks after chef now; alice doesn't.
-    let (_, carols) = api(&env, "GET", "/api/silicons", &carol, None).await;
+    let (_, carols) = api(&env, "GET", "/api/v2/silicons", &carol, None).await;
     assert!(
         carols["data"]["items"]
             .as_array()
@@ -239,9 +239,9 @@ async fn a_new_custodian_ends_the_access_the_previous_one_gave() {
             .any(|s| s["id"] == "si:chef"),
         "{carols}"
     );
-    let (s, e) = api(&env, "GET", "/api/silicons/si:chef/grants", &alice, None).await;
+    let (s, e) = api(&env, "GET", "/api/v2/silicons/si:chef/grants", &alice, None).await;
     assert_eq!((s, e["data"]["code"].as_str()), (403, Some("no_access")), "{e}");
-    let (s, g) = api(&env, "GET", "/api/silicons/si:chef/grants", &carol, None).await;
+    let (s, g) = api(&env, "GET", "/api/v2/silicons/si:chef/grants", &carol, None).await;
     assert_eq!(
         (s, g["data"]["items"][0]["device_id"].as_str()),
         (200, Some(bobs.as_str())),
@@ -259,7 +259,7 @@ async fn a_deleted_carbons_pairs_end_and_others_history_keeps_a_placeholder() {
     let (_, sess) = session(&env, &chef, &d).await;
     let sid = sess["data"]["session_id"].as_str().unwrap().to_owned();
     // She turned Extend's notifications on in Ting.
-    let (s, t) = api(&env, "PUT", "/api/ting-registration", &alice, None).await;
+    let (s, t) = api(&env, "PUT", "/api/v2/ting-registration", &alice, None).await;
     assert_eq!(s, 200, "{t}");
     let enrolled = || async {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM extend.ting_enrolments WHERE account_uuid = $1")
@@ -283,10 +283,10 @@ async fn a_deleted_carbons_pairs_end_and_others_history_keeps_a_placeholder() {
         .unwrap();
     assert_eq!(removed.as_deref(), Some("device_removed"));
     // Her sign-ins are refused.
-    let (s, _) = api(&env, "GET", "/api/me", &alice, None).await;
+    let (s, _) = api(&env, "GET", "/api/v2/me", &alice, None).await;
     assert_eq!(s, 401);
     // chef's session ended, and chef's view names a deleted account, never her old id.
-    let (_, ended) = api(&env, "GET", "/api/sessions", &chef, None).await;
+    let (_, ended) = api(&env, "GET", "/api/v2/sessions", &chef, None).await;
     let item = ended["data"]["items"]
         .as_array()
         .unwrap()
@@ -307,7 +307,7 @@ async fn a_deleted_silicons_access_ends_and_its_requests_are_withdrawn() {
     let a = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
     a.send(awake_frame(false, Some("screen_off"), None, uuid::Uuid::new_v4(), 1));
     eventually("asleep", || async {
-        api(&env, "GET", &format!("/api/devices/{d}"), &alice, None).await.1["data"]["awake"] == false
+        api(&env, "GET", &format!("/api/v2/devices/{d}"), &alice, None).await.1["data"]["awake"] == false
     })
     .await;
     let (s, w) = wake(&env, &chef, &d, "the OTP").await;
@@ -316,13 +316,13 @@ async fn a_deleted_silicons_access_ends_and_its_requests_are_withdrawn() {
         deliver(&env, "account.deleted", json!({"uuid": uuid("si:chef")})).await,
         204
     );
-    let (_, access) = api(&env, "GET", &format!("/api/devices/{d}/access"), &alice, None).await;
+    let (_, access) = api(&env, "GET", &format!("/api/v2/devices/{d}/access"), &alice, None).await;
     assert_eq!(access["data"]["items"], json!([]), "{access}");
-    let (_, wakes) = api(&env, "GET", &format!("/api/devices/{d}/wake-requests"), &alice, None).await;
+    let (_, wakes) = api(&env, "GET", &format!("/api/v2/devices/{d}/wake-requests"), &alice, None).await;
     let item = &wakes["data"]["items"][0];
     assert_eq!(item["state"], "withdrawn", "{wakes}");
     assert!(item["from"].as_str().unwrap().starts_with("deleted account"), "{item}");
-    let (s, _) = api(&env, "GET", "/api/me", &chef, None).await;
+    let (s, _) = api(&env, "GET", "/api/v2/me", &chef, None).await;
     assert_eq!(s, 401);
 }
 
@@ -339,14 +339,14 @@ async fn removing_extends_access_ends_what_a_carbon_runs_and_keeps_their_devices
         deliver(&env, "membership.access_removed", json!({"uuid": uuid("c:alice")})).await,
         204
     );
-    let (_, ended) = api(&env, "GET", &format!("/api/sessions/{sid}"), &sous, None).await;
+    let (_, ended) = api(&env, "GET", &format!("/api/v2/sessions/{sid}"), &sous, None).await;
     assert_eq!(ended["data"]["end_reason"], "access_removed", "{ended}");
     // Her old tokens are refused; her device and grants stay for her next sign-in.
-    let (s, _) = api(&env, "GET", "/api/devices", &alice, None).await;
+    let (s, _) = api(&env, "GET", "/api/v2/devices", &alice, None).await;
     assert_eq!(s, 401);
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let again = login(&env, "c:alice").await;
-    let (_, access) = api(&env, "GET", &format!("/api/devices/{d}/access"), &again, None).await;
+    let (_, access) = api(&env, "GET", &format!("/api/v2/devices/{d}/access"), &again, None).await;
     assert_eq!(access["data"]["items"][0]["silicon_id"], "si:sous", "{access}");
 }
 
@@ -402,7 +402,7 @@ async fn a_deletion_whose_event_never_arrived_ends_the_pairs_within_the_hour() {
     })
     .await;
     assert_eq!(removed_reason(&env, &hers).await.as_deref(), Some("device_removed"));
-    let (_, sessions) = api(&env, "GET", "/api/sessions", &chef, None).await;
+    let (_, sessions) = api(&env, "GET", "/api/v2/sessions", &chef, None).await;
     let item = sessions["data"]["items"]
         .as_array()
         .unwrap()
@@ -413,7 +413,7 @@ async fn a_deletion_whose_event_never_arrived_ends_the_pairs_within_the_hour() {
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert_eq!(removed_reason(&env, &his).await, None);
     assert!(other.of("unpaired").is_empty());
-    let (_, tab) = api(&env, "GET", &format!("/api/devices/{his}"), &bob, None).await;
+    let (_, tab) = api(&env, "GET", &format!("/api/v2/devices/{his}"), &bob, None).await;
     assert_eq!(tab["data"]["online"], true, "{tab}");
 }
 
@@ -425,7 +425,7 @@ async fn a_removed_access_whose_event_never_arrived_counts_once_and_keeps_the_de
     let (d, cred) = pair(&env, &alice, DeviceOs::Android, "Pixel", &["si:sous"]).await;
     let app = App::connect(&env, &cred, hello(DeviceOs::Android, "1.1.0")).await;
     let (_, sess) = session(&env, &sous, &d).await;
-    let first = format!("/api/sessions/{}", sess["data"]["session_id"].as_str().unwrap());
+    let first = format!("/api/v2/sessions/{}", sess["data"]["session_id"].as_str().unwrap());
     env.accounts()
         .update(&uuid("c:alice"), |a| a.status = "access_removed".into());
     eventually("the session on her device ended", || async {
@@ -435,7 +435,7 @@ async fn a_removed_access_whose_event_never_arrived_counts_once_and_keeps_the_de
     // As with the event, her device and grants stay. What starts later is not ended again.
     let (s, sess) = session(&env, &sous, &d).await;
     assert_eq!(s, 201, "{sess}");
-    let second = format!("/api/sessions/{}", sess["data"]["session_id"].as_str().unwrap());
+    let second = format!("/api/v2/sessions/{}", sess["data"]["session_id"].as_str().unwrap());
     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
     let (_, running) = api(&env, "GET", &second, &sous, None).await;
     assert_ne!(running["data"]["state"], "ended", "{running}");
@@ -447,7 +447,7 @@ async fn a_removed_access_whose_event_never_arrived_counts_once_and_keeps_the_de
 async fn retired_webhook_subjects_and_nested_custodians_cannot_return() {
     let env = start().await;
     let chef = login(&env, "si:chef").await;
-    assert_eq!(api(&env, "GET", "/api/me", &chef, None).await.0, 200);
+    assert_eq!(api(&env, "GET", "/api/v2/me", &chef, None).await.0, 200);
     sqlx::query("INSERT INTO extend.accounts_uuid128_map(old_uuid,new_uuid,kind,mapping_sha256) VALUES('OldRetired','c750a68a-1bc2-4b3f-888e-0349c9d7289a','carbon','test')").execute(&env.pool).await.unwrap();
     for (kind, data) in [
         ("membership.signed_out", json!({"uuid":"OldRetired"})),

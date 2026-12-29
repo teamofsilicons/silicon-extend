@@ -15,7 +15,7 @@ import { PersonRow } from "./people";
 import styles from "./records.module.css";
 
 export function Sessions({ query }: { query: string }) {
-  const sessions = useList<Session>(`/api/sessions?${query}`);
+  const sessions = useList<Session>(`/api/v2/sessions?${query}`);
   const action = useAction();
   return (
     <Section title="Sessions">
@@ -27,7 +27,7 @@ export function Sessions({ query }: { query: string }) {
             id={session.silicon_id}
             detail={<>{words(session.state)} · {plural(session.command_count ?? 0, "command")} · <LocalTime value={session.started_at} />{session.end_reason ? ` · ${words(session.end_reason)}` : null}</>}
           >
-            {session.state === "ended" ? null : <Hold action={action} label="Hold to end session" onConfirm={() => void action.run("Session ended", () => call(`/api/sessions/${session.session_id}/end`, { method: "POST" }))} />}
+            {session.state === "ended" ? null : <Hold action={action} label="Hold to end session" onConfirm={() => void action.run("Session ended", () => call(`/api/v2/sessions/${session.session_id}/end`, { method: "POST" }))} />}
           </PersonRow>
         )}
       </List>
@@ -35,7 +35,7 @@ export function Sessions({ query }: { query: string }) {
   );
 }
 
-const contentOf = (file: FileInfo) => `/api/api/files/${file.file_id}/content`;
+const contentOf = (file: FileInfo) => `/api/api/v2/files/${file.file_id}/content`;
 const sizeOf = (bytes: number) => (bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 function FileIcon({ type }: { type: string }) {
@@ -52,7 +52,7 @@ function Preview({ file }: { file: FileInfo }) {
 }
 
 export function Files({ query }: { query: string }) {
-  const files = useList<FileInfo>(`/api/files?${query}`);
+  const files = useList<FileInfo>(`/api/v2/files?${query}`);
   const action = useAction();
   return (
     <Section title="Recordings and files">
@@ -66,7 +66,7 @@ export function Files({ query }: { query: string }) {
             detail={<>{words(file.kind)} · {sizeOf(file.size_bytes)} · {file.permanent ? "Kept" : file.self_destruct_at ? <LocalTime prefix="Expires " value={file.self_destruct_at} format="datetime" /> : "Expires automatically"}</>}
             note={/^(image|video|audio)\//.test(file.content_type) ? <Preview file={file} /> : undefined}
           >
-            {file.permanent ? null : <Button variant="secondary" size="xs" disabled={action.pending !== null} onClick={() => void action.run("File kept", () => call(`/api/files/${file.file_id}/keep`, { method: "POST" }))}>Keep file</Button>}
+            {file.permanent ? null : <Button variant="secondary" size="xs" disabled={action.pending !== null} onClick={() => void action.run("File kept", () => call(`/api/v2/files/${file.file_id}/keep`, { method: "POST" }))}>Keep file</Button>}
             <ButtonLink variant="secondary" size="xs" href={contentOf(file)} download={file.name}>Download</ButtonLink>
           </Row>
         )}
@@ -107,7 +107,7 @@ export function RequestRow({ request, children }: { request: Request; children?:
 }
 
 export function RequestsList({ query = "", title = "Requests to use a device" }: { query?: string; title?: string }) {
-  const requests = useList<Request>(`/api/requests?${query}`);
+  const requests = useList<Request>(`/api/v2/requests?${query}`);
   return (
     <Section title={title}>
       <List query={requests} empty={{ icon: <Inbox strokeWidth={1.5} />, title: "No requests yet", description: "Requests to wake a device are on that device’s own page." }}>

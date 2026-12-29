@@ -13,7 +13,7 @@ export function useOrganizations() {
   const account = useAccount();
   const query = useQuery({
     queryKey: ["organizations", account.uuid],
-    queryFn: ({ signal }) => call<OrganizationContext>("/api/organizations", { signal }),
+    queryFn: ({ signal }) => call<OrganizationContext>("/api/v2/organizations", { signal }),
     staleTime: 30_000,
     retry: false,
   });

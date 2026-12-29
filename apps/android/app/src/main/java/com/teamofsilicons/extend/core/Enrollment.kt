@@ -24,16 +24,16 @@ import java.time.format.DateTimeFormatter
 
 /** What the enrollment loop needs from the service; [ConnectionManager] wires the real calls, tests fake them. */
 interface EnrollmentPort {
-    /** `POST /api/enrollments`, or `POST /api/device/enrollments` for "Pair with another Carbon". */
+    /** `POST /api/v1/enrollments`, or `POST /api/v1/device/enrollments` for "Pair with another Carbon". */
     suspend fun create(): EnrollmentCreated
 
-    /** `GET /api/enrollments/{id}`; throws [ApiException] when the service refuses. */
+    /** `GET /api/v1/enrollments/{id}`; throws [ApiException] when the service refuses. */
     suspend fun poll(e: EnrollmentCreated): EnrollmentState?
 
-    /** Opens `/api/enrollments/{id}/connect`. */
+    /** Opens `/api/v1/enrollments/{id}/connect`. */
     fun connect(e: EnrollmentCreated): Connection
 
-    /** `DELETE /api/enrollments/{id}`, without waiting (the enrollment was abandoned). */
+    /** `DELETE /api/v1/enrollments/{id}`, without waiting (the enrollment was abandoned). */
     fun discard(e: EnrollmentCreated)
 }
 
@@ -69,7 +69,7 @@ class EnrollmentLoop(
         data class Gone(val opened: Boolean, val status: Int?, val refusal: ApiException?) : Followed
     }
 
-    /** What `GET /api/enrollments/{id}` said. */
+    /** What `GET /api/v1/enrollments/{id}` said. */
     private sealed interface Polled {
         data class Paired(val paired: EnrollmentFrame.Paired) : Polled
         data class Waiting(val code: String, val expiresAt: String) : Polled

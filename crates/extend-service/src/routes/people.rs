@@ -41,7 +41,8 @@ async fn contact_request(
     url.path_segments_mut()
         .map_err(|_| AppError::internal("Invalid Contacts origin"))?
         .pop_if_empty()
-                .extend(path);
+        .push("v1")
+        .extend(path);
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }
@@ -166,7 +167,7 @@ impl Person {
         p.contact_photo_url = c["photo_id"]
             .as_str()
             .and_then(|s| s.parse::<Uuid>().ok())
-            .map(|id| format!("/api/contacts/photos/{id}"));
+            .map(|id| format!("/api/v2/contacts/photos/{id}"));
         Ok(p)
     }
 }

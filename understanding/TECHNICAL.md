@@ -66,7 +66,7 @@ means one isolated data plane: production, or one Honeycomb test environment.
 | `enrollment_id` | `01926f3a-5c1e-7b2d-9a40-3e5f8c7d1b22` | UUIDv7 | One per unpaired app install. Ends when the device pairs or the app discards it. |
 | `enrollment_secret` | `ees_Q2hh…` (47 chars) | `^ees_[A-Za-z0-9_-]{43}$`, 32 random bytes base64url | Held only by the unpaired app. Proves it owns the enrollment. Stored hashed (SHA-256). |
 | `device_id` | `7c1e09ab` | `^[0-9a-f]{8}$`, 8 lowercase hexadecimal characters, random | Unique within its world. Never reused, even after removal. 1.1: one per **pair** (one Carbon's pairing of a device), so a device two Carbons paired has two. |
-| `instance_id` (1.1) | UUID | UUID | One per physical device, made by the service at its first pairing. Every pair of the device shares it. The app learns it from `GET /api/device`; it never asserts one. |
+| `instance_id` (1.1) | UUID | UUID | One per physical device, made by the service at its first pairing. Every pair of the device shares it. The app learns it from `GET /api/v1/device`; it never asserts one. |
 | `device_credential` | `edc_x9Lk…` (47 chars) | `^edc_[A-Za-z0-9_-]{43}$`, 32 random bytes base64url | Issued once when pairing completes, one per pair. Valid until the pair ends; 1.1: on a computer several Carbons paired, replaced at the end of every session (the old one works until the app confirms). Stored hashed (SHA-256). On the device it lives in the OS secret store (Keychain, Android Keystore, DPAPI, libsecret). |
 | `session_id` | `a3f` | `^[0-9a-f]{3,}$`, lowercase hexadecimal, 3 characters to start | Unique within its world and **never reused**. Allocation picks at random among the unused ids of the shortest length that still has any left. When all 4,096 three-character ids are used, new ids have 4 characters (65,536), then 5, and so on. |
 | `command_id` | UUIDv7 | UUIDv7 | One per command sent into a session. Also the activity-log entry id for that command. |
@@ -325,7 +325,7 @@ As built (2026-09-27):
   Concurrent claims never exceed 5. An add that waits more than 10 s for its turn, or 5 s on the
   lock, is `429 rate_limited` with a hint to retry. A committed pairing always answers 201.
 - **Removed devices stay readable to their Carbon.** The row, its activity log and requests stay,
-  marked removed. The Carbon who paired it lists it with `GET /api/devices?scope=mine&
+  marked removed. The Carbon who paired it lists it with `GET /api/v1/devices?scope=mine&
   include_removed=true` (with `removed_at` and `removed_reason`) and reads its detail, activity,
   requests, access (empty) and setup. Every change to it is `404 device_not_found`, telling that
   Carbon when and why it was removed and to pair it again; for anyone else it doesn't exist.
@@ -335,8 +335,8 @@ As built (2026-09-27):
 
 | Cause | Trigger |
 |---|---|
-| Revoked on the device | `DELETE /api/device` from the app |
-| Removed on the website or CLI | `DELETE /api/devices/{device_id}` by the owner |
+| Revoked on the device | `DELETE /api/v1/device` from the app |
+| Removed on the website or CLI | `DELETE /api/v1/devices/{device_id}` by the owner |
 | No activity | `last_activity_at + pair_ttl_days` passes. A scheduler checks every minute. |
 | Owner leaves the team | IAM webhook, then confirmed by introspection. **1.1: no longer ends the pair.** A device belongs to the Carbon, not to a Team; the grants that Carbon gave in that Team end instead (§9). |
 
@@ -393,7 +393,7 @@ variables, file paths, build commands, exit codes and stack traces go to the app
 
 A Carbon who paired the device retries a failed step from the website, with
 `extend device setup <id> --retry [--step <key>]`, or (Android) with the Retry button on the app's
-own setup screen. `POST /api/devices/{device_id}/setup/retry` checks the step exists and has
+own setup screen. `POST /api/v1/devices/{device_id}/setup/retry` checks the step exists and has
 failed, that the device (or, for a carried device, its computer) is online and its app advertises
 `setup_retry` in its hello, and that no retry of the device went out in the last 5 s; then it sends
 the device `setup_retry` and answers 202 with the steps it asked for. The service changes no step
@@ -478,7 +478,7 @@ Carbon who gave the Silicon using the device access, who can stop the session:
 3. The service sends `{"type":"command","id":<command_id>,"timeout_ms":…,"command":…,"args":[…],"upload_ids":[…]}`
    down the device's WebSocket and waits for the matching `result`.
 4. The app runs it (on Mac and Linux, through the device engine) and replies. Files it produced (screenshots, recordings,
-   logs, replay scripts) are uploaded to `PUT /api/device/artifacts/{upload_id}` first, using
+   logs, replay scripts) are uploaded to `PUT /api/v1/device/artifacts/{upload_id}` first, using
    upload ids the service included with the command.
 5. The service stores each file in Briefcase on the Silicon's behalf (§6), writes the command to
    the activity log, resets the idle timer, and returns the result with Briefcase links.
@@ -669,8 +669,8 @@ endpoints:
    `screenshot-20260926-153307-2228fc1d.png`: Briefcase stores a repeated name as a new version of
    the same entry, so two screenshots named `screenshot.png` would share one `entry_id`. Extend's
    own record and `name` in its API keep the name the device gave.
-2. Extend sends the bytes to Briefcase `POST /api/obo/files`.
-3. Extend shares the file with the device owner Carbon through `POST /api/obo/invitations`,
+2. Extend sends the bytes to Briefcase `POST /api/v1/obo/files`.
+3. Extend shares the file with the device owner Carbon through `POST /api/v1/obo/invitations`,
    which Briefcase classes as critical, so it needs Briefcase's approval of Extend once, in
    Honeycomb. The first draft said create, read and update; as built the share is **read and
    update**, never delete, because Briefcase refuses `write` on a file (`invalid_access`) and allows
@@ -716,7 +716,7 @@ Sizes: a single file up to 1 GiB. Recordings stop at 1 GiB or 30 minutes, whiche
 
 As built (2026-09-27):
 
-- **Downloading through Extend** (Open question 13, built). `GET /api/files/{file_id}/content`
+- **Downloading through Extend** (Open question 13, built). `GET /api/v1/files/{file_id}/content`
   serves a file's bytes to the Silicon that made it and the Carbon who owns its device, after
   Extend's own visibility check, reading it from Briefcase as the caller (`briefcase.files.read`
   over OBO), so Briefcase's sharing applies too. It sends the device's content type, a
@@ -746,7 +746,7 @@ pair". It starts at boot and reconnects on its own. 1.1 adds: one socket per pai
 Carbons paired the device, "Pair with another Carbon", revoke per Carbon, the awake report, the wake
 notification, keeping an awake screen on during a session, and setup retry (docs/device-protocol.md).
 
-### Connection protocol (`WSS /api/device/connect`)
+### Connection protocol (`WSS /api/v1/device/connect`)
 
 - Auth: `Authorization: Extend-Device <device_credential>` on the upgrade request.
 - Frames are flat JSON text: `{"type": ..., <fields>}` (docs/device-protocol.md). Files never travel on the socket.
@@ -790,9 +790,9 @@ notification, keeping an awake screen on during a session, and setup retry (docs
 `in_use_indicator: shown|hidden` is shared by all pairs of a physical device, including carried
 aliases. `shown` is the default for a new device and an omitted wire field; an unknown future value
 also shows it. A Carbon can change it through the website or `extend device banner <id> on|off`
-(the existing owner device PATCH). A Silicon cannot. Device apps can PATCH `/api/device` with
+(the existing owner device PATCH). A Silicon cannot. Device apps can PATCH `/api/v1/device` with
 `device_self` data and any live pair credential. A host app can PATCH
-`/api/device/attachments/{device_id}` only for a live device carried by that exact host pair in
+`/api/v1/device/attachments/{device_id}` only for a live device carried by that exact host pair in
 the same world. The response is the target's `device_self`. Authorization is re-checked under the
 instance locks. The service sends `refresh` to direct pairs or `attach` carrying the preference to
 all carried aliases/hosts, preserving live drivers, commands, sessions and recording state.
@@ -871,7 +871,7 @@ step becomes `needs_carbon`) while the device stays usable through accessibility
   `testing_context`), maps it to its own world, and refuses with `401 testing_secret_invalid` if
   the secret is invalid, revoked, or belongs to an environment that isn't active. It never falls
   back to production.
-- **Signing in:** `POST /api/auth/login` in a test environment accepts an IAM-issued test SLT or
+- **Signing in:** `POST /api/v1/auth/login` in a test environment accepts an IAM-issued test SLT or
   an existing test member id (`c:alice`, `si:chef`). Unknown or inactive ids are refused. In
   production the member-id form is refused outright, before IAM is asked.
 - **Permissions:** a test session is a normal session for that member. The secret selects the
@@ -906,8 +906,8 @@ Honeycomb, not Extend, decides when it expires.
 
 As built (2026-09-27):
 
-- **Selecting a world, on every route.** Every `/api/...` route checks the secret whenever the
-  header is present, the routes that sign nobody in included (enrollments, `/api/iam`, reports,
+- **Selecting a world, on every route.** Every `/api/v{n}/` route checks the secret whenever the
+  header is present, the routes that sign nobody in included (enrollments, `/api/v1/iam`, reports,
   telemetry, the device routes). An empty, repeated, unprintable, unknown or revoked secret, or one
   of a disabled or removed environment, is `401 testing_secret_invalid`; an environment being
   prepared or cleaned, or one IAM knows but Extend was never prepared for, is
@@ -959,7 +959,7 @@ Anything that ends access takes effect on the next command at the latest, and us
 | Device removed or pair revoked | API | Session ends; pair ends (§4). 1.1: that Carbon's pair only |
 | Carbon taps Stop | Device socket or API | Session ends (`stopped_by_carbon`). 1.1: any Carbon who paired the device (§5) |
 | Silicon logs out, or its IAM session is revoked | IAM webhook | Its sessions end (`silicon_logged_out`) |
-| Carbon logs out of Extend (1.1) | `POST /api/auth/logout` | The running sessions of the Silicons that Carbon gave access to end (`access_removed`), through that Carbon's pairs, in every Team; another Carbon's Silicons on the same device keep theirs. Devices and grants stay |
+| Carbon logs out of Extend (1.1) | `POST /api/v1/auth/logout` | The running sessions of the Silicons that Carbon gave access to end (`access_removed`), through that Carbon's pairs, in every Team; another Carbon's Silicons on the same device keep theirs. Devices and grants stay |
 | Silicon removed from the team or deleted | IAM webhook | Its sessions end (`left_team`); its access grants are removed. 1.1: in that Team only |
 | Owner Carbon leaves the team | IAM webhook | All the Carbon's devices in that team are unpaired. **1.1:** the grants that Carbon gave in that Team end, on all their pairs, and those sessions end (`left_team`); open wake requests there are withdrawn. The devices stay paired, and grants in their other Teams stay |
 
@@ -978,7 +978,7 @@ As built (2026-09-27):
   Test deliveries go to their environment only while it is ready or being prepared.
 - **IAM sends applications no logout or session-revocation events** (seen against real IAM), so
   the two rows above marked "IAM webhook" for logging out don't arrive by webhook. Instead:
-  - `POST /api/auth/logout` identifies the member from the token being revoked (a refresh token
+  - `POST /api/v1/auth/logout` identifies the member from the token being revoked (a refresh token
     works alone) and ends a Silicon's running sessions; if IAM can't say whose login it is,
     nothing is revoked and the error says so.
   - **A refused login ends access on the session routes.** When a Silicon's call to a session route
@@ -1070,14 +1070,16 @@ and Extend limits what outlives a session:
 
 ---
 
-## 10. API paths and wire metadata
+## 10. Versioning
 
-- All current management and device endpoints use unversioned `/api/...` paths. Breaking changes are
-  handled through the deployed service contract and client rollout, without adding a major to the URL.
-- **Discovery metadata:** `GET /api/version` may negotiate the `Silicon-Extend-Supported-API-Versions`
-  header and return `Silicon-Extend-API-Version` for older clients that inspect protocol metadata. New
-  callers use the root routes directly and do not pin a version in the path.
-- **Compatibility matrix:** `GET /api/contracts` lists every API major with its state
+- The API is versioned in the path (`/api/v1`). Breaking changes get a new major; additive
+  changes don't.
+- **Negotiation:** the client sends `Silicon-Extend-Supported-API-Versions: 1, 2` to
+  `GET /api/version`. The service answers with the highest major both support, in the body and in
+  `Silicon-Extend-API-Version`. The client pins that version for its lifetime. A request whose pin
+  disagrees with its path gets `400 api_version_mismatch`. The client crate does this when it's
+  built, so the CLI never runs against an incompatible service.
+- **Compatibility matrix:** `GET /api/v1/contracts` lists every API major with its state
   (`current`, `deprecated`, `sunset`), and the client, CLI and app versions that work with it.
 - **Device apps** report their version in `hello`; the service refuses one below the minimum with
   close code `4426 upgrade_required`, and the app shows an update prompt.
@@ -1088,9 +1090,12 @@ and Extend limits what outlives a session:
 
 As built (2026-09-27, `crates/extend-service/src/versions.rs`):
 
-- **Root route table.** The service mounts current management and device routes below `/api`. The
-  old `/api/v1/...` forms are retained only as retired compatibility responses where the server has
-  an explicit alias. No first-party client uses those forms.
+- **Several majors side by side.** Each major is mounted under its own `/api/v{n}/` prefix, and one
+  version layer in front of every route reads the major from the path: a major the build doesn't
+  serve is `400 api_version_unsupported`, a pin naming another major is `400 api_version_mismatch`,
+  a sunset major is `410 api_version_sunset`. Only v1 exists; the module docs say how a v2 route
+  table joins it (reuse v1 handlers where the shape holds, add 2 to `SERVED`, record
+  `contracts/v2/client`, then deprecate 1).
 - **Lifecycle state** is kept in `extend_global.api_versions`, shared by every instance. Configuration
   deprecates a major (`EXTEND_DEPRECATED_API_VERSIONS=1`, applied when an instance starts; the newest
   served major can't be deprecated, and removing a major from the list makes it current again unless
@@ -1101,7 +1106,7 @@ As built (2026-09-27, `crates/extend-service/src/versions.rs`):
 - **Headers.** Every response on a deprecated major carries `Deprecation: @<unix seconds>`
   (RFC 9745) and `Sunset: <HTTP-date>` (RFC 8594, the soonest it can be sunset). Negotiation offers
   only majors that aren't sunset; a client that speaks only retired majors gets `410`.
-- **The matrix** (`GET /api/contracts`) is built from that state: `current`, `supported`,
+- **The matrix** (`GET /api/v1/contracts`) is built from that state: `current`, `supported`,
   `deprecated`, the rule, and per major its state, `deprecated_at`, `sunset_at`,
   `sunset_earliest_at`, `last_request_on` and the compatible client crate and CLI ranges
   (`EXTEND_API_V{n}_CLIENT_CRATE`, `EXTEND_API_V{n}_CLI`, default `>=n.0.0, <n+1.0.0`) and
@@ -1171,7 +1176,7 @@ As built (2026-09-27, `crates/extend-service/src/versions.rs`):
 - Telemetry goes to Space Station, on by default, off with `extend config set telemetry off` or the
   website's settings. Off sends `X-Extend-Telemetry: off` on every request: the service then drops
   the caller's own events and records nothing about that caller's commands. The CLI posts events to
-  `POST /api/telemetry` so no ingest key ships in the CLI. Every event carries its source (`cli`,
+  `POST /api/v1/telemetry` so no ingest key ships in the CLI. Every event carries its source (`cli`,
   `client`, `app`, `service`, `web`), step, outcome and duration. The service's command events also
   carry the command name, device OS and the session and command ids; the CLI's carry the command
   name. Never typed text, clipboard contents, screen contents, tokens, codes or secrets.
@@ -1234,8 +1239,8 @@ Differences from the first draft, each deliberate:
   so an update or a moved app never keeps running old code.
 - **Local stand-ins** for Silicon IAM, Briefcase and Ting (`EXTEND_IAM_MODE=local` etc.) exist for
   development and tests and are refused in production.
-- **Extra endpoints:** `GET /api/team/silicons` (access picker), `iam_login_url` in
-  `GET /api/iam`, and `input` on setup steps (`"code"` for an Apple TV).
+- **Extra endpoints:** `GET /api/v1/team/silicons` (access picker), `iam_login_url` in
+  `GET /api/v1/iam`, and `input` on setup steps (`"code"` for an Apple TV).
 - **ISI:** when the CLI runs with `ISI` set, it's sent as `X-Silicon-ISI` and recorded with session
   starts and commands in the activity log. Nothing depends on it.
 - **Telemetry** goes to each world's outbox table and is exported to Space Station when
@@ -1343,7 +1348,7 @@ unless marked settled. Naming, signing and publishing decisions are in `docs/com
   `{"error": …}` on stderr), and `login status` exits 0 when not signed in, following `dm`. This
   changed `cli.yaml` (it said `{ok, data}` and exit 3). Confirm.
 - **C8. Sign-up.** The website's "Create an account" goes to IAM's `/signup` beside its `/login`
-  (or `iam_signup_url` if `GET /api/iam` ever returns one). Confirm IAM's sign-up address, or
+  (or `iam_signup_url` if `GET /api/v1/iam` ever returns one). Confirm IAM's sign-up address, or
   have Extend return it.
 - **C9. Carbon logout (question 4).** *Settled for 1.1 on 2026-09-27:* a Carbon signing out of the
   website or the CLI ends the running sessions of the Silicons that Carbon gave access to, only on
@@ -1396,7 +1401,7 @@ means on computers), the audit's "bind or document" for pairing codes across wor
     Briefcase refuses `write` on a file and grants create only on folders, so the build shares read
     and update. Confirm read and update, or ask Briefcase for another grant.
 13. **Downloading files through Extend.** *Settled as built on 2026-09-27:*
-    `GET /api/files/{file_id}/content` reads the file from Briefcase on the member's behalf after
+    `GET /api/v1/files/{file_id}/content` reads the file from Briefcase on the member's behalf after
     Extend's own visibility check (§6, `api.yaml`); `extend file get` and every `--out` use it. It
     was the proposal here because the CLI's use of the Briefcase URL with an Extend token was
     refused by Briefcase.

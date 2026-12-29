@@ -92,64 +92,64 @@ const FILE_NOT_FOUND: (u16, Option<&str>) = (404, Some("file_not_found"));
 async fn devices_and_their_access_belong_to_the_carbon_who_paired_them() {
     let f = fixture().await;
     for who in ["c:alice", "si:chef", "si:scout"] {
-        f.check(who, "GET", "/api/devices/{d}", None, OK).await;
+        f.check(who, "GET", "/api/v2/devices/{d}", None, OK).await;
     }
     for who in ["c:bob", "c:carol", "si:rover", "si:sous"] {
-        f.check(who, "GET", "/api/devices/{d}", None, NOT_FOUND).await;
-        f.check(who, "GET", "/api/devices/{d}/activity", None, NOT_FOUND)
+        f.check(who, "GET", "/api/v2/devices/{d}", None, NOT_FOUND).await;
+        f.check(who, "GET", "/api/v2/devices/{d}/activity", None, NOT_FOUND)
             .await;
-        f.check(who, "GET", "/api/devices/{d}/access", None, NOT_FOUND).await;
+        f.check(who, "GET", "/api/v2/devices/{d}/access", None, NOT_FOUND).await;
     }
     let rename = || Some(json!({"type": "device", "data": {"name": "Renamed"}}));
-    f.check("si:chef", "PATCH", "/api/devices/{d}", rename(), NOT_OWNER)
+    f.check("si:chef", "PATCH", "/api/v2/devices/{d}", rename(), NOT_OWNER)
         .await;
-    f.check("c:bob", "PATCH", "/api/devices/{d}", rename(), NOT_FOUND)
+    f.check("c:bob", "PATCH", "/api/v2/devices/{d}", rename(), NOT_FOUND)
         .await;
     for who in ["si:chef", "si:scout"] {
-        f.check(who, "GET", "/api/devices/{d}/access", None, NOT_OWNER).await;
-        f.check(who, "GET", "/api/devices/{d}/activity", None, NOT_OWNER)
+        f.check(who, "GET", "/api/v2/devices/{d}/access", None, NOT_OWNER).await;
+        f.check(who, "GET", "/api/v2/devices/{d}/activity", None, NOT_OWNER)
             .await;
     }
     for who in ["c:bob", "c:carol"] {
-        f.check(who, "PUT", "/api/devices/{d}/access/si:rover", None, NOT_FOUND)
+        f.check(who, "PUT", "/api/v2/devices/{d}/access/si:rover", None, NOT_FOUND)
             .await;
-        f.check(who, "POST", "/api/devices/{d}/stop", None, NOT_FOUND).await;
-        f.check(who, "DELETE", "/api/devices/{d}", None, NOT_FOUND).await;
+        f.check(who, "POST", "/api/v2/devices/{d}/stop", None, NOT_FOUND).await;
+        f.check(who, "DELETE", "/api/v2/devices/{d}", None, NOT_FOUND).await;
     }
     f.check(
         "si:chef",
         "PUT",
-        "/api/devices/{d}/access/si:rover",
+        "/api/v2/devices/{d}/access/si:rover",
         None,
         (403, Some("carbon_only")),
     )
     .await;
     // A Silicon's list is what it was given; a Carbon's, what they paired.
-    let (_, rover) = api(&f.env, "GET", "/api/devices", &login(&f.env, "si:rover").await, None).await;
+    let (_, rover) = api(&f.env, "GET", "/api/v2/devices", &login(&f.env, "si:rover").await, None).await;
     assert_eq!(rover["data"]["items"], json!([]));
-    let (_, bob) = api(&f.env, "GET", "/api/devices", &login(&f.env, "c:bob").await, None).await;
+    let (_, bob) = api(&f.env, "GET", "/api/v2/devices", &login(&f.env, "c:bob").await, None).await;
     assert_eq!(bob["data"]["items"], json!([]));
-    f.check("c:alice", "PATCH", "/api/devices/{d}", rename(), OK).await;
+    f.check("c:alice", "PATCH", "/api/v2/devices/{d}", rename(), OK).await;
 }
 
 #[tokio::test]
 async fn a_session_is_its_silicons_seen_by_the_device_owner_and_the_silicons_custodian() {
     let f = fixture().await;
     for who in ["si:chef", "c:alice"] {
-        f.check(who, "GET", "/api/sessions/{sid}", None, OK).await;
+        f.check(who, "GET", "/api/v2/sessions/{sid}", None, OK).await;
     }
     for who in ["si:scout", "si:sous", "si:rover", "c:bob", "c:carol"] {
-        f.check(who, "GET", "/api/sessions/{sid}", None, SESSION_NOT_FOUND)
+        f.check(who, "GET", "/api/v2/sessions/{sid}", None, SESSION_NOT_FOUND)
             .await;
     }
     // Only the Silicon runs commands in it, and takes it over.
     let snapshot = || Some(json!({"type": "command", "data": {"command": "snapshot", "args": []}}));
-    f.check("si:chef", "POST", "/api/sessions/{sid}/commands", snapshot(), OK)
+    f.check("si:chef", "POST", "/api/v2/sessions/{sid}/commands", snapshot(), OK)
         .await;
     f.check(
         "c:alice",
         "POST",
-        "/api/sessions/{sid}/commands",
+        "/api/v2/sessions/{sid}/commands",
         snapshot(),
         (403, Some("silicon_only")),
     )
@@ -157,7 +157,7 @@ async fn a_session_is_its_silicons_seen_by_the_device_owner_and_the_silicons_cus
     f.check(
         "si:scout",
         "POST",
-        "/api/sessions/{sid}/commands",
+        "/api/v2/sessions/{sid}/commands",
         snapshot(),
         SESSION_NOT_FOUND,
     )
@@ -165,7 +165,7 @@ async fn a_session_is_its_silicons_seen_by_the_device_owner_and_the_silicons_cus
     f.check(
         "c:bob",
         "POST",
-        "/api/sessions/{sid}/commands",
+        "/api/v2/sessions/{sid}/commands",
         snapshot(),
         (403, Some("silicon_only")),
     )
@@ -174,32 +174,32 @@ async fn a_session_is_its_silicons_seen_by_the_device_owner_and_the_silicons_cus
     f.check(
         "c:alice",
         "POST",
-        "/api/sessions/{sid}/takeover",
+        "/api/v2/sessions/{sid}/takeover",
         takeover(),
         (403, Some("not_session_owner")),
     )
     .await;
     // The custodian lists its Silicon's sessions; nobody else can.
     let list = f
-        .check("c:alice", "GET", "/api/sessions?silicon=si:chef", None, OK)
+        .check("c:alice", "GET", "/api/v2/sessions?silicon=si:chef", None, OK)
         .await;
     assert_eq!(list["data"]["items"][0]["session_id"], f.session.as_str());
     for who in ["c:bob", "c:carol"] {
-        f.check(who, "GET", "/api/sessions?silicon=si:chef", None, NO_ACCESS)
+        f.check(who, "GET", "/api/v2/sessions?silicon=si:chef", None, NO_ACCESS)
             .await;
     }
     f.check(
         "si:chef",
         "GET",
-        "/api/sessions?silicon=si:chef",
+        "/api/v2/sessions?silicon=si:chef",
         None,
         (422, Some("invalid_input")),
     )
     .await;
     // The device owner can't end another's session from it (Stop is for that); the custodian can.
-    f.check("c:bob", "POST", "/api/sessions/{sid}/end", None, SESSION_NOT_FOUND)
+    f.check("c:bob", "POST", "/api/v2/sessions/{sid}/end", None, SESSION_NOT_FOUND)
         .await;
-    let ended = f.check("c:alice", "POST", "/api/sessions/{sid}/end", None, OK).await;
+    let ended = f.check("c:alice", "POST", "/api/v2/sessions/{sid}/end", None, OK).await;
     assert_eq!(ended["data"]["end_reason"], "stopped_by_carbon");
 }
 
@@ -207,40 +207,40 @@ async fn a_session_is_its_silicons_seen_by_the_device_owner_and_the_silicons_cus
 async fn files_are_seen_by_their_silicon_the_device_owner_and_the_custodian() {
     let f = fixture().await;
     for who in ["si:chef", "c:alice"] {
-        f.check(who, "GET", "/api/files/{fid}", None, OK).await;
+        f.check(who, "GET", "/api/v2/files/{fid}", None, OK).await;
     }
     for who in ["si:scout", "si:rover", "c:bob", "c:carol"] {
-        f.check(who, "GET", "/api/files/{fid}", None, FILE_NOT_FOUND).await;
-        f.check(who, "POST", "/api/files/{fid}/keep", None, FILE_NOT_FOUND)
+        f.check(who, "GET", "/api/v2/files/{fid}", None, FILE_NOT_FOUND).await;
+        f.check(who, "POST", "/api/v2/files/{fid}/keep", None, FILE_NOT_FOUND)
             .await;
     }
     let mine = f
-        .check("c:alice", "GET", "/api/files?silicon=si:chef", None, OK)
+        .check("c:alice", "GET", "/api/v2/files?silicon=si:chef", None, OK)
         .await;
     assert_eq!(mine["data"]["items"][0]["file_id"], f.file.as_str());
-    f.check("c:carol", "GET", "/api/files?silicon=si:chef", None, NO_ACCESS)
+    f.check("c:carol", "GET", "/api/v2/files?silicon=si:chef", None, NO_ACCESS)
         .await;
-    let kept = f.check("c:alice", "POST", "/api/files/{fid}/keep", None, OK).await;
+    let kept = f.check("c:alice", "POST", "/api/v2/files/{fid}/keep", None, OK).await;
     assert_eq!(kept["data"]["permanent"], true);
 }
 
 #[tokio::test]
 async fn a_custodian_sees_and_withdraws_its_silicons_access_but_never_acts_as_it() {
     let f = fixture().await;
-    f.check("c:alice", "GET", "/api/silicons/si:chef/grants", None, OK)
+    f.check("c:alice", "GET", "/api/v2/silicons/si:chef/grants", None, OK)
         .await;
     for who in ["c:bob", "c:carol", "si:chef"] {
-        f.check(who, "GET", "/api/silicons/si:chef/grants", None, NO_ACCESS)
+        f.check(who, "GET", "/api/v2/silicons/si:chef/grants", None, NO_ACCESS)
             .await;
     }
-    f.check("si:chef", "GET", "/api/silicons", None, (403, Some("carbon_only")))
+    f.check("si:chef", "GET", "/api/v2/silicons", None, (403, Some("carbon_only")))
         .await;
     // A Carbon can't start a session (only a Silicon uses devices), even for its own Silicon.
     let start = || Some(json!({"type": "session", "data": {"device_id": f.device}}));
     f.check(
         "c:alice",
         "POST",
-        "/api/sessions",
+        "/api/v2/sessions",
         start(),
         (403, Some("silicon_only")),
     )
@@ -249,7 +249,7 @@ async fn a_custodian_sees_and_withdraws_its_silicons_access_but_never_acts_as_it
     f.check(
         "c:alice",
         "DELETE",
-        "/api/silicons/si:scout/grants/{d}",
+        "/api/v2/silicons/si:scout/grants/{d}",
         None,
         NO_ACCESS,
     )
@@ -257,7 +257,7 @@ async fn a_custodian_sees_and_withdraws_its_silicons_access_but_never_acts_as_it
     f.check(
         "c:bob",
         "DELETE",
-        "/api/silicons/si:scout/grants/{d}",
+        "/api/v2/silicons/si:scout/grants/{d}",
         None,
         NO_ACCESS,
     )
@@ -266,13 +266,13 @@ async fn a_custodian_sees_and_withdraws_its_silicons_access_but_never_acts_as_it
     let (s, v) = api(
         &f.env,
         "DELETE",
-        &format!("/api/silicons/si:scout/grants/{}", f.device),
+        &format!("/api/v2/silicons/si:scout/grants/{}", f.device),
         &token,
         None,
     )
     .await;
     assert_eq!(s, 204, "{v}");
-    f.check("si:scout", "GET", "/api/devices/{d}", None, NOT_FOUND).await;
+    f.check("si:scout", "GET", "/api/v2/devices/{d}", None, NOT_FOUND).await;
 }
 
 #[tokio::test]
@@ -282,7 +282,7 @@ async fn wake_requests_and_requests_stay_inside_the_circle() {
         f.check(
             who,
             "POST",
-            "/api/devices/{d}/wake-requests",
+            "/api/v2/devices/{d}/wake-requests",
             Some(json!({"type": "wake_request", "data": {"reason": "x"}})),
             NOT_FOUND,
         )
@@ -291,7 +291,7 @@ async fn wake_requests_and_requests_stay_inside_the_circle() {
     f.check(
         "c:alice",
         "POST",
-        "/api/devices/{d}/wake-requests",
+        "/api/v2/devices/{d}/wake-requests",
         Some(json!({"type": "wake_request", "data": {"reason": "x"}})),
         (403, Some("silicon_only")),
     )
@@ -300,13 +300,13 @@ async fn wake_requests_and_requests_stay_inside_the_circle() {
         .check(
             "si:chef",
             "POST",
-            "/api/devices/{d}/wake-requests",
+            "/api/v2/devices/{d}/wake-requests",
             Some(json!({"type": "wake_request", "data": {"reason": "the OTP"}})),
             (201, None),
         )
         .await;
     let wid = w["data"]["wake_id"].as_str().unwrap().to_owned();
-    let cancel = format!("/api/devices/{{d}}/wake-requests/{wid}");
+    let cancel = format!("/api/v2/devices/{{d}}/wake-requests/{wid}");
     for who in ["c:bob", "c:carol", "si:scout"] {
         f.check(who, "DELETE", &cancel, None, (404, Some("request_not_found")))
             .await;
@@ -320,7 +320,7 @@ async fn wake_requests_and_requests_stay_inside_the_circle() {
         .check(
             "si:scout",
             "POST",
-            "/api/devices/{d}/requests",
+            "/api/v2/devices/{d}/requests",
             Some(json!({"type": "request", "data": {"reason": "need it"}})),
             (201, None),
         )
@@ -337,7 +337,7 @@ async fn wake_requests_and_requests_stay_inside_the_circle() {
     f.check(
         "si:rover",
         "POST",
-        "/api/devices/{d}/requests",
+        "/api/v2/devices/{d}/requests",
         Some(json!({"type": "request", "data": {"reason": "x"}})),
         NOT_FOUND,
     )

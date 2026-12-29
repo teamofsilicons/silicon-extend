@@ -4,15 +4,15 @@
 Standard library only (HTTP/1.1 and a minimal RFC 6455 WebSocket on asyncio). It implements the
 device-facing half of the protocol, for several Carbons' pairs of one device:
 
-    POST   /api/enrollments                 enrollment + first pairing code
-    POST   /api/device/enrollments          "Pair with another Carbon" (Extend-Device auth)
-    GET    /api/enrollments/{id}            poll (Extend-Enrollment auth)
-    GET    /api/enrollments/{id}/connect    enrollment WebSocket: code rotations, then paired
-    GET    /api/device/connect              device WebSocket, one per pair (Extend-Device auth)
-    GET    /api/device                      device_self of the credential's pair
-    DELETE /api/device                      revoke that pair
-    POST   /api/device/stop                 stop
-    PUT    /api/device/artifacts/{upload}   uploads, checked against X-Content-SHA256
+    POST   /api/v1/enrollments                 enrollment + first pairing code
+    POST   /api/v1/device/enrollments          "Pair with another Carbon" (Extend-Device auth)
+    GET    /api/v1/enrollments/{id}            poll (Extend-Enrollment auth)
+    GET    /api/v1/enrollments/{id}/connect    enrollment WebSocket: code rotations, then paired
+    GET    /api/v1/device/connect              device WebSocket, one per pair (Extend-Device auth)
+    GET    /api/v1/device                      device_self of the credential's pair
+    DELETE /api/v1/device                      revoke that pair
+    POST   /api/v1/device/stop                 stop
+    PUT    /api/v1/device/artifacts/{upload}   uploads, checked against X-Content-SHA256
 
 plus test controls:
 
@@ -361,12 +361,12 @@ async def handle(st: State, reader, writer):
     auth = headers.get("authorization", "")
     if headers.get("upgrade", "").lower() == "websocket":
         key = headers.get("sec-websocket-key", "")
-        m = re.fullmatch(r"/api/enrollments/([^/]+)/connect", path)
+        m = re.fullmatch(r"/api/v1/enrollments/([^/]+)/connect", path)
         pair = None
         ok = False
         if m and m.group(1) in st.enrollments and auth == "Extend-Enrollment " + st.enrollments[m.group(1)]["secret"]:
             ok = True
-        if path == "/api/device/connect":
+        if path == "/api/v1/device/connect":
             pair = st.by_credential(auth)
             if pair is not None and pair.refuse:
                 log("WS refused on purpose for", pair.device_id)
@@ -391,11 +391,11 @@ async def handle(st: State, reader, writer):
         return
 
     log("HTTP", method, path)
-    if method == "POST" and path == "/api/enrollments":
+    if method == "POST" and path == "/api/v1/enrollments":
         payload = json.loads(body or b"{}")
         await respond(writer, 201, new_enrollment(st, "first", payload.get("data", {})))
         return
-    if method == "POST" and path == "/api/device/enrollments":
+    if method == "POST" and path == "/api/v1/device/enrollments":
         p = st.by_credential(auth)
         if p is None:
             await respond(writer, 401, error("unauthorized", "device credential invalid"))
@@ -411,7 +411,7 @@ async def handle(st: State, reader, writer):
         await st.events.put({"type": "_http_pair_enrollment", "_pair": p.device_id})
         await respond(writer, 201, new_enrollment(st, "pair", {}, from_pair=p))
         return
-    m = re.fullmatch(r"/api/enrollments/([^/]+)", path)
+    m = re.fullmatch(r"/api/v1/enrollments/([^/]+)", path)
     if m:
         e = st.enrollments.get(m.group(1))
         if not e or auth != "Extend-Enrollment " + e["secret"]:
@@ -428,26 +428,26 @@ async def handle(st: State, reader, writer):
         else:
             await respond(writer, 200, {"type": "enrollment", "data": {"state": "waiting", "pairing_code": e["code"], "code_expires_at": e["expires"]}})
         return
-    if path.startswith("/api/device"):
+    if path.startswith("/api/v1/device"):
         p = st.by_credential(auth)
         if p is None:
             await respond(writer, 401, error("unauthorized", "device credential invalid"))
             return
-        if method == "GET" and path == "/api/device":
+        if method == "GET" and path == "/api/v1/device":
             await respond(writer, 200, device_self(st, p))
             return
-        if method == "DELETE" and path == "/api/device":
+        if method == "DELETE" and path == "/api/v1/device":
             p.revoked = True
             await st.events.put({"type": "_http_revoke", "_pair": p.device_id})
             await respond(writer, 204)
             if p.ws:
                 await p.ws.close(4401, "pair revoked")
             return
-        if method == "POST" and path == "/api/device/stop":
+        if method == "POST" and path == "/api/v1/device/stop":
             await st.events.put({"type": "_http_stop", "_pair": p.device_id})
             await respond(writer, 204)
             return
-        m = re.fullmatch(r"/api/device/artifacts/([^/]+)", path)
+        m = re.fullmatch(r"/api/v1/device/artifacts/([^/]+)", path)
         if method == "PUT" and m:
             digest = hashlib.sha256(body).hexdigest()
             if headers.get("x-content-sha256") != digest:
@@ -470,7 +470,7 @@ async def handle(st: State, reader, writer):
             "hellos": sum(len(x.hellos) for x in st.pairs.values()), "last_hello": p.hellos[-1] if p and p.hellos else None,
             "pairs": [x.view() for x in st.pairs.values()],
             "passes": st.passes, "failures": st.failures,
-            "enrollments_created": len([x for x in st.http_log if x == ("POST", "/api/enrollments")]),
+            "enrollments_created": len([x for x in st.http_log if x == ("POST", "/api/v1/enrollments")]),
         })
         return
     if path == "/_test/command" and method == "POST":
@@ -617,7 +617,7 @@ async def device_socket(st, p, ws):
 
 
 def track(p, frame, st=None):
-    """Keep GET /api/device consistent with the frames sent (like the real service)."""
+    """Keep GET /api/v1/device consistent with the frames sent (like the real service)."""
     if p is None:
         return
     t = frame.get("type")
@@ -881,7 +881,7 @@ async def ui_checks(sc: Scenario, tv: bool):
     await sc.send({"type": "environment", "environment": st.environment})
     await sc.send({"type": "refresh"})
     await asyncio.sleep(1.0)
-    sc.check("refresh -> GET /api/device", ("GET", "/api/device") in st.http_log[-10:], st.http_log[-10:])
+    sc.check("refresh -> GET /api/v1/device", ("GET", "/api/v1/device") in st.http_log[-10:], st.http_log[-10:])
     await sc.send({"type": "takeover", "target": None, "session_id": sc.session, "reason": "Please approve the payment", "expires_at": now_iso(1800)})
     r = await sc.cmd("open", ["com.teamofsilicons.extend"])
     sc.check("open the Extend app", r["ok"], r)
@@ -936,16 +936,16 @@ async def ui_checks(sc: Scenario, tv: bool):
     snap = await sc.cmd("snapshot")
     sc.check("revoke asks for confirmation", "Revoke pair?" in (snap.get("text") or ""), snap.get("text"))
     await sc.drain_events()
-    enrollments_before = len([p for p in st.http_log if p == ("POST", "/api/enrollments")])
+    enrollments_before = len([p for p in st.http_log if p == ("POST", "/api/v1/enrollments")])
     confirm = asyncio.create_task(sc.cmd("find", ["Revoke pair", "click", "--last"], timeout_ms=8000))
     ev = await sc.expect_event("_http_revoke", 10)
-    sc.check("confirm -> DELETE /api/device", ev is not None)
+    sc.check("confirm -> DELETE /api/v1/device", ev is not None)
     t0 = time.time()
     while time.time() - t0 < 10:
-        if len([p for p in st.http_log if p == ("POST", "/api/enrollments")]) > enrollments_before:
+        if len([p for p in st.http_log if p == ("POST", "/api/v1/enrollments")]) > enrollments_before:
             break
         await asyncio.sleep(0.2)
-    sc.check("after revoke the app asks for a new pairing code", len([p for p in st.http_log if p == ("POST", "/api/enrollments")]) > enrollments_before)
+    sc.check("after revoke the app asks for a new pairing code", len([p for p in st.http_log if p == ("POST", "/api/v1/enrollments")]) > enrollments_before)
     confirm.cancel()
 
 
@@ -1103,7 +1103,7 @@ async def multi_scenario(sc: Scenario):
     r = await sc.cmd("find", ["Show a pairing code", "click"])
     sc.check("tap Show a pairing code", r["ok"], r)
     ev = await sc.expect_event("_http_pair_enrollment", 10)
-    sc.check("the code comes from POST /api/device/enrollments with a pair's credential", ev is not None and ev["_pair"] == a.device_id, ev)
+    sc.check("the code comes from POST /api/v1/device/enrollments with a pair's credential", ev is not None and ev["_pair"] == a.device_id, ev)
     await sc.cmd("wait", ["2500"])
     e = st.waiting_enrollment()
     snap = await sc.cmd("snapshot")
@@ -1236,7 +1236,7 @@ async def multi_scenario(sc: Scenario):
     await sc.drain_events()
     confirm = asyncio.create_task(sc.cmd("find", ["Revoke pair", "click", "--last"], timeout_ms=8000))
     ev = await sc.expect_event("_http_revoke", 10)
-    sc.check("confirm -> DELETE /api/device with Bob's credential", ev is not None and ev["_pair"] == b.device_id, ev)
+    sc.check("confirm -> DELETE /api/v1/device with Bob's credential", ev is not None and ev["_pair"] == b.device_id, ev)
     await confirm
     await asyncio.sleep(1.5)
     sc.check("Alice's pair is untouched", a.ws is not None and not a.ws.closed and not a.revoked)
@@ -1246,10 +1246,10 @@ async def multi_scenario(sc: Scenario):
     await sc.send({"type": "session_ended", "target": None, "session_id": "a02", "reason": "ended_by_silicon"})
 
     # Extend unpairs the last pair: the app asks for a new pairing code.
-    before = len([x for x in st.http_log if x == ("POST", "/api/enrollments")])
+    before = len([x for x in st.http_log if x == ("POST", "/api/v1/enrollments")])
     a.revoked = True
     await a.ws.send({"type": "unpaired", "reason": "device_removed"})
-    ok = await wait_for(lambda: len([x for x in st.http_log if x == ("POST", "/api/enrollments")]) > before, 15)
+    ok = await wait_for(lambda: len([x for x in st.http_log if x == ("POST", "/api/v1/enrollments")]) > before, 15)
     sc.check("after the last pair ends, the app asks for a new pairing code", ok)
 
 
@@ -1288,7 +1288,7 @@ async def main():
     ap.add_argument("--scenario", choices=["phone", "tv", "smoke", "multi"], default=None)
     ap.add_argument("--device-name", default="Test Pixel")
     ap.add_argument("--image", default=None, help="a PNG to send as an attachment in the TV scenario")
-    ap.add_argument("--old-service", action="store_true", help="answer POST /api/device/enrollments with 404, like a 1.0 service")
+    ap.add_argument("--old-service", action="store_true", help="answer POST /api/v1/device/enrollments with 404, like a 1.0 service")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"))
     args = ap.parse_args()
     st = State(args)

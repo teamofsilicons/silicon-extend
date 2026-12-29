@@ -304,7 +304,7 @@ pub async fn pair(env: &Env, carbon_token: &str, os: DeviceOs, name: &str, silic
     let (status, d) = api(
         env,
         "POST",
-        "/api/pairings",
+        "/api/v2/pairings",
         carbon_token,
         Some(
             json!({"type": "pairing", "data": {"pairing_code": e.pairing_code, "name": name, "silicon_ids": silicons}}),
@@ -331,13 +331,13 @@ pub async fn pair_another_raw(
     carbon_token: &str,
     silicons: &[&str],
 ) -> (u16, Value, Option<String>) {
-    let (status, e) = device_api(env, "POST", "/api/device/enrollments", credential).await;
+    let (status, e) = device_api(env, "POST", "/api/v1/device/enrollments", credential).await;
     assert_eq!(status, 201, "a code for another Carbon: {e}");
     let e = &e["data"];
     let (status, d) = api(
         env,
         "POST",
-        "/api/pairings",
+        "/api/v2/pairings",
         carbon_token,
         Some(json!({"type": "pairing", "data": {"pairing_code": e["pairing_code"], "name": "Their name", "silicon_ids": silicons}})),
     )
@@ -385,7 +385,7 @@ impl App {
             .expect("paired fixture device");
         let mut req = env
             .client
-            .ws_url("/api/device/connect")
+            .ws_url("/api/v1/device/connect")
             .into_client_request()
             .unwrap();
         req.headers_mut()
@@ -569,7 +569,7 @@ pub async fn session(env: &Env, token: &str, device_id: &str) -> (u16, Value) {
     api(
         env,
         "POST",
-        "/api/sessions",
+        "/api/v2/sessions",
         token,
         Some(json!({"type": "session", "data": {"device_id": device_id}})),
     )
@@ -581,7 +581,7 @@ pub async fn grant(env: &Env, carbon_token: &str, device_id: &str, silicon: &str
     let (status, g) = api(
         env,
         "PUT",
-        &format!("/api/devices/{device_id}/access/{silicon}"),
+        &format!("/api/v2/devices/{device_id}/access/{silicon}"),
         carbon_token,
         None,
     )
@@ -593,7 +593,7 @@ pub async fn wake(env: &Env, token: &str, device_id: &str, reason: &str) -> (u16
     api(
         env,
         "POST",
-        &format!("/api/devices/{device_id}/wake-requests"),
+        &format!("/api/v2/devices/{device_id}/wake-requests"),
         token,
         Some(json!({"type": "wake_request", "data": {"reason": reason}})),
     )

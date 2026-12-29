@@ -24,7 +24,7 @@ import java.time.ZoneId
 
 /** What a [PairLink] needs from the service; [ConnectionManager] wires the real socket, tests fake it. */
 fun interface LinkPort {
-    /** Opens `/api/device/connect` with this pair's credential. */
+    /** Opens `/api/v1/device/connect` with this pair's credential. */
     fun connect(credential: String): Connection
 }
 
@@ -236,7 +236,7 @@ class PairLink(
         }
     }
 
-    /** The pair ended (Revoke pair, or `GET /api/device` said 401): [run] returns. */
+    /** The pair ended (Revoke pair, or `GET /api/v1/device` said 401): [run] returns. */
     fun unpair() {
         unpairRequested = true
         manualWake.trySend(Unit)
