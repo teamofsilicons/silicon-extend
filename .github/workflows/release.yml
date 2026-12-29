@@ -273,10 +273,6 @@ jobs:
         run: |
           & "target/desktop/windows/Silicon Extend/extend-agent.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "extend-agent --version failed" }
-      - name: Close Windows' welcome screen
-        shell: pwsh
-        # GitHub's ARM machines can show "Microsoft account" over the whole screen, and the checks below click on windows.
-        run: Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: Verify native agent and owned Windows fixtures
         shell: pwsh
         timeout-minutes: 15
