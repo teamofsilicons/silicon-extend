@@ -12,12 +12,14 @@ import com.teamofsilicons.extend.protocol.Setup
 import com.teamofsilicons.extend.security.StoredPair
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.ZoneId
@@ -75,9 +77,12 @@ class PairLink(
     /** Set by [kick]: reconnect without waiting out the back-off. */
     @Volatile private var hurry = false
 
-    /** When a frame last arrived (the service pings every 15 s), by [clock]. */
+    /** When a frame last arrived (at least every [nextPingMs]), by [clock]. */
     @Volatile var lastHeardAt: Long = 0
         private set
+
+    /** How soon Extend's next ping comes at the latest: its last one said. */
+    @Volatile private var nextPingMs = PING_MS
 
     /** Whether the socket is open (hello can go). */
     @Volatile var connected: Boolean = false
@@ -110,11 +115,13 @@ class PairLink(
         return unpairRequested
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun runSocket(): Exit {
         while (currentCoroutineContext().isActive) {
             if (unpairRequested) return Exit.UNPAIRED
             host.state(this, Link.CONNECTING, null)
             lastHeardAt = clock()
+            nextPingMs = PING_MS
             interrupt.tryReceive()
             val sock = port.connect(credential)
             connection = sock
@@ -125,6 +132,8 @@ class PairLink(
                     val ev = select<SocketEvent?> {
                         sock.events.onReceive { it }
                         interrupt.onReceive { null }
+                        // The ping that was promised didn't come: the connection is broken.
+                        onTimeout(nextPingMs + LATE_MS) { SocketEvent.Failed(java.io.IOException("nothing from Extend for ${(nextPingMs + LATE_MS) / 1000} s"), null) }
                     }
                     if (ev == null) {
                         com.teamofsilicons.extend.Extend.log("pair $deviceId: connection ended by the app (${if (unpairRequested) "pair ended" else "reconnecting"})")
@@ -142,7 +151,9 @@ class PairLink(
                             host.opened(this)
                         }
                         is SocketEvent.Text -> {
-                            exit = host.handle(this, Frames.decodeService(ev.text))
+                            val frame = Frames.decodeService(ev.text)
+                            if (frame is ServiceFrame.Ping) nextPingMs = frame.nextS?.let { it * 1000 } ?: PING_MS
+                            exit = host.handle(this, frame)
                             if (exit != null) break@loop
                         }
                         is SocketEvent.Closed -> {
@@ -223,10 +234,10 @@ class PairLink(
     }
 
     /**
-     * The screen came on: a connection that has heard nothing for [QUIET_MS] (the service pings
-     * every 15 s) may be dead after the device slept, so it is re-made at once.
+     * The screen came on: a connection whose promised ping is overdue may be dead after the device
+     * slept, so it is re-made at once.
      */
-    fun kick(quietMs: Long = QUIET_MS) {
+    fun kick(quietMs: Long = nextPingMs + 5_000) {
         if (connection != null && clock() - lastHeardAt > quietMs) {
             hurry = true
             interrupt.trySend(Unit)
@@ -246,8 +257,10 @@ class PairLink(
     }
 
     companion object {
-        /** How long a connection may stay silent before a screen-on re-makes it. */
-        const val QUIET_MS = 20_000L
+        /** Extend pings this often unless a ping says otherwise. */
+        const val PING_MS = 15_000L
+        /** How late a ping may be before the connection is given up. */
+        const val LATE_MS = 45_000L
     }
 }
 

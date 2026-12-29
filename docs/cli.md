@@ -60,13 +60,22 @@ extend --help                             # now lists only commands that work on
 extend snapshot -i                        # @refs for the interactive elements
 extend snapshot --raw                     # entire accessibility tree exposed by the device
 extend click @e2                          # act; refs stay valid until the next snapshot
+extend click @e2 --settle                 # act, wait until the screen is still, and print it with new refs
 extend fill @e3 "hello"                   # typed text is redacted in the activity log
-extend screenshot --ttl 7d --out shot.png # stored in Briefcase; self-destructs in 7 days; also downloaded here
+extend screenshot --ttl 7d --out shot.webp # stored in Briefcase; self-destructs in 7 days; also downloaded here
 extend terminal run "ls ~/Downloads"      # computers only
 extend tv-remote press select             # TVs only
 extend takeover --reason "Approve Face ID" # hand the device to its Carbon; commands wait until Done
 extend session end                        # free the device (it also ends after 5 idle minutes)
 ```
+
+`--settle` works on every command that acts (`click`, `fill`, `type`, `scroll`, `open`, `back` and so
+on) and saves the `snapshot` after it. It waits until the screen has stayed the same for 500 ms, at
+most 10 s; `--settle-quiet <ms>` and `--timeout <ms>` change that. Android and Windows need a device
+app newer than 1.2: earlier ones accept `--settle` and do nothing with it.
+
+A screenshot is a WebP picture without any loss, less than half the size of a PNG. Name it `.png`, or
+save it with `--out shot.png`, to get a PNG. Apps up to 1.2, and Android before 11, always send a PNG.
 
 Successful text snapshots without `--raw` end with: "Run --raw to get the entire accessibility
 tree." Use `extend snapshot --raw` to inspect nodes omitted by the normal or interactive view.

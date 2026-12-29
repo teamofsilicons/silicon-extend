@@ -14,6 +14,7 @@ use windows::Win32::System::StationsAndDesktops::{
 
 use super::commands;
 use super::probe_logic::probe_from;
+use super::settle;
 use super::worker::{self, Job, Request};
 
 pub struct WindowsDriver {
@@ -32,10 +33,7 @@ impl WindowsDriver {
 
     fn send(&self, request: Request) -> bool {
         let tx = self.worker.lock().unwrap_or_else(|e| e.into_inner());
-        if tx.send(request).is_ok() {
-            return true;
-        }
-        false
+        tx.send(request).is_ok()
     }
 }
 
@@ -148,11 +146,16 @@ impl Driver for WindowsDriver {
             Ok(a) => a,
             Err(r) => return Output::fail(r.code, r.message),
         };
+        let settle = match settle::wanted(&action, inv.args) {
+            Ok(s) => s,
+            Err(r) => return Output::fail(r.code, r.message),
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let (reply, rx) = tokio::sync::oneshot::channel();
         let job = Job {
             session: inv.session_id.to_owned(),
             action,
+            settle,
             workdir: inv.workdir.to_path_buf(),
             cancel: cancel.clone(),
             deadline: Instant::now() + inv.timeout,

@@ -148,7 +148,7 @@ impl FakeDevice {
         loop {
             let f: ServiceFrame = serde_json::from_str(&next_text(&mut self.ws).await).unwrap();
             match f {
-                ServiceFrame::Ping { nonce } => self.send(&DeviceFrame::Pong { nonce }).await,
+                ServiceFrame::Ping { nonce, .. } => self.send(&DeviceFrame::Pong { nonce }).await,
                 ServiceFrame::Environment { .. } => {}
                 other => return other,
             }

@@ -22,7 +22,7 @@ The production switch from Extend 3 to Extend 4 has its own runbook:
 - **Run as many copies as you like** on one database (see [operations.md](operations.md) and
   `deploy/pods/README.md`). More than one needs `EXTEND_UPLOADS_BUCKET`. Whatever terminates HTTPS in
   front of them (a load balancer) needs a WebSocket idle
-  timeout ≥ 60 s (the service pings every 15 s), and its address in `TRUSTED_PROXY_NETWORKS`.
+  timeout ≥ 300 s (the service pings an idle device every 240 s), and its address in `TRUSTED_PROXY_NETWORKS`.
 - Stopping (`SIGTERM`) takes as long as the commands that still run, at most `EXTEND_STOP_LIMIT_S`
   (330 s); with none running, about 3 s. Give the process that long before killing it.
 - PostgreSQL 17 or newer (CI runs 18). Extend's data is in the `extend` schema (and `extend_global`). Since

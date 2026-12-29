@@ -196,7 +196,11 @@ sealed interface ServiceFrame {
     data object Superseded : ServiceFrame
 
     @Serializable
-    data class Ping(val nonce: Long) : ServiceFrame
+    data class Ping(
+        val nonce: Long,
+        /** The next ping comes within this many seconds; absent: 15. */
+        val nextS: Long? = null,
+    ) : ServiceFrame
 
     /**
      * 1.1: a Silicon asks this device's Carbon to wake it. A frame without [siliconId] and [reason]
@@ -319,7 +323,9 @@ sealed interface DeviceFrame {
 object Frames {
     /** `hello.features` (lib.rs `feature`): this app reruns failed setup steps on `setup_retry`. */
     const val FEATURE_SETUP_RETRY = "setup_retry"
-    val FEATURES: List<String> = listOf(FEATURE_SETUP_RETRY)
+    /** It goes by `next_s` of a `ping`, so Extend may leave an idle device alone for longer. */
+    const val FEATURE_SLOW_HEARTBEAT = "slow_heartbeat"
+    val FEATURES: List<String> = listOf(FEATURE_SETUP_RETRY, FEATURE_SLOW_HEARTBEAT)
 
     /** The longest `wake_request_shown.note` the service keeps (lib.rs `WAKE_NOTE_MAX_CHARS`). */
     const val WAKE_NOTE_MAX_CHARS = 300

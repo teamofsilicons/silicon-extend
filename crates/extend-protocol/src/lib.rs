@@ -47,6 +47,8 @@ pub const SESSION_IDLE_S: i64 = 300;
 pub const SESSION_OFFLINE_GRACE_S: i64 = 120;
 /// Seconds between service pings on a device socket.
 pub const HEARTBEAT_S: u64 = 15;
+/// The same while no session runs, for an app that announces [`feature::SLOW_HEARTBEAT`].
+pub const HEARTBEAT_IDLE_S: u64 = 240;
 /// Seconds without a pong before a device counts as offline.
 pub const OFFLINE_AFTER_S: u64 = 45;
 /// Longest a takeover may pause a session.
@@ -105,6 +107,8 @@ pub const SETUP_RETRY_EVERY_S: i64 = 5;
 pub mod feature {
     /// Reruns failed setup steps on a `setup_retry` frame.
     pub const SETUP_RETRY: &str = "setup_retry";
+    /// Goes by `next_s` of a `ping`, so the service may leave an idle device alone for longer.
+    pub const SLOW_HEARTBEAT: &str = "slow_heartbeat";
 }
 
 // ───────────── 1.1.0: computers paired by several Carbons ─────────────

@@ -816,6 +816,16 @@ pub struct AgentDevice {
     version: tokio::sync::OnceCell<Option<String>>,
     commands: tokio::sync::OnceCell<Option<Vec<String>>>,
     prober: Prober,
+    waiting: Mutex<Waiting>,
+}
+
+/// The device engine started ahead, during a session only: starting Node and loading the engine is
+/// most of a short command's time.
+#[derive(Default)]
+struct Waiting {
+    /// A session is live, so another command is likely.
+    wanted: bool,
+    process: Option<tokio::process::Child>,
 }
 
 impl Deref for AgentDeviceDriver {
@@ -858,6 +868,7 @@ impl AgentDeviceDriver {
                 version: tokio::sync::OnceCell::new(),
                 commands: tokio::sync::OnceCell::new(),
                 prober,
+                waiting: Mutex::default(),
             }),
         }
     }
@@ -985,8 +996,43 @@ impl AgentDevice {
                 "--json".into(),
             ],
         );
-        let result = run_process(cmd, &full, &self.state_dir, Some(cwd), timeout, cancel).await;
+        let result = match self.take_waiting() {
+            Some(process) => finish_process(process, Some(payload(&full, Some(cwd))), timeout, cancel).await,
+            None => run_process(cmd, &full, &self.state_dir, Some(cwd), timeout, cancel).await,
+        };
+        self.start_waiting();
         process_output(result, cmd, timeout)
+    }
+
+    /// The process that waits for a command, if it still runs.
+    fn take_waiting(&self) -> Option<tokio::process::Child> {
+        let mut process = self.waiting.lock().unwrap().process.take()?;
+        matches!(process.try_wait(), Ok(None)).then_some(process)
+    }
+
+    /// During a session, starts the process the next command will use, unless one waits already.
+    fn start_waiting(&self) {
+        let mut waiting = self.waiting.lock().unwrap();
+        if let Some(cmd) = self.command.as_ref().filter(|cmd| node_script(cmd).is_some())
+            && waiting.wanted
+            && waiting.process.is_none()
+        {
+            // Without one the next command starts its own, and says what is wrong.
+            waiting.process = start_process(cmd, &[], &self.state_dir, Some(&self.state_dir)).ok();
+        }
+    }
+
+    /// Whether a session is live here, and so whether a process should wait for its commands.
+    fn expect_commands(&self, wanted: bool) {
+        {
+            let mut waiting = self.waiting.lock().unwrap();
+            waiting.wanted = wanted;
+            if !wanted {
+                // Dropping it ends it.
+                waiting.process = None;
+            }
+        }
+        self.start_waiting();
     }
 
     /// Runs a device-engine command about the computer rather than one session
@@ -1633,6 +1679,10 @@ impl Driver for AgentDeviceDriver {
 
     async fn session_started(&self, session_id: &str) {
         let _lifecycle = self.lifecycle.lock().await;
+        if self.long_running {
+            let _ = tokio::fs::create_dir_all(&self.state_dir).await;
+            self.expect_commands(true);
+        }
         let live = self.live_sessions();
         if live.iter().any(|id| id == session_id) {
             // Announced again, after a reconnect or a restart of the agent mid-session: the
@@ -1691,6 +1741,7 @@ impl Driver for AgentDeviceDriver {
 
     async fn session_ended(&self, session_id: &str) {
         let _lifecycle = self.lifecycle.lock().await;
+        self.expect_commands(false);
         let known = self.sessions.lock().unwrap().get(session_id).cloned();
         if !self.available() || known.as_ref().is_some_and(|f| !f.touched) {
             // the device engine never ran for this session (only `terminal`, say): nothing to close.
@@ -1900,9 +1951,18 @@ pub enum ProcessError {
     Cancelled,
 }
 
-/// Loads the device engine's node entry (`argv[1]`) with the arguments read as JSON from stdin, so
-/// they never appear in the process list. The CLI reads `process.argv` as usual.
-const ARGS_FROM_STDIN: &str = "import{pathToFileURL}from'node:url';let s='';process.stdin.setEncoding('utf8');for await(const c of process.stdin)s+=c;process.argv.push(...JSON.parse(s));await import(pathToFileURL(process.argv[1]).href);";
+/// Loads the device engine beside its node entry (`argv[1]`), then reads the command from stdin
+/// ([`payload`]) and runs the entry, which reads `process.argv` as usual. So the arguments never
+/// appear in the process list, and a process may start before there is a command. When stdin ends
+/// without one (the agent is gone), it exits.
+const COMMAND_FROM_STDIN: &str = "import{pathToFileURL}from'node:url';const e=pathToFileURL(process.argv[1]);try{await import(new URL('../dist/src/internal/preload.js',e).href)}catch{}let s='';process.stdin.setEncoding('utf8');for await(const c of process.stdin)s+=c;if(s){const{args,cwd}=JSON.parse(s);if(cwd)process.chdir(cwd);process.argv.push(...args);await import(e.href);}";
+
+/// One command for [`COMMAND_FROM_STDIN`].
+fn payload(args: &[String], cwd: Option<&Path>) -> Vec<u8> {
+    serde_json::json!({"args": args, "cwd": cwd.map(Path::to_string_lossy)})
+        .to_string()
+        .into_bytes()
+}
 
 /// `[node, entry.mjs]`: device-engine run as a script, which can take its arguments over stdin.
 fn node_script(cmd: &[String]) -> Option<&str> {
@@ -1914,7 +1974,7 @@ fn node_script(cmd: &[String]) -> Option<&str> {
 
 /// Runs `cmd + args` with the device engine's environment, killing it (and its children) on timeout or
 /// cancel. the device engine's daemon detaches itself, so it survives and keeps the session warm.
-/// For a node script, `args` go over stdin instead of the command line (see [`ARGS_FROM_STDIN`]).
+/// For a node script, `args` go over stdin instead of the command line (see [`COMMAND_FROM_STDIN`]).
 pub async fn run_process(
     cmd: &[String],
     args: &[String],
@@ -1923,11 +1983,22 @@ pub async fn run_process(
     timeout: Duration,
     cancel: &CancelToken,
 ) -> Result<ProcessOutput, ProcessError> {
+    let child = start_process(cmd, args, state_dir, cwd)?;
+    let command = node_script(cmd).map(|_| payload(args, cwd));
+    finish_process(child, command, timeout, cancel).await
+}
+
+/// Starts `cmd`. A node script waits for its command on stdin; anything else has `args` already.
+fn start_process(
+    cmd: &[String],
+    args: &[String],
+    state_dir: &Path,
+    cwd: Option<&Path>,
+) -> Result<tokio::process::Child, ProcessError> {
     let mut c = tokio::process::Command::new(&cmd[0]);
-    let script = node_script(cmd);
-    match script {
+    match node_script(cmd) {
         Some(entry) => {
-            c.args(["--input-type=module", "-e", ARGS_FROM_STDIN, "--", entry])
+            c.args(["--input-type=module", "-e", COMMAND_FROM_STDIN, "--", entry])
                 .stdin(Stdio::piped());
         }
         None => {
@@ -1950,14 +2021,22 @@ pub async fn run_process(
     }
     #[cfg(unix)]
     c.process_group(0);
-    let mut child = c.spawn().map_err(ProcessError::Spawn)?;
-    if script.is_some()
+    c.spawn().map_err(ProcessError::Spawn)
+}
+
+/// Gives a started process its command, if it waits for one, and reads its answer.
+async fn finish_process(
+    mut child: tokio::process::Child,
+    command: Option<Vec<u8>>,
+    timeout: Duration,
+    cancel: &CancelToken,
+) -> Result<ProcessOutput, ProcessError> {
+    if let Some(command) = command
         && let Some(mut stdin) = child.stdin.take()
     {
-        let payload = serde_json::to_vec(args).unwrap_or_else(|_| b"[]".to_vec());
         // Written apart from the wait below, so a child that exits early can't block it.
         tokio::spawn(async move {
-            let _ = stdin.write_all(&payload).await;
+            let _ = stdin.write_all(&command).await;
         });
     }
     let pid = child.id();
@@ -3204,6 +3283,71 @@ console.log(JSON.stringify({ success: true, data: { argv: process.argv.slice(2),
         let ps = out.output["ps"].as_str().unwrap();
         assert!(ps.contains("extend-engine.mjs"), "{ps}");
         assert!(!ps.contains("hunter2"), "the typed text is in the process list: {ps}");
+    }
+
+    /// During a session the engine waits, loaded, for the next command; outside one nothing runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_loaded_engine_waits_for_the_next_command_of_a_session() {
+        let Some(node) = crate::config::which("node") else {
+            eprintln!("skipped: node isn't on PATH");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("bin/extend-engine.mjs");
+        let preload = dir.path().join("dist/src/internal/preload.js");
+        for file in [&entry, &preload] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        std::fs::write(&preload, "globalThis.loaded = true;").unwrap();
+        std::fs::write(
+            &entry,
+            "console.log(JSON.stringify({success:true,data:{pid:process.pid,cwd:process.cwd(),loaded:globalThis.loaded,command:process.argv[2]}}));",
+        )
+        .unwrap();
+        let driver = AgentDeviceDriver::new(
+            Some(vec![node.display().to_string(), entry.display().to_string()]),
+            None,
+            "linux",
+            dir.path().join("state"),
+            dir.path().join("sessions"),
+            std::sync::Arc::new(|_: &ProbeInput<'_>| unreachable!()),
+        )
+        .for_the_agent();
+        let waiting = || driver.waiting.lock().unwrap().process.as_ref().and_then(|p| p.id());
+        let work = dir.path().canonicalize().unwrap().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let run = |command: &'static str| {
+            driver.run(Invocation {
+                id: uuid::Uuid::new_v4(),
+                session_id: "a3f",
+                command,
+                args: &[],
+                attachments: &[],
+                workdir: &work,
+                timeout: Duration::from_secs(20),
+                cancel: CancelToken::new(),
+            })
+        };
+        assert_eq!(waiting(), None);
+        driver.session_started("a3f").await;
+        for command in ["snapshot", "back"] {
+            let pid = waiting().expect("a process waits");
+            let out = run(command).await;
+            assert_eq!(
+                out.output,
+                serde_json::json!({"pid": pid, "cwd": work, "loaded": true, "command": command})
+            );
+        }
+        // One that died is replaced, not used.
+        let dead = waiting().unwrap();
+        // SAFETY: our own child.
+        unsafe { libc::kill(dead as i32, libc::SIGKILL) };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let out = run("snapshot").await;
+        assert!(out.ok && out.output["pid"] != dead, "{out:?}");
+        driver.session_ended("a3f").await;
+        assert_eq!(waiting(), None);
     }
 
     #[cfg(unix)]

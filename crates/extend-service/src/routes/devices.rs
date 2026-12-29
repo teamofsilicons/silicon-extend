@@ -573,6 +573,22 @@ pub async fn get(State(state): State<Shared>, auth: Auth, Path(device_id): Path<
     // The Carbon who paired a removed device can still read it (removed_at and removed_reason set).
     let (d, access) = domain::readable_device(&state, &auth.world, &device_id, &auth.p).await?;
     let view = domain::device_view(&state, &auth.world, &d, Viewer::of(access, &auth.p), true).await;
+    // An idle device is pinged rarely; while somebody looks at it, more often.
+    let route = (
+        auth.world.schema.clone(),
+        d.host_device_id.clone().unwrap_or_else(|| d.device_id.clone()),
+    );
+    if state
+        .hub
+        .supports(&route, extend_protocol::feature::SLOW_HEARTBEAT)
+        .await
+        == Some(true)
+    {
+        state
+            .hub
+            .send(&route, ServiceFrame::Ping { nonce: 0, next_s: None })
+            .await;
+    }
     Ok(with_etag(ok("device", view), d.version))
 }
 

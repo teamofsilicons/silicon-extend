@@ -1008,7 +1008,7 @@ impl Device {
                     continue;
                 };
                 match f {
-                    ServiceFrame::Ping { nonce } => {
+                    ServiceFrame::Ping { nonce, .. } => {
                         send_json(&mut ws, &json!({"type": "pong", "nonce": nonce})).await;
                     }
                     ServiceFrame::Command(c) => {

@@ -1,7 +1,11 @@
 package com.teamofsilicons.extend.core
 
+import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import com.teamofsilicons.extend.Extend
 import com.teamofsilicons.extend.config.DeviceInfo
 import com.teamofsilicons.extend.config.Endpoints
@@ -21,13 +25,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
@@ -92,11 +99,33 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
             watcherJob = extend.scope.launch {
                 while (isActive) {
                     recomputeSetup()
-                    delay(3_000)
+                    // What can change by itself on an idle device tells: see [watchSettings].
+                    if (SetupWatch.closely(extend.state.value)) delay(SetupWatch.CLOSE_MS)
+                    else withTimeoutOrNull(SetupWatch.IDLE_MS) { extend.state.first { SetupWatch.closely(it) } }
                 }
             }
         }
         registerNetworkCallback()
+        watchSettings()
+    }
+
+    private var settingsWatched = false
+
+    /** Accessibility or Android debugging switched on or off, by the Carbon or by Android. */
+    private fun watchSettings() {
+        if (settingsWatched) return
+        settingsWatched = true
+        val settingsChanged = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = recomputeSetup()
+        }
+        for (uri in listOf(
+            Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            Settings.Secure.getUriFor(Settings.Secure.ACCESSIBILITY_ENABLED),
+            Settings.Secure.getUriFor("enabled_notification_listeners"),
+            Settings.Global.getUriFor(Settings.Global.ADB_ENABLED),
+            Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+            Settings.Global.getUriFor("adb_wifi_enabled"),
+        )) runCatching { extend.context.contentResolver.registerContentObserver(uri, false, settingsChanged) }
     }
 
     /** Starts again from the stored pairs (after the service URL changed, or the pairs were forgotten). */
@@ -127,9 +156,14 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
         runCatching {
             extend.context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    private var last: Network? = null
+
                     override fun onAvailable(network: Network) {
                         enrollWake.trySend(Unit)
-                        supervisor.links().forEach { it.networkBack() }
+                        // A connection made over another network ends with it, often without a word.
+                        val moved = last != null && last != network
+                        last = network
+                        supervisor.links().forEach { if (moved) it.kick(0) else it.networkBack() }
                         extend.wakeAdbReconnect()
                     }
                 },
@@ -180,9 +214,12 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
         wakeChanged(wait = false)
     }
 
+    /** Extend's own pings show that a device's connection lives; more of them would only wake the device. */
+    private val deviceClient by lazy { extend.api.client.newBuilder().pingInterval(0, TimeUnit.SECONDS).build() }
+
     private fun newLink(pair: StoredPair): PairLink = PairLink(
         pair,
-        port = { credential -> Socket.open(extend.api.client, config.webSocketUrl("/api/v1/device/connect"), "Extend-Device $credential") },
+        port = { credential -> Socket.open(deviceClient, config.webSocketUrl("/api/v1/device/connect"), "Extend-Device $credential") },
         host = this,
     )
 
@@ -462,8 +499,9 @@ class ConnectionManager(private val extend: Extend) : LinkHost {
         if (r.awake) extend.scope.launch { wakeChanged(wait = false) }
     }
 
-    /** The screen came on: re-make any connection that went quiet while it was off. */
+    /** The screen came on: look at the setup, and re-make any connection that went quiet while it was off. */
     private fun screenOn() {
+        recomputeSetup()
         supervisor.links().forEach { it.kick() }
     }
 

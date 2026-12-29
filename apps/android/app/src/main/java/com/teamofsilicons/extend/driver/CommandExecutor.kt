@@ -286,8 +286,51 @@ class CommandExecutor(
 
     private suspend fun runStep(command: String, args: List<String>, run: Run): Outcome {
         val cmd = CommandParser.parse(command, args)
+        val settle = Settle.wanted(cmd, args)
         checkCapability(command)
-        return exec(cmd, run)
+        val done = exec(cmd, run)
+        return if (settle == null) done else settled(settle, done, run)
+    }
+
+    /**
+     * The action's answer with the screen after it. The action succeeded, so a screen that can't
+     * be read is only said, not a failure.
+     */
+    private suspend fun settled(settle: Settle, done: Outcome, run: Run): Outcome {
+        val look = SnapshotOptions(interactive = true)
+        val service = ExtendAccessibilityService.instance
+        var hint = "The screen can't be read: Silicon Extend's accessibility service isn't running."
+        val seen = service?.let {
+            try {
+                val waited = settle.awaitQuiet(
+                    // Half a second is left to answer in.
+                    min(settle.timeoutMs, run.remainingMs() - 500),
+                    now = SystemClock::elapsedRealtime,
+                    changes = it::changes,
+                    look = { SnapshotEngine.build(capture(), look, null).text() },
+                    pause = { ms -> delay(ms) },
+                )
+                waited to SnapshotEngine.build(capture(), look, run.session.last)
+            } catch (f: CommandFailure) {
+                hint = f.message ?: hint
+                null
+            }
+        }
+        val waited = seen?.first
+        val screen = seen?.second
+        if (screen != null) run.session.last = screen
+        val json = buildJsonObject {
+            put("settled", waited?.settled == true)
+            put("waitedMs", waited?.ms ?: 0)
+            put("quietMs", settle.quietMs)
+            put("timeoutMs", settle.timeoutMs)
+            if (screen != null) put("snapshot", screen.json()) else put("hint", hint)
+        }
+        val verdict = "${if (waited?.settled == true) "settled" else "not settled"} after ${waited?.ms ?: 0} ms"
+        return Outcome(
+            JsonObject((done.output as? JsonObject).orEmpty() + ("settle" to json)),
+            listOf(done.text, verdict, screen?.text() ?: "hint: $hint").joinToString("\n"),
+        )
     }
 
     private fun checkCapability(command: String) {
@@ -1653,15 +1696,16 @@ class CommandExecutor(
                 ?: "Nothing can capture the screen right now: connect Android debugging or turn on accessibility in the Extend app's setup.",
         )
         val name = (cmd.name?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "screenshot").let {
-            if (it.lowercase().endsWith(".png")) it else "$it.png"
+            ScreenshotFormat.nameFor(it, android.os.Build.VERSION.SDK_INT)
         }
+        val webp = name.lowercase().endsWith(".webp")
         val dir = File(context.cacheDir, "screenshot-" + java.util.UUID.randomUUID()).apply { mkdirs() }
         try {
             val source = if (path == ScreenshotPath.ADB) adbScreenshotFile(dir) else null
             val file = File(dir, name)
             val width: Int
             val height: Int
-            if (source != null && cmd.cropOn == null && !cmd.overlayRefs && (cmd.scale == null || cmd.scale == 1f)) {
+            if (!webp && source != null && cmd.cropOn == null && !cmd.overlayRefs && (cmd.scale == null || cmd.scale == 1f)) {
                 // screencap already produced a PNG. Read its dimensions without allocating pixels,
                 // and stream the original image rather than decode/re-encode a full TV frame.
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1713,9 +1757,10 @@ class CommandExecutor(
                     width = bmp.width
                     height = bmp.height
                     file.outputStream().buffered().use { output ->
-                        if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                            throw CommandFailure(CommandFailure.ACTION_FAILED, "Android couldn't encode the screenshot as PNG.")
-                        }
+                        // Lossless either way, so small text stays sharp; 50 is the effort, not the quality.
+                        val written = if (webp && android.os.Build.VERSION.SDK_INT >= ScreenshotFormat.WEBP_SDK) bmp.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 50, output)
+                            else bmp.compress(Bitmap.CompressFormat.PNG, 100, output)
+                        if (!written) throw CommandFailure(CommandFailure.ACTION_FAILED, "Android couldn't encode the screenshot.")
                     }
                 } finally { bmp.recycle() }
             }
@@ -1757,6 +1802,7 @@ class CommandExecutor(
 
     private suspend fun uploadScreenshot(run: Run, file: File): ProducedFile {
         val name = file.name
+        val type = if (name.lowercase().endsWith(".webp")) "image/webp" else "image/png"
         val id = run.frame.uploadIds.getOrNull(run.uploadCursor) ?: throw CommandFailure(
             CommandFailure.UPLOAD_FAILED,
             "The command came with ${run.frame.uploadIds.size} upload id(s), all used, so $name can't be uploaded.",
@@ -1765,13 +1811,13 @@ class CommandExecutor(
         val cred = extend.connection.credentialFor(run.pairId)
             ?: throw CommandFailure(CommandFailure.NOT_READY, "This device is no longer paired through this session's Carbon, so $name can't be uploaded. Start a new session.")
         try {
-            extend.api.uploadFile(cred, id, file, "image/png")
+            extend.api.uploadFile(cred, id, file, type)
         } catch (e: ApiException) {
             throw CommandFailure(CommandFailure.UPLOAD_FAILED, "Uploading $name failed: HTTP ${e.status} ${e.message}")
         } catch (e: java.io.IOException) {
             throw CommandFailure(CommandFailure.UPLOAD_FAILED, "Uploading $name failed: ${e.message}")
         }
-        return ProducedFile(id, name, "image/png", "screenshot", file.length()).also { run.files += it }
+        return ProducedFile(id, name, type, "screenshot", file.length()).also { run.files += it }
     }
 
     // ───────────── several steps ─────────────

@@ -207,7 +207,7 @@ async fn serve(fake: &Fake, credential: &str) -> anyhow::Result<()> {
         let Ok(Message::Text(t)) = msg else { continue };
         let frame: ServiceFrame = serde_json::from_str(&t)?;
         match frame {
-            ServiceFrame::Ping { nonce } => ws.send(text(&DeviceFrame::Pong { nonce })?).await?,
+            ServiceFrame::Ping { nonce, .. } => ws.send(text(&DeviceFrame::Pong { nonce })?).await?,
             ServiceFrame::Command(c) => {
                 println!("COMMAND {} {}", c.command, c.args.join(" "));
                 let mut out = CommandOutcome {

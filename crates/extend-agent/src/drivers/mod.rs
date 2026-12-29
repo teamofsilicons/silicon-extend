@@ -8,6 +8,7 @@
 
 pub mod args;
 pub mod local;
+pub mod picture;
 pub mod screen_lock;
 pub mod terminal;
 

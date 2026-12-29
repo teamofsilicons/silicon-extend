@@ -21,7 +21,7 @@ function fixture(t) {
   writeFileSync(path.join(staged, 'dist/src/internal/daemon.js'), 'import{run}from"../main.js";import"../side.js";run();');
   // Loaded by computed paths (new Worker(path), spawn(node, [path])), so only REQUIRED_ENTRIES covers
   // them; and the EXTEND_ENGINE_* settings shim, which Extend's entry imports.
-  for (const entry of ['png-worker', 'companion-tunnel', 'run-script-http-child', 'update-check-entry', 'extend-env']) {
+  for (const entry of ['png-worker', 'companion-tunnel', 'run-script-http-child', 'update-check-entry', 'extend-env', 'preload']) {
     writeFileSync(path.join(staged, `dist/src/internal/${entry}.js`), `export const entry = '${entry}';`);
   }
   writeFileSync(path.join(staged, 'dist/src/main.js'), "export const run = () => 'old';");

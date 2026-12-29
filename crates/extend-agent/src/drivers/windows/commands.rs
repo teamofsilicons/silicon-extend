@@ -188,7 +188,8 @@ pub enum Action {
 /// Default for `wait` and `find … wait` when no timeout is given.
 pub const DEFAULT_WAIT_MS: u64 = 10_000;
 
-/// Flags every command accepts and the Windows driver ignores (they tune the device engine's own daemon).
+/// Flags every command accepts. `--settle` is read by [`super::settle`]; the others tune the device
+/// engine's own daemon and do nothing here.
 const IGNORED_SWITCHES: &[&str] = &[
     "--settle",
     "--force-full",
@@ -198,7 +199,8 @@ const IGNORED_SWITCHES: &[&str] = &[
     "-v",
     "--foreground",
 ];
-const VALUE_FLAGS: &[&str] = &[
+pub(super) const VALUE_FLAGS: &[&str] = &[
+    "--settle-quiet",
     "-d",
     "--depth",
     "-s",
@@ -217,7 +219,11 @@ const VALUE_FLAGS: &[&str] = &[
 
 fn check_flags(p: &ParsedArgs, command: &str, allowed: &[&str]) -> Result<(), Refusal> {
     for (name, _) in &p.flags {
-        if allowed.contains(&name.as_str()) || IGNORED_SWITCHES.contains(&name.as_str()) || name == "--timeout" {
+        if allowed.contains(&name.as_str())
+            || IGNORED_SWITCHES.contains(&name.as_str())
+            || name == "--timeout"
+            || name == "--settle-quiet"
+        {
             continue;
         }
         return Err(invalid(format!("{command} doesn't take {name} on Windows.")));
@@ -225,7 +231,7 @@ fn check_flags(p: &ParsedArgs, command: &str, allowed: &[&str]) -> Result<(), Re
     Ok(())
 }
 
-fn parse_u64(v: &str, what: &str) -> Result<u64, Refusal> {
+pub(super) fn parse_u64(v: &str, what: &str) -> Result<u64, Refusal> {
     v.parse::<u64>()
         .map_err(|_| invalid(format!("{what} must be a whole number of milliseconds, got {v:?}.")))
 }
@@ -745,7 +751,7 @@ mod tests {
         assert_eq!(parse("snapshot", &s(&["--bogus"])).unwrap_err().code, "invalid_args");
         assert!(
             parse("snapshot", &s(&["--settle"])).is_ok(),
-            "harmless device-engine flags are ignored"
+            "a flag for commands that act is harmless on one that looks"
         );
     }
 

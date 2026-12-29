@@ -130,7 +130,7 @@ one-pair case. The rules per connection:
   After the last one, show the pairing screen.
 - `superseded` ends that pair's connection only. Show "Another connection took over <Carbon>'s pair
   on this device", with **Reconnect**. The service logs `connection_replaced` on that pair when the
-  replaced socket had answered a ping within 30 s, so the Carbon sees it in the activity log.
+  replaced socket had answered a ping within 30 s, so the Carbon sees it in the activity log (an idle device pinged slowly usually has not).
 - `refresh` means re-read `GET /api/v1/device` for that pair.
 - `session_started` and `session_ended` arrive on the connection of the pair the session runs
   through. The device is in use when any pair's connection says so.
@@ -152,7 +152,7 @@ one-pair case. The rules per connection:
 ```json
 {"type":"hello","app_version":"1.1.0","os":"android","os_version":"15","model":"Pixel 9",
  "engine_version":null,
- "features":["setup_retry"],
+ "features":["setup_retry","slow_heartbeat"],
  "capabilities":["screen.read","screen.capture","input.touch","input.text","nav.system","apps.launch","apps.list","takeover","notifications","links"],
  "missing":[{"capability":"adb","reason":"Wireless debugging is off. Turn it on in Developer options."}],
  "setup":{"state":"needs_carbon","steps":[
@@ -184,7 +184,7 @@ the service doesn't know makes a 1.0 service drop the whole hello, so send only 
 {"type":"environment","environment":{"environment_id":"…","name":"checkout-e2e","state":"ready","paired_devices":1,"device_limit":5}}
 {"type":"unpaired","reason":"device_removed"}
 {"type":"superseded"}
-{"type":"ping","nonce":42}
+{"type":"ping","nonce":42,"next_s":240}
 {"type":"wake_request","target":null,"wake_id":"<uuid>","silicon_id":"si:chef","reason":"Check the order screen","side":"9f2c4b1a0d3e5f67","alert":true,"created_at":"…","expires_at":"…"}
 {"type":"wake_request_ended","target":null,"wake_id":"<uuid>","reason":"woken"}
 {"type":"setup_retry","target":null,"step":"wireless_debugging"}
@@ -201,6 +201,9 @@ the service doesn't know makes a 1.0 service drop the whole hello, so send only 
 - `unpaired` → forget that pair's credential; with no pair left, return to the pairing screen.
 - `attach` / `setup_code` are only sent to host computers (Mac, Windows, Linux).
 - `wake_request`, `wake_request_ended` (1.1): see "Wake requests on the device".
+- `ping` may say in `next_s` how many seconds later the next one comes at the latest; without it that is
+  15 s. Give a connection up 45 s after a ping that didn't come, not earlier. The service sends
+  `next_s` only to an app whose hello lists `"slow_heartbeat"`.
 - `setup_retry` (1.1): see "Setup steps and Retry".
 - `credential` (1.1, computers only): see "Credentials on a computer several Carbons paired".
 
@@ -485,7 +488,10 @@ own carried devices; the host sets each one up and reports it with `attached`:
 
 ### Keeping a session through a dropped socket
 
-The service pings every 15 s and marks the device offline after 45 s without a pong. It keeps a
+The service pings every 15 s and marks the device offline after 45 s without a pong. An app that
+announces `slow_heartbeat` is pinged every 240 s while no session runs on the device, and every 15 s
+again from the start of a session, or while somebody has the device open. So a lost idle device can
+show as online for up to 5 minutes. The service keeps a
 session for 120 s after that and re-sends `session_started` when the device reconnects in time, so
 the longest it can keep a session after losing contact is about 183 s (45 + 15 + 120 + its 2-second
 scheduler pass). A device app should therefore keep a session's state (recordings, log captures,

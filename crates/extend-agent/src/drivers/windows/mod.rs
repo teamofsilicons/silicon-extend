@@ -13,6 +13,7 @@ pub mod keys;
 pub mod model;
 pub mod probe_logic;
 pub mod selector;
+pub mod settle;
 
 #[cfg(windows)]
 mod capture;

@@ -254,7 +254,7 @@ UNDERSTANDING.md, The Extend app, Pairing, Access, Waking a device and Always vi
   after the last `SCREEN_OFF`, or unlocked when a connection opens; an unlock sends
   `input_seen: true`); a TV is awake while on (a screensaver counts), else `standby`. Receivers are
   registered at runtime by the foreground service; a 5 s partial wake lock (`WAKE_LOCK`) lets the
-  `awake: false` frame leave when the screen goes off, and a connection quiet for more than 20 s is
+  `awake: false` frame leave when the screen goes off, and a connection whose next ping is more than 5 s overdue is
   re-made when the screen comes on. Every connection gets `awake` after its hello and on every
   change, with one random `run` per app process and one `seq` across all connections. Awake is
   never a gate, and the app never wakes a device (the TV power button stays refused).
@@ -441,7 +441,7 @@ declare itself a disability-support accessibility tool to change the controls An
 3. **Capabilities are exactly what works now.** Accessibility-backed capabilities appear only while
    the service is connected; notifications only while notification access is connected. The app
    sends `hello` again when capabilities change and `setup_progress` when only setup changes (polled
-   every 3 s and on service connect/disconnect). A command whose capabilities the device doesn't
+   every 3 s during a session and until setup is complete; otherwise when a setting changes, the screen goes on, on service connect/disconnect, and every 15 minutes). A command whose capabilities the device doesn't
    report returns `unsupported_on_device` with the `missing` reason.
 4. **Setup state.** Required steps: accessibility, notifications (phones, API 33+), background use
    (battery optimisation), notification access (phones). Developer options and wireless/network
@@ -876,7 +876,8 @@ images need `adb -s <serial> reverse tcp:5555 tcp:<console-port-plus-one>` befor
 `--legacy-emulator-bridge` so the lane restores that test route after adbd restart. This is a
 destructive process-lifecycle test for a dedicated AVD; it is not a physical-device lane.
 
-Screenshot memory: a plain ADB capture uploads the original PNG from a scratch file without
+A screenshot whose name ends in `.webp` is sent as lossless WebP (Android 11 and later); any other is a PNG.
+Screenshot memory: a plain ADB capture to PNG uploads the original PNG from a scratch file without
 decoding a full frame. Cropped, scaled and annotated images encode directly to disk, recycle
 temporary bitmaps before uploading, and stream the file with its checksum. Accessibility captures
 release the hardware wrapper after copying. Default resolution and the returned file metadata

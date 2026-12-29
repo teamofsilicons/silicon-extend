@@ -1054,7 +1054,7 @@ async fn full_life_of_a_paired_computer() {
     assert_eq!(hello["app_version"], extend_agent::config::APP_VERSION);
     assert_eq!(hello["engine_version"], "0.21.15");
     assert!(hello.get("agent_device_version").is_none(), "{hello}");
-    assert_eq!(hello["features"], json!(["setup_retry"]));
+    assert_eq!(hello["features"], json!(["setup_retry", "slow_heartbeat"]));
     assert_eq!(
         hello["capabilities"],
         json!(["screen.read", "screen.capture", "terminal"])
@@ -1719,7 +1719,7 @@ async fn two_pairs_run_two_connections_and_only_the_first_gets_the_terminal() {
     let alice = eventually("alice's hello", || hello_on(&fake, DEVICE_ID, 0)).await;
     let bob = eventually("bob's hello", || hello_on(&fake, DEVICE_B, 0)).await;
     for hello in [&alice, &bob] {
-        assert_eq!(hello["features"], json!(["setup_retry"]), "{hello}");
+        assert_eq!(hello["features"], json!(["setup_retry", "slow_heartbeat"]), "{hello}");
         assert_eq!(hello["engine_version"], "0.21.15");
     }
     // Alice installed Silicon Extend here: her Silicons get the terminal. Bob's don't, and are

@@ -17,6 +17,12 @@ the packaged runtime's `bin/extend-engine.mjs` and ships this fork's entry besid
 `bin/extend-engine-cli.mjs`; it also appends `+extend.<sha256>` to the packaged `package.json`
 version. Neither changes the fork's source; see `apps/desktop/README.md`.
 
+## 2026-12-29 — An entry that loads the CLI and runs nothing
+
+`src/preload.ts`, built as `dist/src/internal/preload.js` (`tsdown.config.ts`). Extend's agent loads
+it into a process that waits for the next command, so a command doesn't wait for Node and the engine
+to start.
+
 ## 2026-11-18 — Browser cleanup test on Linux runners
 
 `packages/platform-web/src/agent-browser-lifecycle.test.ts` records the PID of a child that

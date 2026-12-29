@@ -4,7 +4,12 @@ import com.teamofsilicons.extend.core.Link
 import com.teamofsilicons.extend.core.LinkHost
 import com.teamofsilicons.extend.core.LinkPort
 import com.teamofsilicons.extend.core.PairLink
+import com.teamofsilicons.extend.core.AwakeUi
 import com.teamofsilicons.extend.core.PairSupervisor
+import com.teamofsilicons.extend.core.SessionUi
+import com.teamofsilicons.extend.core.SetupReport
+import com.teamofsilicons.extend.core.SetupWatch
+import com.teamofsilicons.extend.core.UiState
 import com.teamofsilicons.extend.net.Backoff
 import com.teamofsilicons.extend.net.Connection
 import com.teamofsilicons.extend.net.SocketEvent
@@ -181,10 +186,37 @@ class PairLinkTest {
         l.kick()
         runCurrent()
         assertEquals("heard from just now: kept", 1, port.opened.size)
-        advanceTimeBy(PairLink.QUIET_MS + 1)
+        advanceTimeBy(PairLink.PING_MS + 5_001)
         l.kick()
         runCurrent()
         assertTrue(first.closed)
         assertEquals("re-made at once, without the back-off", 2, port.opened.size)
+    }
+
+    @Test fun aConnectionLastsUntilThePromisedPingIsMissed() = runTest {
+        val slow = FakeConnection().open()
+        val port = Port("edc_a" to listOf(slow, FakeConnection().open(), FakeConnection().open()))
+        val l = link(StoredPair("a1", "edc_a"), port, Host())
+        backgroundScope.launch { l.run() }
+        slow.events.trySend(SocketEvent.Text("""{"type":"ping","nonce":2,"next_s":240}"""))
+        runCurrent()
+        advanceTimeBy(200_000)
+        l.kick()
+        runCurrent()
+        assertEquals("idle, not lost", 1, port.opened.size)
+        advanceTimeBy(90_000)
+        assertTrue(slow.closed)
+        assertEquals(2, port.opened.size)
+        // An earlier Extend promises nothing: it pings every 15 s, so a minute of silence is a loss.
+        advanceTimeBy(65_000)
+        assertEquals(3, port.opened.size)
+    }
+
+    @Test fun anIdleDeviceIsLeftAlone() {
+        val done = UiState(report = SetupReport(emptyList(), emptyList(), emptyList()))
+        assertFalse(SetupWatch.closely(done))
+        assertTrue("a session", SetupWatch.closely(done.copy(session = SessionUi("si:chef", "a3f", ""))))
+        assertTrue("setup not known yet", SetupWatch.closely(UiState()))
+        assertFalse("nobody sets up a device that sleeps", SetupWatch.closely(UiState(awake = AwakeUi(false))))
     }
 }

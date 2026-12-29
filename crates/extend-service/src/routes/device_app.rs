@@ -23,6 +23,7 @@ use futures::{SinkExt as _, StreamExt as _};
 use uuid::Uuid;
 
 use super::enroll::version_at_least;
+use super::pulse::Pulse;
 use super::{no_content, ok};
 use crate::db::World;
 use crate::domain::{self, DeviceRow, Viewer};
@@ -453,7 +454,9 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
     .await;
     tracing::info!(world = %world.schema, device_id, "device connected");
     connected(&state, &world, &device_id, replaced_live).await;
+    let mut pulse = Pulse::new(Instant::now());
     for f in greet(&state, &world, &device_id).await {
+        pulse.sent(&f);
         if sink.send(text(&f)).await.is_err() {
             break;
         }
@@ -473,9 +476,6 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
     if owed {
         let _ = domain::send_new_credential(&state, &world, &device_id).await;
     }
-    let mut ping = tokio::time::interval(Duration::from_secs(extend_protocol::HEARTBEAT_S));
-    let mut last_heard = Instant::now();
-    let mut nonce = 0u64;
     // The digest of the last credential this connection was given, for `credential_saved`.
     let mut given: Option<String> = None;
     let close_with = |code: u16, reason: &'static str| {
@@ -513,8 +513,14 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
                         let _ = sink.send(reconnect()).await;
                         break;
                     }
+                    // Asked for by somebody who looks at the device; the pulse sends it.
+                    Out::Frame(ServiceFrame::Ping { .. }) => {
+                        pulse.ask();
+                        continue;
+                    }
                     Out::Frame(frame) => frame,
                 };
+                pulse.sent(&frame);
                 match frame {
                     ServiceFrame::Command(ref c) => {
                         state.hub.writing(c.id);
@@ -536,11 +542,14 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
             msg = stream.next() => {
                 let Some(Ok(msg)) = msg else { break };
                 // Being online costs no write here: the hub records it for all devices together.
-                last_heard = Instant::now();
+                pulse.heard();
                 match msg {
                     Message::Text(t) => {
                         match serde_json::from_str::<DeviceFrame>(&t) {
                             Ok(frame) => {
+                                if let DeviceFrame::Hello(h) = &frame {
+                                    pulse.slow = h.features.iter().any(|f| f == extend_protocol::feature::SLOW_HEARTBEAT);
+                                }
                                 let ctx = Conn { key: &key, conn_id, given: given.as_deref() };
                                 if let Err(code) = handle(&state, &world, &device_id, &ctx, frame).await {
                                     let _ = sink.send(close_with(code, "refused")).await;
@@ -554,13 +563,12 @@ async fn run(state: Shared, world: World, device_id: String, socket: WebSocket) 
                     _ => {}
                 }
             }
-            _ = ping.tick() => {
-                if last_heard.elapsed() > Duration::from_secs(extend_protocol::OFFLINE_AFTER_S) {
+            () = tokio::time::sleep_until(pulse.due().into()) => {
+                let Some(ping) = pulse.ping(Instant::now()) else {
                     tracing::info!(device_id, "device stopped answering pings");
                     break;
-                }
-                nonce += 1;
-                if sink.send(text(&ServiceFrame::Ping { nonce })).await.is_err() { break; }
+                };
+                if sink.send(text(&ping)).await.is_err() { break; }
             }
         }
     }
