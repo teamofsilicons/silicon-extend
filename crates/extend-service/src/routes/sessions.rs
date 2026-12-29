@@ -6,10 +6,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
-use extend_protocol::capability::{self, Origin, RESERVED_FLAGS};
+use extend_protocol::capability::{self, RESERVED_FLAGS};
 use extend_protocol::frames::{CommandFrame, ServiceFrame};
 use extend_protocol::model::{
-    CommandError, CommandRequest, CommandResult, EndReason, FileInfo, FileKind, SessionCreate, Takeover, TakeoverCreate,
+    CommandError, CommandRequest, CommandResult, EndReason, FileInfo, SessionCreate, Takeover, TakeoverCreate,
 };
 use extend_protocol::{
     COMMAND_TIMEOUT_DEFAULT_MS, COMMAND_TIMEOUT_MAX_MS, COMMAND_TIMEOUT_MIN_MS, ErrorCode, SELF_DESTRUCT_DEFAULT_MIN,
@@ -19,6 +19,7 @@ use rand::Rng as _;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{Body, decode_cursor, encode_cursor, hash_json, idempotent, limit, no_content, ok};
@@ -26,7 +27,7 @@ use crate::db::World;
 use crate::domain::{self, Access, SESSION_COLUMNS, SessionRow};
 use crate::error::{AppError, AppResult};
 use crate::files::{Content, NewFile, Recipient};
-use crate::hub::{Event, SendError};
+use crate::hub::{Event, RecheckTarget, SendError};
 use crate::state::{AppState, Auth, Shared};
 use crate::uploads::Received;
 
@@ -97,11 +98,7 @@ pub fn group_in_use_error(d: &domain::DeviceRow) -> AppError {
 }
 
 /// Picks an unused session id of the shortest length that still has one (TECHNICAL.md section 1).
-async fn allocate_session_id(
-    state: &AppState,
-    world: &World,
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-) -> AppResult<String> {
+async fn allocate_session_id(world: &World, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> AppResult<String> {
     let mut len = 3usize;
     loop {
         let used: i64 = sqlx::query_scalar(sql!(
@@ -152,7 +149,6 @@ async fn allocate_session_id(
                     }
                 }
             }
-            let _ = state;
             continue;
         }
         len += 1;
@@ -263,16 +259,33 @@ pub async fn start(
                     return Err(group_in_use_error(&d));
                 }
             }
-            let sid = allocate_session_id(&st, &world, &mut tx).await?;
+            let sid = allocate_session_id(&world, &mut tx).await?;
+            let access_teams = match (d.organization_id(), ctx.as_ref()) {
+                (Some(org), Some(c)) => {
+                    let prefix = format!("team:{org}/");
+                    let mut via: Vec<String> = c
+                        .groups
+                        .iter()
+                        .filter(|g| g.starts_with(&prefix))
+                        .cloned()
+                        .collect();
+                    if c.manager(org) {
+                        via.push("owner".to_owned());
+                    }
+                    Some(via)
+                }
+                _ => None,
+            };
             let idle = OffsetDateTime::now_utc() + time::Duration::seconds(SESSION_IDLE_S);
             sqlx::query(sql!(
-            "INSERT INTO {} (session_id, device_id, silicon_id, state, idle_ends_at) VALUES ($1, $2, $3, 'active', $4)",
+            "INSERT INTO {} (session_id, device_id, silicon_id, state, idle_ends_at, access_teams) VALUES ($1, $2, $3, 'active', $4, $5)",
             world.t("sessions")
         ))
         .bind(&sid)
         .bind(&device_id)
         .bind(p.uuid())
         .bind(idle)
+        .bind(access_teams)
         .execute(&mut *tx)
         .await?;
             let locked = sqlx::query(sql!(
@@ -849,23 +862,22 @@ async fn authorized_session(
         return Err(not_session_owner(&s, &shown));
     }
     refuse_unless_active(state, &s, &d).await?;
-    // A sign-out anywhere ends access at once, even in the middle of a session.
-    // Access is re-checked on every command, not only at session start.
-    if !crate::organizations::can_use(&d, domain::access_of(state, &auth.world, &d, &auth.p).await?) {
-        domain::end_session(
-            state,
-            &auth.world,
-            session_id,
-            EndReason::AccessRemoved,
-            &domain::system_member(),
-        )
-        .await?;
-        return Err(AppError::new(
-            ErrorCode::AccessRemoved,
-            format!("Your access to {} was removed; session {session_id} has ended.", d.name),
-        ));
-    }
     Ok((s, d))
+}
+
+/// While a command runs, its token answers whether the caller is still signed in. So on an
+/// organization's device the token must outlive the command.
+fn check_org_token_lifetime(p: &crate::accounts::Principal, timeout_ms: u64) -> AppResult<()> {
+    let needed_s = timeout_ms.div_ceil(1000) as i64 + 5;
+    let now_s = OffsetDateTime::now_utc().unix_timestamp();
+    if p.expires_at <= now_s + needed_s {
+        return Err(AppError::new(
+            ErrorCode::TokenExpired,
+            "This access token expires before the command's timeout.",
+        )
+        .hint("Refresh the access token and retry; the extend CLI does this by itself."));
+    }
+    Ok(())
 }
 
 pub async fn command(
@@ -874,6 +886,8 @@ pub async fn command(
     Path(session_id): Path<String>,
     Body(req): Body<CommandRequest>,
 ) -> AppResult<Response> {
+    let mut events = state.hub.events();
+    let mut confirmed_at = Instant::from_std(auth.p.verified_at);
     let (s, d) = authorized_session(&state, &auth, &session_id).await?;
     let spec = check_args(&req)?;
     let online = domain::is_online(&state, &auth.world, &d);
@@ -921,6 +935,9 @@ pub async fn command(
             "timeout_ms must be 1000–300000; got {timeout_ms}."
         )));
     }
+    if d.organization_id().is_some() {
+        check_org_token_lifetime(&auth.p, timeout_ms)?;
+    }
     let self_destruct = req.self_destruct_minutes.unwrap_or(SELF_DESTRUCT_DEFAULT_MIN);
     if !(1..=SELF_DESTRUCT_MAX_MIN).contains(&self_destruct) {
         return Err(AppError::invalid(format!(
@@ -941,11 +958,9 @@ pub async fn command(
             "Attachments are limited to 8 files and 8 MiB in total.",
         ));
     }
-    let _ = spec.origin == Origin::Extend;
 
     // One command at a time per session, whichever copies they arrive at.
     let _turn = state.hub.turn(&session_id).await?;
-    let mut events = state.hub.events();
     // The session may have ended or been paused while this command waited for the one before it.
     let now = domain::load_session(&state, &auth.world, &session_id)
         .await?
@@ -977,6 +992,47 @@ pub async fn command(
             .await?
             .unwrap_or_else(|| now.clone());
         refuse_unless_active(&state, &current, &d).await?;
+    }
+    // Whatever was announced while this command waited counts before the device hears of it.
+    let mut ask_again = confirmed_at.elapsed() >= state.cfg.tuning.access_recheck_every;
+    loop {
+        match events.try_recv() {
+            Ok(event) => ask_again |= news_of(&event, &session_id, &d, auth.p.uuid()).is_some(),
+            Err(broadcast::error::TryRecvError::Lagged(_)) => ask_again = true,
+            Err(_) => break,
+        }
+    }
+    if ask_again {
+        if let Some(ended) = domain::load_session(&state, &auth.world, &session_id)
+            .await?
+            .filter(|row| row.state == "ended")
+        {
+            return Err(session_ended(&ended));
+        }
+        let give_up = Instant::now() + state.cfg.tuning.retry_window();
+        confirmed_at = match confirm_access(&state, &auth, &session_id, &d, give_up, &mut events).await {
+            Ok(at) => at,
+            Err(CommandStop::Ended(Some(row))) => return Err(session_ended(&row)),
+            Err(CommandStop::Ended(None)) => {
+                return Err(AppError::new(
+                    ErrorCode::SessionEnded,
+                    format!("Session {session_id} has ended."),
+                ));
+            }
+            Err(CommandStop::Unavailable(why)) => {
+                return Err(AppError::new(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "Extend couldn't confirm your access before running `{}` ({why}).",
+                        spec.name
+                    ),
+                )
+                .hint("Retry in a moment."));
+            }
+        };
+    }
+    if d.organization_id().is_some() {
+        check_org_token_lifetime(&auth.p, timeout_ms)?;
     }
     let command_id = Uuid::now_v7();
     let upload_ids: Vec<Uuid> = (0..4).map(|_| Uuid::now_v7()).collect();
@@ -1019,8 +1075,8 @@ pub async fn command(
         timeout_ms,
         upload_ids: upload_ids.clone(),
     });
-    // Wait for the device's answer, unless the session ends first (device removed, pair revoked,
-    // access removed, Stop, logout...): then the Silicon hears why at once, not at the deadline.
+    // Wait for the device's answer, unless the session ends or access can no longer be confirmed:
+    // then the device is asked to cancel and the caller hears at once, not at the deadline.
     let relayed = {
         let answer = state
             .hub
@@ -1029,7 +1085,7 @@ pub async fn command(
         tokio::select! {
             biased;
             outcome = &mut answer => Ok(outcome),
-            ended = ended_while_running(&state, &auth.world, &session_id, &mut events) => Err(ended),
+            stop = watch_command(&state, &auth, &session_id, &d, confirmed_at, &mut events) => Err(stop),
         }
     };
     let duration_ms = (OffsetDateTime::now_utc() - started).whole_milliseconds() as i64;
@@ -1090,7 +1146,7 @@ pub async fn command(
 
     let outcome = match relayed {
         Ok(Ok(o)) => o,
-        Err(ended) => {
+        Err(CommandStop::Ended(ended)) => {
             // Tell the device to drop the command (apps also cancel on session_ended), and stop
             // waiting for an answer nobody will read.
             let _ = state.hub.send(&route, ServiceFrame::Cancel { id: command_id }).await;
@@ -1098,11 +1154,28 @@ pub async fn command(
             log_command("unknown", vec![], Some("session_ended".into()), vec![]).await;
             return Err(ended_mid_command(
                 &session_id,
-                ended.as_ref(),
+                ended.as_deref(),
                 &d,
                 spec.name,
                 command_id,
             ));
+        }
+        Err(CommandStop::Unavailable(why)) => {
+            let _ = state.hub.send(&route, ServiceFrame::Cancel { id: command_id }).await;
+            state.hub.abandon(command_id);
+            log_command("unknown", vec![], Some("service_unavailable".into()), vec![]).await;
+            return Err(AppError::new(
+                ErrorCode::ServiceUnavailable,
+                format!(
+                    "Extend couldn't confirm your access while `{}` was running on {} ({why}); it asked the device to cancel it. `{}` may have run.",
+                    spec.name, d.name, spec.name
+                ),
+            )
+            .hint("Check the screen with `extend snapshot` once access can be confirmed again.")
+            .details(serde_json::json!({
+                "command_id": command_id,
+                "may_have_run": true,
+            })));
         }
         Ok(Err(e)) => {
             // The socket may have closed because the pair ended; that is the precise answer.
@@ -1268,7 +1341,6 @@ pub async fn command(
             shared_with_uuid: stored.shared_with.clone(),
         });
     }
-    let _ = FileKind::Other;
     // A command that fails on a device known not to be awake says how to have it woken. Awake is
     // never a gate: the command ran.
     if !outcome.ok
@@ -1360,32 +1432,188 @@ fn forget_upload(state: &Shared, upload_id: Uuid, object: String) {
 
 /// How long a running command goes without looking at its session when nothing is announced.
 const SESSION_LOOK_EVERY: Duration = Duration::from_secs(5);
+/// A token with less than this left is taken as running out by itself.
+const TOKEN_RUNS_OUT_S: i64 = 5;
+/// Pause between retries when Accounts or Organizations cannot answer a live re-check.
+const RECHECK_RETRY_PAUSE: Duration = Duration::from_millis(500);
 
-/// Resolves once the session has ended: every copy announces the ends it makes, and the database
-/// is read every [`SESSION_LOOK_EVERY`] in case an announcement got lost. `None` when the session
-/// row is gone (its test environment was cleaned or removed).
-async fn ended_while_running(
-    state: &AppState,
-    world: &World,
-    session_id: &str,
+/// Why a running command is given up.
+enum CommandStop {
+    /// `None` when the session's row is gone (its test environment was cleaned or removed).
+    Ended(Option<Box<SessionRow>>),
+    /// Accounts or Organizations didn't say in time whether the caller still has access.
+    Unavailable(String),
+}
+
+/// What Accounts and Organizations say about the caller's access.
+enum Answer {
+    Confirmed,
+    Withdrawn(EndReason),
+    Unknown(String),
+}
+
+/// What an announcement means for one running command.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum News {
+    SessionEnded,
+    AccessMayHaveChanged,
+}
+
+fn news_of(event: &Event, session_id: &str, d: &domain::DeviceRow, uuid: &str) -> Option<News> {
+    match event {
+        Event::SessionEnded(s) if s == session_id => Some(News::SessionEnded),
+        Event::RecheckAccess(RecheckTarget::Device(id)) if *id == d.device_id => Some(News::AccessMayHaveChanged),
+        Event::RecheckAccess(RecheckTarget::Account(id)) if id == uuid => Some(News::AccessMayHaveChanged),
+        Event::Look => Some(News::AccessMayHaveChanged),
+        _ => None,
+    }
+}
+
+async fn next_news(
     events: &mut broadcast::Receiver<Event>,
-) -> Option<SessionRow> {
+    session_id: &str,
+    d: &domain::DeviceRow,
+    uuid: &str,
+) -> News {
     loop {
-        let announced = async {
-            loop {
-                match events.recv().await {
-                    Ok(Event::SessionEnded(s)) if s == session_id => return,
-                    Ok(Event::Look) | Err(broadcast::error::RecvError::Lagged(_)) => return,
-                    Ok(_) => {}
-                    Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+        match events.recv().await {
+            Ok(event) => {
+                if let Some(news) = news_of(&event, session_id, d, uuid) {
+                    return news;
                 }
             }
+            Err(broadcast::error::RecvError::Lagged(_)) => return News::AccessMayHaveChanged,
+            Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
+/// The session as the database has it, if it ended.
+async fn ended_now(state: &AppState, auth: &Auth, session_id: &str) -> Option<CommandStop> {
+    match domain::load_session(state, &auth.world, session_id).await {
+        Ok(Some(row)) if row.state == "ended" => Some(CommandStop::Ended(Some(Box::new(row)))),
+        Ok(None) => Some(CommandStop::Ended(None)),
+        _ => None,
+    }
+}
+
+/// Asks Accounts and, for an organization's device, Organizations. Changes nothing.
+async fn ask_access(state: &AppState, auth: &Auth, d: &domain::DeviceRow) -> Answer {
+    let organization = d.organization_id().is_some();
+    // A token that runs out by itself is no sign-out. For organization devices it can't happen: a
+    // command starts only with a token that outlives it (`check_org_token_lifetime`).
+    let runs_out = OffsetDateTime::now_utc().unix_timestamp() + TOKEN_RUNS_OUT_S >= auth.p.expires_at;
+    let signed_in = if runs_out && !organization {
+        state.accounts.check_directory_active(&auth.p).await
+    } else {
+        state.accounts.check_live(&auth.p).await
+    };
+    match signed_in {
+        Err(e) if matches!(e.code(), ErrorCode::TokenExpired | ErrorCode::Unauthorized) => {
+            return Answer::Withdrawn(EndReason::SiliconLoggedOut);
+        }
+        Err(e) => return Answer::Unknown(e.0.message),
+        Ok(()) if !organization => return Answer::Confirmed,
+        Ok(()) => {}
+    }
+    // Read after the announcement that asked for this, so with the teams it has now.
+    let device = match domain::load_device(state, &auth.world, &d.device_id).await {
+        Ok(Some(device)) => device,
+        Ok(None) => return Answer::Withdrawn(EndReason::DeviceRemoved),
+        Err(e) => return Answer::Unknown(e.0.message),
+    };
+    match domain::access_of(state, &auth.world, &device, &auth.p).await {
+        Ok(access) if crate::organizations::can_use(&device, access) => Answer::Confirmed,
+        Ok(_) => Answer::Withdrawn(EndReason::AccessRemoved),
+        Err(e) => match e.code() {
+            ErrorCode::NoAccess | ErrorCode::Unauthorized => Answer::Withdrawn(EndReason::AccessRemoved),
+            ErrorCode::TokenExpired => Answer::Withdrawn(EndReason::SiliconLoggedOut),
+            _ => Answer::Unknown(e.0.message),
+        },
+    }
+}
+
+/// Asks until somebody answers, at most until `give_up`. Returns when the confirmed question was
+/// asked; ends the session when access was withdrawn. The session's own end still counts at once.
+async fn confirm_access(
+    state: &AppState,
+    auth: &Auth,
+    session_id: &str,
+    d: &domain::DeviceRow,
+    give_up: Instant,
+    events: &mut broadcast::Receiver<Event>,
+) -> Result<Instant, CommandStop> {
+    loop {
+        let asked_at = Instant::now();
+        let ask = async {
+            let answer = tokio::time::timeout_at(give_up, ask_access(state, auth, d))
+                .await
+                .unwrap_or_else(|_| Answer::Unknown("no answer in time".into()));
+            if matches!(answer, Answer::Unknown(_)) {
+                tokio::time::sleep_until(give_up.min(Instant::now() + RECHECK_RETRY_PAUSE)).await;
+            }
+            answer
         };
-        let _ = tokio::time::timeout(SESSION_LOOK_EVERY, announced).await;
-        match domain::load_session(state, world, session_id).await {
-            Ok(Some(s)) if s.state == "ended" => return Some(s),
-            Ok(None) => return None,
+        tokio::pin!(ask);
+        let mut changed_meanwhile = false;
+        let answer = loop {
+            tokio::select! {
+                biased;
+                news = next_news(events, session_id, d, auth.p.uuid()) => {
+                    if let Some(stop) = ended_now(state, auth, session_id).await {
+                        return Err(stop);
+                    }
+                    changed_meanwhile |= news == News::AccessMayHaveChanged;
+                }
+                answer = &mut ask => break answer,
+            }
+        };
+        match answer {
+            Answer::Confirmed if !changed_meanwhile => return Ok(asked_at),
+            Answer::Withdrawn(reason) => {
+                let system = domain::system_member();
+                if let Err(e) = domain::end_session(state, &auth.world, session_id, reason, &system).await {
+                    tracing::error!(session_id, error = %e, "ending a session without access failed");
+                }
+                let row = domain::load_session(state, &auth.world, session_id)
+                    .await
+                    .ok()
+                    .flatten();
+                return Err(CommandStop::Ended(row.map(Box::new)));
+            }
+            Answer::Unknown(why) if Instant::now() >= give_up => return Err(CommandStop::Unavailable(why)),
             _ => {}
+        }
+    }
+}
+
+/// Resolves when a running command must stop. The database is read every [`SESSION_LOOK_EVERY`] in
+/// case an announcement got lost; Accounts and Organizations are asked again when an announcement
+/// says so, and `access_recheck_every` after they last confirmed the caller's access.
+async fn watch_command(
+    state: &AppState,
+    auth: &Auth,
+    session_id: &str,
+    d: &domain::DeviceRow,
+    mut confirmed_at: Instant,
+    events: &mut broadcast::Receiver<Event>,
+) -> CommandStop {
+    let tuning = &state.cfg.tuning;
+    let mut look_at = Instant::now() + SESSION_LOOK_EVERY;
+    loop {
+        let ask_at = confirmed_at + tuning.access_recheck_every;
+        let news = tokio::time::timeout_at(look_at.min(ask_at), next_news(events, session_id, d, auth.p.uuid())).await;
+        if let Some(stop) = ended_now(state, auth, session_id).await {
+            return stop;
+        }
+        let now = Instant::now();
+        look_at = now + SESSION_LOOK_EVERY;
+        if news == Ok(News::AccessMayHaveChanged) || now >= ask_at {
+            let give_up = (confirmed_at + tuning.access_recheck_limit).min(now + tuning.retry_window());
+            match confirm_access(state, auth, session_id, d, give_up, events).await {
+                Ok(at) => confirmed_at = at,
+                Err(stop) => return stop,
+            }
         }
     }
 }

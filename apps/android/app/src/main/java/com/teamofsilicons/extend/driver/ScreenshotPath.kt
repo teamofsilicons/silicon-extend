@@ -20,3 +20,17 @@ enum class ScreenshotPath {
         }
     }
 }
+
+/**
+ * The file a screenshot is sent as. A name that ends in `.webp` asks for lossless WebP, less than half
+ * a PNG; any other gets a PNG, because earlier CLIs save what comes under the name their caller chose.
+ */
+object ScreenshotFormat {
+    /** `Bitmap.CompressFormat.WEBP_LOSSLESS` came with Android 11. */
+    const val WEBP_SDK = 30
+
+    fun nameFor(asked: String, sdk: Int): String {
+        val lower = asked.lowercase()
+        return if (lower.endsWith(".png") || lower.endsWith(".webp") && sdk >= WEBP_SDK) asked else "$asked.png"
+    }
+}

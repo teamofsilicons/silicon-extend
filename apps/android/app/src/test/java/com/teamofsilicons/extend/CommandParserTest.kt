@@ -5,6 +5,7 @@ import com.teamofsilicons.extend.driver.Cmd
 import com.teamofsilicons.extend.driver.CommandFailure
 import com.teamofsilicons.extend.driver.CommandParser
 import com.teamofsilicons.extend.driver.Direction
+import com.teamofsilicons.extend.driver.ScreenshotFormat
 import com.teamofsilicons.extend.driver.SnapshotOptions
 import com.teamofsilicons.extend.driver.Target
 import org.junit.Assert.assertEquals
@@ -118,6 +119,15 @@ class CommandParserTest {
         fails("invalid_args", "wait", "-5")
         fails("invalid_args", "wait", "text")
         fails("invalid_args", "wait", "absent", "Loading")
+    }
+
+    @Test
+    fun screenshotNamesSayWhatTheFileIs() {
+        assertEquals("screenshot.png", ScreenshotFormat.nameFor("screenshot", 36))
+        assertEquals("home.webp", ScreenshotFormat.nameFor("home.webp", 36))
+        assertEquals("home.PNG", ScreenshotFormat.nameFor("home.PNG", 36))
+        assertEquals("home.webp", ScreenshotFormat.nameFor("home.webp", 30))
+        assertEquals("home.webp.png", ScreenshotFormat.nameFor("home.webp", 29))
     }
 
     @Test

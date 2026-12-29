@@ -20,7 +20,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "POST",
-    "path": "/api/v2/auth/logout"
+    "path": "/v1/auth/logout"
   },
   "response": {
     "non_null": [],

@@ -72,7 +72,10 @@ pub enum UiAction {
 pub type ScreenWatch = Arc<dyn Fn() -> ScreenReading + Send + Sync>;
 
 /// How often the agent asks [`ScreenWatch`] whether the screen was locked or unlocked.
+/// Everybody who looks at the device sees that, so an idle computer asks as often.
 pub const SCREEN_WATCH_EVERY: Duration = Duration::from_secs(3);
+/// How often a computer nobody waits for ([`Core::attentive`]) checks the rest of itself.
+const IDLE_CHECK: Duration = Duration::from_secs(300);
 
 /// How long the agent gives its cleanups when it stops (closing the sessions still open, an
 /// iPhone's included). The UI waits a little longer than this before the app exits.
@@ -883,6 +886,30 @@ impl Core {
         });
     }
 
+    /// Whether somebody waits for this computer or a device it carries: a session runs, the setup
+    /// isn't finished, or a Silicon asked for it to be woken.
+    fn attentive(&self) -> bool {
+        let s = self.status.get();
+        s.setup_needs_carbon()
+            || s.in_use.is_some()
+            || s.attached.iter().any(|a| a.in_use.is_some())
+            || !self.wakes.lock().unwrap().is_empty()
+            || !self.hosted.waking(time::OffsetDateTime::now_utc()).is_empty()
+    }
+
+    /// Waits `close` while [`Self::attentive`], else `idle`; notices when that changes.
+    async fn pause(&self, close: Duration, idle: Duration) {
+        let began = tokio::time::Instant::now();
+        let mut status = self.status.subscribe();
+        loop {
+            let wait = if self.attentive() { close } else { idle };
+            tokio::select! {
+                () = tokio::time::sleep_until(began + wait) => return,
+                Ok(()) = status.changed() => {}
+            }
+        }
+    }
+
     fn sync_attached_status(&self) {
         let infos = self.hosted.infos();
         self.status.update(|s| s.attached = infos);
@@ -1384,7 +1411,7 @@ impl Core {
             }
             ServiceFrame::Unpaired { reason } => return Some(PairedEnd::Unpaired(reason.as_str().into())),
             ServiceFrame::Superseded => return Some(PairedEnd::Superseded),
-            ServiceFrame::Ping { nonce } => {
+            ServiceFrame::Ping { nonce, .. } => {
                 let _ = tx.send(DeviceFrame::Pong { nonce });
             }
             ServiceFrame::WakeRequest {
@@ -1663,7 +1690,8 @@ async fn connection(
         return ConnEnd::Paired(end);
     }
 
-    let idle = Duration::from_secs(extend_protocol::OFFLINE_AFTER_S + 15);
+    // How long Extend may stay silent: until the next ping it promised, and the time to miss it.
+    let mut idle = Duration::from_secs(extend_protocol::HEARTBEAT_S + extend_protocol::OFFLINE_AFTER_S);
     let mut last_heard = Instant::now();
     // What the service's greeting has said about the carried devices, until it ends.
     let mut greeting: Option<Greeting> = Some(Greeting::default());
@@ -1701,6 +1729,9 @@ async fn connection(
                                 }
                                 _ => {}
                             }
+                            if let ServiceFrame::Ping { next_s, .. } = &frame {
+                                idle = Duration::from_secs(next_s.unwrap_or(extend_protocol::HEARTBEAT_S) + extend_protocol::OFFLINE_AFTER_S);
+                            }
                             if let Some(end) = core.handle_frame(link, frame, &tx, indicator_present).await {
                                 let _ = sink.send(Message::Close(None)).await;
                                 return ConnEnd::Paired(end);
@@ -1725,7 +1756,7 @@ async fn connection(
                 }
             }
             _ = tokio::time::sleep_until(deadline.into()) => {
-                return ConnEnd::Dropped("nothing from Extend for a minute".into());
+                return ConnEnd::Dropped(format!("nothing from Extend for {} s", idle.as_secs()));
             }
             Ok(()) = probes.changed() => {
                 let p = probes.borrow_and_update().clone();
@@ -1795,10 +1826,11 @@ where
 /// Synchronize saved preferences without blocking Stop, pairing, or any other UI action.
 async fn sync_indicators(core: Arc<Core>) {
     loop {
+        let retry = !core.indicators.lock().unwrap().pending().is_empty();
         tokio::select! {
             _ = core.shutdown.cancelled() => return,
             _ = core.indicators_changed.notified() => {},
-            _ = tokio::time::sleep(Duration::from_secs(15)) => {},
+            _ = tokio::time::sleep(Duration::from_secs(15)), if retry => {},
         }
         let pending = core.indicators.lock().unwrap().pending();
         for (key, choice) in pending {
@@ -1884,20 +1916,28 @@ async fn sync_indicators(core: Arc<Core>) {
 }
 
 /// Probes this computer: at start, every probe interval (every 5 s while setup needs the
-/// Carbon), when something changed, and when a connection needs a fresh one. The carried devices
+/// Carbon, every [`IDLE_CHECK`] while nobody needs it and it carries no device), when something changed, and when a connection needs a fresh one. The carried devices
 /// are checked on the interval too, and every 5 s while a Silicon's request to wake one is open.
 async fn prober(core: Arc<Core>) {
-    let mut ticker = tokio::time::interval(WAKE_PROBE_EVERY.min(core.probe_interval));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_full: Option<Instant> = None;
+    // A carried device comes and goes without a word.
+    let idle = |core: &Core| {
+        if core.status.get().attached.is_empty() {
+            IDLE_CHECK.max(core.probe_interval)
+        } else {
+            core.probe_interval
+        }
+    };
     loop {
         let mut carried_too = false;
         tokio::select! {
             _ = core.shutdown.cancelled() => return,
-            _ = ticker.tick() => {
+            // At the start at once.
+            () = core.pause(WAKE_PROBE_EVERY.min(core.probe_interval), idle(&core)), if last_full.is_some() => {
                 let setup_incomplete = core.status.get().setup_needs_carbon();
+                let every = if core.attentive() { core.probe_interval } else { idle(&core) };
                 let due = last_full.is_none_or(|t| {
-                    t.elapsed() >= core.probe_interval || (setup_incomplete && t.elapsed() >= Duration::from_secs(5))
+                    t.elapsed() >= every || (setup_incomplete && t.elapsed() >= Duration::from_secs(5))
                 });
                 if !due {
                     core.spawn_waking_probe();
@@ -1905,6 +1945,7 @@ async fn prober(core: Arc<Core>) {
                 }
                 carried_too = true;
             }
+            () = std::future::ready(()), if last_full.is_none() => carried_too = true,
             _ = core.reprobe.notified() => {}
             _ = core.fresh.notified() => {}
         }
@@ -1966,7 +2007,7 @@ async fn wake_janitor(core: Arc<Core>) {
     loop {
         tokio::select! {
             _ = core.shutdown.cancelled() => return,
-            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            () = core.pause(Duration::from_secs(5), IDLE_CHECK) => {}
         }
         let expired = core.wakes.lock().unwrap().expire(time::OffsetDateTime::now_utc());
         if expired {
@@ -2013,7 +2054,10 @@ pub fn hello_from(p: &Probe) -> Hello {
         capabilities: p.capabilities.clone(),
         missing: p.missing.clone(),
         setup: p.setup.clone(),
-        features: vec![extend_protocol::feature::SETUP_RETRY.into()],
+        features: vec![
+            extend_protocol::feature::SETUP_RETRY.into(),
+            extend_protocol::feature::SLOW_HEARTBEAT.into(),
+        ],
     }
 }
 

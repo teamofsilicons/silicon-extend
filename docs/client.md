@@ -11,9 +11,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 Everyone signs in with [Silicon Accounts](https://accounts.teamofsilicons.com) with a personal
-account, and a device belongs to the Carbon who paired it. Account calls use API v2
-(`/api/v2/…`); the device wire the installed Extend apps speak stays API v1, and the client pins
-each request to the major its path names.
+account, and a device belongs to the Carbon who paired it. Account calls go to `/v1/…`; released
+clients up to 4.2 call the same routes by their earlier name, `/api/v2/…`, which stays. The device
+wire the installed Extend apps speak is separate, under `/api/v1/device` and `/api/v1/enrollments`.
+Every request says which generation of the API it speaks (`Silicon-Extend-API-Version`: 2 for the
+account API, 1 for the device wire).
 
 ## Sign in
 
@@ -36,7 +38,7 @@ let tokens = sign_in.wait_for_device(&code, |progress| eprintln!("{progress:?}")
 let account = tokens.account.as_ref().unwrap();        // uuid (key on it), id, kind, custodian
 ```
 
-With `silicon-extend-client` 4.1.1 or older, sign in at `https://accounts.teamofsilicons.com` instead.
+Versions 4.1.1 and older sign in at an address that no longer answers; use 4.2 or newer.
 
 - `wait_for_device` polls every `interval` seconds, adds 5 after each `slow_down`, retries network
   failures, and stops when the code is approved, denied (`device_denied`) or expired after 10 minutes
@@ -54,13 +56,17 @@ The access token is a Silicon Accounts JWT with `aud` = `extend`, valid for 30 m
 ```rust
 use silicon_extend_client::{Client, DeviceQuery};
 
-let client = Client::connect("https://backend.extend.teamofsilicons.com").await?; // negotiates API v2
+let client = Client::builder("https://backend.extend.teamofsilicons.com").build()?; // asks nothing yet
 let me = client.authed(tokens.access_token.expose());
 let who = me.me().await?;                              // uuid, id, kind, display name, custodian
 let info = client.accounts().await?;                   // no sign-in: the Silicon Accounts this Extend trusts
 ```
 
-Connecting to an Extend older than 4.0 fails with `api_version_unsupported`. Service URLs must be
+No request is spent on agreeing a version: each call carries its own. When a service refuses a call
+because it speaks another version, `client.explain(error).await` asks it which (`GET /api/version`)
+and returns the error that says what to update; any other error comes back unchanged.
+`Client::connect(url).await?` asks first instead, and fails with `api_version_unsupported` at an
+Extend older than 4.0. Service URLs must be
 https, or http for this machine (`localhost`, `127.0.0.1`, `[::1]`).
 
 ## Use a device (as a Silicon)
@@ -97,7 +103,7 @@ let mut dl = me.file_download(&id, Some((0, Some(1023)))).await?;   // one range
 while let Some(chunk) = dl.chunk().await? { /* write it */ }
 ```
 
-Both read the file through Extend (`GET /api/v2/files/{file_id}/content`), which reads it from
+Both read the file through Extend (`GET /v1/files/{file_id}/content`), which reads it from
 Briefcase as the caller: the Silicon that made it, the Carbon whose device made it, or the Silicon's
 custodian.
 

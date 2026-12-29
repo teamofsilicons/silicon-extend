@@ -3,8 +3,9 @@
 //!
 //! - `/api/v1/device…` and `/api/v1/enrollments…`: the device wire installed Extend apps speak,
 //!   unchanged from 1.x (device credentials).
-//! - `/api/v2/…`: everything a Carbon or a Silicon does, signed in with Silicon Accounts
-//!   (`Authorization: Bearer <access token>`). No Teams.
+//! - `/v1/…`: everything a Carbon or a Silicon does, signed in with Silicon Accounts
+//!   (`Authorization: Bearer <access token>`). No Teams. The routes below are written with their
+//!   first name, `/api/v2/…`, which released clients call; [`one_name`] turns the new name into it.
 //! - Any other `/api/v1/…` route answers 410: it belonged to the Silicon IAM sign-in.
 //! - `POST /webhooks/accounts`: Silicon Accounts' signed events.
 
@@ -20,6 +21,7 @@ mod idempotency;
 pub use idempotency::idempotent;
 pub mod ops;
 mod people;
+mod pulse;
 pub mod sessions;
 mod silicons;
 mod system;
@@ -144,8 +146,6 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .route("/api/v2/reports", post(ops::report))
         // ── Silicon Accounts' events ──
         .route("/webhooks/accounts", post(webhook::receive))
-        .route("/webhook/", post(webhook::retired))
-        .route("/webhook", post(webhook::retired))
         // ── Development stand-ins (refused in production) ──
         .route("/dev/files/{file_id}", get(files::local_file))
         .route("/dev/accounts/token", post(dev::token))
@@ -180,10 +180,9 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 )
             }),
         )
+        .route("/health", get(system::healthz))
         .route("/healthz", get(system::healthz))
         .route("/readyz", get(system::readyz))
-        .route("/live", get(system::live))
-        .route("/ready", get(system::ready))
         .route("/api/version", get(system::negotiate))
         .merge(api);
     // Browsers reach the API through the website's server, which adds the access token; only the
@@ -194,7 +193,8 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
         .iter()
         .filter_map(|o| HeaderValue::from_str(o).ok())
         .collect();
-    app.layer(axum::Extension(versions))
+    let app = app
+        .layer(axum::Extension(versions))
         .layer(axum::middleware::from_fn(request_id_layer))
         .layer(
             CorsLayer::new()
@@ -217,7 +217,23 @@ pub fn router(state: Shared, versions: Arc<Registry>) -> Router {
                 ])
                 .max_age(std::time::Duration::from_secs(600)),
         )
-        .with_state(state)
+        .with_state(state);
+    // In front of the router, which has chosen the route before its own layers run.
+    Router::new()
+        .fallback_service(app)
+        .layer(axum::middleware::from_fn(one_name))
+}
+
+/// `/v1/…` is `/api/v2/…`. The only place that knows both names.
+async fn one_name(mut req: Request, next: Next) -> Response {
+    if let Some(rest) = req.uri().path_and_query().and_then(|p| p.as_str().strip_prefix("/v1/")) {
+        let mut parts = req.uri().clone().into_parts();
+        parts.path_and_query = format!("/api/v2/{rest}").parse().ok();
+        if let Ok(uri) = Uri::from_parts(parts) {
+            *req.uri_mut() = uri;
+        }
+    }
+    next.run(req).await
 }
 
 /// Installed apps forget their pairing for good after one 401, 403 or 404 to a device call. A copy
@@ -267,7 +283,7 @@ async fn retired_v1(method: Method, uri: Uri) -> Response {
 
 async fn fallback() -> AppError {
     AppError::new(ErrorCode::UnknownCommand, "No such endpoint in the Extend API.")
-        .hint("The API is described at docs/migration/contracts/api.yaml (Extend 4) in the repository.")
+        .hint("GET /openapi.json lists every address.")
 }
 
 /// Stamps a request id on every response and every error.

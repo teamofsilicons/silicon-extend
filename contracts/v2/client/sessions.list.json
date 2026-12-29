@@ -15,7 +15,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/sessions?device_id={device_id}&state=active&limit=20"
+    "path": "/v1/sessions?device_id={device_id}&state=active&limit=20"
   },
   "response": {
     "non_null": [

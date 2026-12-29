@@ -427,6 +427,11 @@ ALTER TABLE {s}.devices ADD COLUMN IF NOT EXISTS organization_paired_by text;
 ALTER TABLE {s}.devices ADD COLUMN IF NOT EXISTS shared_teams text[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS devices_shared_teams ON {s}.devices USING gin (shared_teams) WHERE removed_at IS NULL;
 "#,
+    r#"
+-- The organization roles/teams that authorized a session when it started (NULL on personal
+-- devices or rows created by an earlier release).
+ALTER TABLE {s}.sessions ADD COLUMN IF NOT EXISTS access_teams text[];
+"#,
 ];
 
 /// Schema version 6 (3.0): IAM feature approvals and OBO grants. Inert since 4.0 (Silicon
@@ -649,7 +654,7 @@ ALTER TABLE {s}.device_instances ADD COLUMN IF NOT EXISTS in_use_indicator text 
 "#;
 
 /// The schema version this service brings the world to (4.0: Silicon Accounts, no Teams).
-pub const WORLD_VERSION: i32 = 12;
+pub const WORLD_VERSION: i32 = 13;
 
 /// Brings the global schema up to date, then the `extend` schema ([`ensure_world`]).
 pub async fn migrate_global(pool: &PgPool) -> anyhow::Result<()> {

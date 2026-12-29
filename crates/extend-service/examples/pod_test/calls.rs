@@ -266,10 +266,9 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
 
     // Open to everybody.
     for (path, want) in [
+        ("/health", 200),
         ("/healthz", 200),
         ("/readyz", 200),
-        ("/live", 204),
-        ("/ready", 204),
         ("/openapi.json", 200),
         ("/api/v1/contracts", 200),
         ("/api/v2/contracts", 200),
@@ -1192,10 +1191,6 @@ pub async fn run(t: &Arc<Test>) -> anyhow::Result<()> {
             ));
         }
         c.call("after the event", me, "/api/v2/me", &dave, None, &[then]).await;
-    }
-    for path in ["/webhook", "/webhook/"] {
-        c.call("retired", r("POST", path, &[]), path, "", Some(json!({})), &[410])
-            .await;
     }
     // The stand-ins for development don't exist in production.
     for route in routes().iter().filter(|r| r.contains(" /dev/")) {

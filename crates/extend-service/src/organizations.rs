@@ -3,6 +3,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use extend_protocol::ErrorCode;
+use extend_protocol::model::EndReason;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -166,6 +167,7 @@ pub async fn share(
     let ctx = context(&state, &auth.p).await?;
     let teams = ctx.team_keys(org, &update.team_ids)?;
     crate::routes::devices::if_match(&headers, device.version)?;
+    let old_teams = device.shared_teams.clone();
     let mut tx = state.pool.begin().await?;
     domain::lock_instances(&mut tx, &auth.world, &[device.instance_id]).await?;
     let version:Option<i64>=sqlx::query_scalar("UPDATE extend.devices SET shared_teams=$2, version=version+1 WHERE device_id=$1 AND removed_at IS NULL AND version=$3 RETURNING version")
@@ -176,8 +178,14 @@ pub async fn share(
             "Device settings changed. Refresh the device and retry.",
         )
     })?;
-    sqlx::query("UPDATE extend.devices SET shared_teams=$2, version=version+1 WHERE host_device_id=$1 AND owner_id=$3 AND removed_at IS NULL")
-        .bind(&id).bind(&teams).bind(&device.owner_id).execute(&mut *tx).await?;
+    let attached: Vec<String> = sqlx::query_scalar(
+        "UPDATE extend.devices SET shared_teams=$2, version=version+1 WHERE host_device_id=$1 AND owner_id=$3 AND removed_at IS NULL RETURNING device_id",
+    )
+    .bind(&id)
+    .bind(&teams)
+    .bind(&device.owner_id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     domain::log(
         &state,
@@ -189,6 +197,30 @@ pub async fn share(
         json!({"team_ids":ids(&teams)}),
     )
     .await;
+    let removed_any = old_teams.iter().any(|t| !teams.contains(t));
+    if removed_any {
+        let mut affected = Vec::with_capacity(1 + attached.len());
+        affected.push(id.clone());
+        affected.extend(attached);
+        let running: Vec<(String, Option<Vec<String>>)> = sqlx::query_as(sql!(
+            "SELECT session_id, access_teams FROM {} WHERE device_id = ANY($1) AND state <> 'ended'",
+            auth.world.t("sessions")
+        ))
+        .bind(&affected)
+        .fetch_all(&state.pool)
+        .await?;
+        for (sid, access_teams) in running {
+            let kept = access_teams
+                .as_ref()
+                .is_some_and(|via| via.iter().any(|t| t == "owner" || teams.contains(t)));
+            if !kept {
+                domain::end_session(&state, &auth.world, &sid, EndReason::AccessRemoved, &auth.p.actor()).await?;
+            }
+        }
+        for dev_id in &affected {
+            state.hub.recheck_device(dev_id).await;
+        }
+    }
     Ok(ok(
         "team_access",
         json!({"organization_id":org,"team_ids":ids(&teams),"version":version}),

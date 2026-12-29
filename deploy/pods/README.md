@@ -35,7 +35,7 @@ starts its own Postgres 18, an S3 stand-in and stand-ins for the other apps, and
 | `two-copies` | Two copies at once: a device on one, its commands arriving at the other, files through either one, timed work done once. One copy is stopped during a command, and one is killed: no request fails, and the device works on through the other |
 
 To look around yourself, put `sleep 3600` before the last line of `run.sh` and use `docker exec`. The same runs on GitHub
-for every pull request and every push to `main` that changes the backend (`.github/workflows/pod.yml`).
+for every pull request and every push to `staging` that changes the backend (`.github/workflows/pod.yml`).
 
 ## How the copies work together
 
@@ -110,4 +110,3 @@ test runs such a copy on a database where files and proofs are due, and then the
 - **Tings are off** unless `SILICON_TING_BACKEND_URL` is set.
 - **An idle device costs no query.** Whether it is there is known in memory; a copy says "I am here" for all its devices every 10 s.
   When a copy dies, its devices count as offline after 25 s at the latest.
-- **`deploy/aws` and `deploy/shared-host` belong to the server Extend ran on before,** with their own Dockerfile.

@@ -101,7 +101,7 @@ The state lives in `{home}/.extend-agent/`. The directory is 0700 and every file
   - Close codes: `4401` (or a 401/403/404 on upgrade) forgets that pair's credential (after the
     last pair, the app goes back to pairing). `4409`/`superseded` stops reconnecting that pair
     until the Carbon chooses Reconnect for it. `4426` shows "update needed" and retries hourly.
-- **Probing.** The agent probes again every 30 s, and every 5 s while a setup step still needs the
+- **Probing.** The agent probes again every 30 s while a session runs, a wake request is open or it carries a device, every 5 minutes otherwise, and every 5 s while a setup step still needs the
   Carbon. It sends a new `hello` when capabilities or `missing` change, and `setup_progress` when
   only the setup changed.
 - **Commands.** Each device (this computer, or a device it carries) has one queue: its commands,
@@ -253,8 +253,11 @@ command line. If `EXTEND_ENGINE` or `config.json` names a plain executable inste
 arguments are on its command line. It runs with `EXTEND_ENGINE_STATE_DIR`, and with
 `EXTEND_ENGINE_JSON_TEXT=1`, a fork addition (see `vendor/extend-engine/FORK.md`) so one run returns
 both the JSON and the text the CLI would print.
+During a session one such process is started ahead, with the engine loaded, and waits for the next
+command on stdin. It ends with the session, or with the agent.
 - **Output paths are always chosen here**, inside the work directory, and come back as files:
-  - `screenshot [name]` writes a PNG as a `screenshot`.
+  - `screenshot [name]` returns a PNG as a `screenshot`, or lossless WebP when the name ends in `.webp`
+    (`drivers/picture.rs`).
   - `diff screenshot --baseline …` reads its inputs from attachments and returns a `diff`.
   - `record start|stop` keeps the video in the session and returns a `recording` on stop.
   - `logs stop` copies `app.log` and returns it as a `log`.

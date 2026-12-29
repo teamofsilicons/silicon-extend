@@ -50,6 +50,9 @@ uuid.workspace = true
 tokio-util = { version = "0.7.16", features = ["io"] }
 keyring = "4.2.0"
 gethostname = "1.1.0"
+# Screenshots: the PNG a driver makes, sent as WebP (drivers/picture.rs).
+png = "0.18.1"
+image-webp = "0.2.4"
 os_info = { version = "3.15.0", default-features = false }
 
 tray-icon = { version = "0.25.1", optional = true }
@@ -61,6 +64,8 @@ wry = { version = "0.57.0", optional = true }
 [target.'cfg(not(windows))'.dependencies]
 reqwest = { version = "0.13.4", default-features = false, features = ["http2", "json", "rustls", "stream"] }
 tokio-tungstenite = { version = "0.29.0", features = ["rustls-tls-native-roots"] }
+# libwebp packs about twice as well as the Rust encoder Windows uses.
+webp = { version = "0.3.1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.177"
@@ -106,7 +111,6 @@ windows = { version = "0.62.2", features = [
     "Foundation",
     "UI_Notifications",
 ] }
-png = "0.18.1"
 
 [dev-dependencies]
 axum.workspace = true

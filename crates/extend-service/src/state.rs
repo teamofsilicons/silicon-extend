@@ -218,7 +218,8 @@ impl FromRequestParts<Shared> for Auth {
                 endpoints::website_name()
             ))
         })?;
-        let p = state.accounts.authenticate(token).await?;
+        let live = !matches!(parts.method, axum::http::Method::GET | axum::http::Method::HEAD);
+        let p = state.accounts.authenticate_with(token, live).await?;
         let isi = header(parts, "x-silicon-isi")
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))

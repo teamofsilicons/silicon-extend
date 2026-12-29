@@ -168,7 +168,7 @@ class FramesTest {
     fun helloCarriesFeaturesAndNoEngineVersion() {
         val setup = Setup("complete", listOf(SetupStep("accessibility", "Allow Silicon Extend to control the screen", "done")))
         val o = json(Frames.encode(DeviceFrame.Hello("1.1.0", "android", "15", "Pixel 9", null, listOf("screen.read"), emptyList(), setup, Frames.FEATURES)))
-        assertEquals(listOf("setup_retry"), o["features"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("setup_retry", "slow_heartbeat"), o["features"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertFalse("this app runs no engine: no engine_version", "engine_version" in o)
         assertFalse("the 1.0 name is gone", "agent_device_version" in o)
         val bare = json(Frames.encode(DeviceFrame.Hello("1.1.0", "android", null, null, null, emptyList(), emptyList(), setup)))

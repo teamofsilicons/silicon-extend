@@ -226,14 +226,6 @@ async fn the_account_routes_of_api_v1_are_retired_with_the_update_command() {
     // The device wire stays on API v1.
     let (s, e) = device_api(&env, "GET", "/api/v1/device", "edc_not_paired").await;
     assert_eq!((s, e["data"]["code"].as_str()), (401, Some("unauthorized")), "{e}");
-    // Silicon IAM's webhook went too.
-    let r = reqwest::Client::new()
-        .post(format!("{}/webhook/", env.base))
-        .json(&json!({"type": "member.removed"}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 410);
 }
 
 #[tokio::test]

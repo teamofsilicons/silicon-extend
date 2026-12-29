@@ -13,7 +13,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/me"
+    "path": "/v1/me"
   },
   "response": {
     "non_null": [

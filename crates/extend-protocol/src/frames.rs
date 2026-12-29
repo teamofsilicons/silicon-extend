@@ -222,6 +222,9 @@ pub enum ServiceFrame {
     Superseded,
     Ping {
         nonce: u64,
+        /// The next ping comes within this many seconds. Absent: [`crate::HEARTBEAT_S`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next_s: Option<u64>,
     },
     /// 1.1: a Silicon asks this device's Carbon to wake it. Sent on the connection of the pair the
     /// request was made through (for a carried device, to its host with `target`, which only

@@ -13,7 +13,7 @@
       "silicon-extend-api-version": "2"
     },
     "method": "GET",
-    "path": "/api/v2/ting-registration"
+    "path": "/v1/ting-registration"
   },
   "response": {
     "non_null": [

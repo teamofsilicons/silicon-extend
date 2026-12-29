@@ -4,7 +4,7 @@
 //! Every public call of the crate runs against a recording stand-in for Extend that answers with
 //! the response the crate expects. For each call this test writes
 //! `contracts/v{api}/client/<operation>.json`, where `{api}` is the major the call's path names: the
-//! account API (`/api/v2/…`, and the version handshake) under `v2`, the device wire the Extend apps
+//! account API (`/v1/…`, `/api/v2/…` until 4.2, and the version handshake) under `v2`, the device wire the Extend apps
 //! speak (`/api/v1/device…`, `/api/v1/enrollments…`) under `v1`. Each holds the method, the path, the headers that matter, the
 //! body, the provider state the call needs (`given`), and which response fields the crate can't do
 //! without. Those are found by taking each field out of the expected response in turn (and then
@@ -1144,6 +1144,14 @@ fn ops() -> Vec<Op> {
 /// Public calls that are not requests to the Extend API, with why.
 const NOT_API_CALLS: &[(&str, &str)] = &[
     (
+        "negotiate",
+        "is the one call Client::connect makes, which has the fixture",
+    ),
+    (
+        "explain",
+        "asks with Client::negotiate, only after a refusal (tests/versions.rs)",
+    ),
+    (
         "download",
         "fetches a file by the URL Extend returned (Briefcase, or /dev/files locally), not an Extend API path",
     ),
@@ -1469,7 +1477,7 @@ async fn telemetry_calls_send_nothing_and_every_call_says_off() {
     let _ = me.me().await;
     let seen = stub.take();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target, "/api/v2/me");
+    assert_eq!(seen[0].target, "/v1/me");
     assert!(
         seen[0]
             .headers

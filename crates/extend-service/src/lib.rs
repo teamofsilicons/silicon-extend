@@ -217,6 +217,7 @@ pub async fn serve_versioned(
 ) -> anyhow::Result<()> {
     hub::start(state.clone()).await?;
     let timed = scheduler::spawn(state.clone());
+    let events_stream = lifecycle::spawn_receiver(state.clone());
     versions.spawn_upkeep();
     tracing::info!(addr = %state.cfg.bind, environment = ?state.cfg.environment, copy = %state.hub.copy_id, "Silicon Extend service listening");
     let app = routes::router(state.clone(), versions).into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -250,6 +251,7 @@ pub async fn serve_versioned(
         () = too_long => {}
     }
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), timed).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), events_stream).await;
     tracing::info!("stopped");
     Ok(())
 }

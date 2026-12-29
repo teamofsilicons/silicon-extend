@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Needs an Extend service of 4.3 or newer.
+
+- Account calls go to `/v1/…`, the new name of `/api/v2/…`.
+- `ClientBuilder::build` makes a client without a request: every call already names its API version.
+  `connect` still asks the service first.
+- `Client::negotiate` asks which version both speak, and `Client::explain` does so only when a call
+  was refused because of versions, and says what to update.
+
 ## 4.2.0
 
 Silicon Accounts moved: 4.1.1 and older sign in at an address that no longer answers. Update.
