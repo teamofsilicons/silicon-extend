@@ -170,7 +170,8 @@ async fn each_viewer_sees_their_own_side() {
     assert_eq!(e["data"]["details"], json!({"in_use": {"hidden": true}}), "{e}");
     let sid = sess["data"]["session_id"].as_str().unwrap();
     for field in ["message", "hint"] {
-        let text = e["data"][field].as_str().unwrap();
+        // A session can be called 300 by chance, and the hint says how long a reason may be.
+        let text = e["data"][field].as_str().unwrap().replace("up to 300 characters", "");
         assert!(!text.contains("si:sous"), "{e}");
         assert!(
             !text.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == sid),
