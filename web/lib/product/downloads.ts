@@ -20,9 +20,9 @@ const DESKTOP_RELEASE: DownloadRelease = {
   assetsUrl: `${LINKS.repository}/releases/download/v1.3.0`,
 };
 const ANDROID_RELEASE: DownloadRelease = {
-  version: "1.2.0",
-  url: `${LINKS.repository}/releases/tag/android-v1.2.0`,
-  assetsUrl: `${LINKS.repository}/releases/download/android-v1.2.0`,
+  version: "1.3.0",
+  url: `${LINKS.repository}/releases/tag/android-v1.3.0`,
+  assetsUrl: `${LINKS.repository}/releases/download/android-v1.3.0`,
 };
 export const releaseAsset = (release: DownloadRelease, name: string) => `${release.assetsUrl}/${name}`;
 
@@ -41,7 +41,7 @@ export interface Download {
   files: DownloadFile[] | null;
 }
 
-const ANDROID_APK: DownloadFile[] = [{ label: "Android app (.apk)", name: "Silicon-Extend-Android-1.2.0.apk" }];
+const ANDROID_APK: DownloadFile[] = [{ label: "Android app (.apk)", name: "Silicon-Extend-Android-1.3.0.apk" }];
 
 export const DOWNLOADS: Record<Platform, Download> = {
   android: {
